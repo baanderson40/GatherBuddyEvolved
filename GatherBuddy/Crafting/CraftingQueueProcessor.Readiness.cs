@@ -122,6 +122,7 @@ public partial class CraftingQueueProcessor
                 var next = QueueItems[_currentQueueIndex + selected];
                 QueueItems.RemoveAt(_currentQueueIndex + selected);
                 QueueItems.Insert(_currentQueueIndex, next);
+                EstimateQueueRevision++;
                 GatherBuddy.Log.Information($"[CraftingQueueProcessor] Deferred {selected} blocked queue entries; selected ready recipe {next.RecipeId}");
             }
             _readinessSelected = true;
@@ -198,6 +199,9 @@ public partial class CraftingQueueProcessor
         }
         var attempted = CraftReadiness.AttemptedCrafts(_lastCraftWasQuickSynth, _resultRequested, _resultReported, _arQuickSynthStop);
         if (confirmed < attempted && _runClock.Elapsed < _resultDeadline) return;
+        CraftTimings.Record(_craftTimingAttempt,
+            confirmed == 1 && _timingStartMatched && !_resultCancelled && !_lastCraftWasQuickSynth);
+        _craftTimingAttempt = null;
         var recipeId = CurrentRecipeItem?.RecipeId ?? 0;
         var previousIndex = _currentQueueIndex;
         _currentQueueIndex += confirmed;

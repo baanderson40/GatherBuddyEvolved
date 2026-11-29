@@ -33,6 +33,10 @@ public static class CraftingTimeEstimator
     }
 
     public static long EstimateItemMs(CraftingListItem item, int configuredActionDelayMs, CraftingListConsumableSettings? listConsumables = null)
+        => EstimateItemMs(item, configuredActionDelayMs, listConsumables, null);
+
+    internal static long EstimateItemMs(CraftingListItem item, int configuredActionDelayMs,
+        CraftingListConsumableSettings? listConsumables, CraftTimingHistory? timings)
     {
         var recipe = RecipeManager.GetRecipe(item.RecipeId);
         CraftingExecutionContext? executionContext = null;
@@ -45,9 +49,29 @@ public static class CraftingTimeEstimator
             }
         }
 
+        if (recipe is { } knownRecipe && executionContext != null && timings is { HasSamples: true }
+            && TryTimingProfile(knownRecipe, executionContext, configuredActionDelayMs) is { } profile
+            && timings.EstimateMs(profile.Key) is { } measured)
+            return measured;
+
         var actions = ResolveActionCount(item, recipe, executionContext, listConsumables);
         var estimatedActionDurationMs = ActionExecutionMs + configuredActionDelayMs;
         return (long)actions * estimatedActionDurationMs + CraftOverheadMs;
+    }
+
+    internal static (string Key, int InitialQuality)? TryTimingProfile(
+        Recipe recipe, CraftingExecutionContext context, int delayMs)
+    {
+        var adaptive = CraftingContextResolver.UsesAdaptiveSeed(recipe, context);
+        if (!adaptive && !CraftingContextResolver.UsesRaphaelSolver(context)) return null;
+        if (!string.IsNullOrEmpty(context.SelectedMacroId) || CraftingGameInterop.UserMacroLibrary.GetMacrosForRecipe(recipe.RowId).Count > 0)
+            return null;
+        if (!CraftingContextResolver.TryBuildSimulationContext(recipe, context, CraftingStatsSource.PreferCurrentJobStats, out var simulation))
+            return null;
+
+        var request = adaptive ? simulation.RaphaelRequest.ForAdaptiveSeed() : simulation.RaphaelRequest;
+        var tier = adaptive ? GatherBuddy.Config.RaphaelSolverConfig.AdaptiveCollectabilityTier : 0;
+        return ($"{context.EffectiveSolverMode}/{request.GetKey()}/{tier}/{delayMs}", request.InitialQuality);
     }
 
     private static int ResolveActionCount(
@@ -62,14 +86,17 @@ public static class CraftingTimeEstimator
         }
 
         var resolvedExecutionContext = executionContext ?? CraftingContextResolver.ResolveExecutionContext(item, recipe.Value, listConsumables);
-        // Adaptive routes depend on actual confirmed roots. Do not present a macro or
-        // run native/worker startup as an estimate; retain the generic estimate.
-        if (resolvedExecutionContext.EffectiveSolverMode == VulcanSolverMode.Adaptive)
-            return DefaultActionCount;
         if (!CraftingContextResolver.TryBuildSimulationContext(recipe.Value, resolvedExecutionContext, CraftingStatsSource.PreferCurrentJobStats, out var simulationContext))
         {
             return DefaultActionCount;
         }
+
+        if (resolvedExecutionContext.EffectiveSolverMode == VulcanSolverMode.Adaptive)
+            return CraftingContextResolver.UsesAdaptiveSeed(recipe.Value, resolvedExecutionContext)
+                && GatherBuddy.RaphaelSolveCoordinator.TryGetAdaptiveSeed(
+                    simulationContext.RaphaelRequest.ForAdaptiveSeed(), out var seed, out _)
+                && seed is { Actions.Count: > 0 and <= 64 }
+                ? seed.Actions.Count : DefaultActionCount;
 
         if (!resolvedExecutionContext.ForceProgressOnlyUnlockCraft
             && TryResolveMacroActionCount(resolvedExecutionContext, simulationContext.SimulationState, resolvedExecutionContext.EffectiveSolverMode, out var macroActionCount))
@@ -245,22 +272,10 @@ public static class CraftingTimeEstimator
     private static int ResolveRaphaelActionCount(CraftState craft)
     {
         var request = RaphaelSolveRequest.FromCraftState(craft, GatherBuddy.Config.RaphaelSolverConfig.RaphaelAllowSpecialistActions);
-        var cacheKey = $"raphael/{request.GetKey()}";
-        if (_actionCountCache.TryGetValue(cacheKey, out var cachedCount))
-        {
-            return cachedCount;
-        }
-
         var coord = GatherBuddy.RaphaelSolveCoordinator;
-        if (coord.TryGetSolution(request, out var solved) && solved != null && solved.ActionIds.Count > 0)
+        if (coord.TryGetSolution(request, out var solved) && solved != null && !solved.IsFailed && solved.ActionIds.Count > 0)
         {
-            _actionCountCache[cacheKey] = solved.ActionIds.Count;
             return solved.ActionIds.Count;
-        }
-
-        if (coord.HasFailedSolution(request, out _))
-        {
-            return DefaultActionCount;
         }
 
         return DefaultActionCount;

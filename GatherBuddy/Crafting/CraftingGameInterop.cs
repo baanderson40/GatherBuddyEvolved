@@ -336,7 +336,8 @@ public static class CraftingGameInterop
     internal static bool HasPendingHomeTravel => _pendingHomeCraft != null;
     internal static void ObserveHomeTravel() => _pendingHomeTravel?.Observe();
 
-    public static void StartCraft(Recipe recipe, uint quantity, bool useQuickSynthesis = false, bool homeTravelHandled = false)
+    public static void StartCraft(Recipe recipe, uint quantity, bool useQuickSynthesis = false,
+        bool homeTravelHandled = false, Action<bool>? measure = null)
     {
         if (!Marketboard.MarketboardTravelIntegration.CanStartAutomation()) return;
         if (GatherBuddy.AutoRetainerIntegration?.Coordinator.YieldRequested == true) return;
@@ -379,7 +380,11 @@ public static class CraftingGameInterop
         if (_adaptiveCraftRequired)
             tm.Enqueue(() => AdaptiveLiveDiagnostics.PrepareCaptureForCraft(preparation, recipe.RowId),
                 AdaptiveLiveDiagnostics.PreparationTimeoutMs + 30_000, true, "PrepareAdaptiveCapture");
-        tm.Enqueue(() => OpenRecipe(recipe.RowId), 3000, "OpenRecipe");
+        tm.Enqueue(() =>
+        {
+            measure?.Invoke(true);
+            return OpenRecipe(recipe.RowId);
+        }, 3000, "OpenRecipe");
         tm.Enqueue(() => WaitForRecipeOpen(), 3000, true, "WaitForRecipeOpen");
 
         if (useQuickSynthesis)
@@ -393,9 +398,13 @@ public static class CraftingGameInterop
             tm.Enqueue(() => WaitForIngredientsAssigned(), 3000, true, "WaitForIngredientsAssigned");
             if (_adaptiveCraftRequired)
             {
-                tm.Enqueue(() => WaitForAdaptiveSeed(preparation, recipe), AdaptiveLiveDiagnostics.PreparationTimeoutMs + 30_000,
+                tm.Enqueue(() =>
+                {
+                    measure?.Invoke(false);
+                    return WaitForAdaptiveSeed(preparation, recipe);
+                }, AdaptiveLiveDiagnostics.PreparationTimeoutMs + 30_000,
                     true, "PrepareAdaptiveSeed");
-                tm.Enqueue(() => ExecuteAdaptivePreparedCraft(preparation, recipe), 3000, "ExecuteAdaptivePreparedCraft");
+                tm.Enqueue(() => ExecuteAdaptivePreparedCraft(preparation, recipe, measure), 3000, "ExecuteAdaptivePreparedCraft");
             }
             else tm.Enqueue(() => ExecuteCraft(), 3000, "ExecuteCraft");
         }
@@ -930,10 +939,16 @@ public static class CraftingGameInterop
         return AdaptiveLiveDiagnostics.PrepareSeed(ticket, recipe);
     }
 
-    private static bool? ExecuteAdaptivePreparedCraft(Guid ticket, Recipe recipe)
+    private static bool? ExecuteAdaptivePreparedCraft(Guid ticket, Recipe recipe, Action<bool>? measure)
     {
         var ready = WaitForAdaptiveSeed(ticket, recipe); // Recheck ticket, pause and context immediately before synthesis.
-        return ready == true ? ExecuteCraft() : ready;
+        if (ready != true)
+        {
+            measure?.Invoke(false);
+            return ready;
+        }
+        measure?.Invoke(true);
+        return ExecuteCraft();
     }
 
     private static unsafe bool ExecuteCraft()

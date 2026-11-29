@@ -376,6 +376,36 @@ public class AdaptiveShadowBoundaryTests
     }
 
     [Fact]
+    public void AdaptivePrewarmReusesSharedQueueWithoutReplacingLiveSeedAdmission()
+    {
+        using var assembly = new AssemblyView();
+        Assert.Contains("EnqueueRaphaelSolvesFromCraftStates", assembly.Calls("CraftingQueueProcessor", "StartQueue"));
+        Assert.Contains("EnqueueRaphaelSolvesFromCraftStates",
+            assembly.Calls("CraftingQueueProcessor", "RebuildQueueAndMaterialsFromCurrentInventory"));
+        var prewarm = assembly.Calls("CraftingQueueProcessor", "EnqueueRaphaelSolvesFromCraftStates");
+        Assert.Contains("ForAdaptiveSeed", prewarm);
+        Assert.Contains("EnqueueSolvesFromRequests", prewarm);
+        Assert.DoesNotContain("WaitForAdaptiveSeed", prewarm);
+        Assert.Contains("EnqueueOrPromoteRequest", assembly.Calls("AdaptiveLiveDiagnostics", "QueueSeed"));
+    }
+
+    [Fact]
+    public void EtaReadsSeedCacheAndOnlyPublishesAfterOutputReconciliation()
+    {
+        using var assembly = new AssemblyView();
+        var estimator = assembly.AllCalls("CraftingTimeEstimator").ToArray();
+        Assert.Contains("TryGetAdaptiveSeed", estimator);
+        Assert.Contains("TryGetSolution", estimator);
+        Assert.DoesNotContain(estimator, call => call.StartsWith("Enqueue", StringComparison.Ordinal));
+        Assert.Contains("get_SolutionRevision", assembly.Calls("CraftingStatusWindow", "GetRemainingEstimate"));
+        Assert.Contains("get_Revision", assembly.Calls("CraftingStatusWindow", "GetRemainingEstimate"));
+        Assert.DoesNotContain("Record", assembly.Calls("CraftingQueueProcessor", "OnCraftFinished"));
+        var result = assembly.Calls("CraftingQueueProcessor", "UpdateCraftResult");
+        Assert.Contains("Record", result);
+        Assert.True(Array.IndexOf(result, "ConfirmedCrafts") < Array.IndexOf(result, "Record"));
+    }
+
+    [Fact]
     public void AutomaticSeedPreparationGatesSynthesisAndRechecksBeforeCallback()
     {
         using var assembly = new AssemblyView();

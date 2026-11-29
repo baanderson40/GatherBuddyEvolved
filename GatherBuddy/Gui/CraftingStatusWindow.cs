@@ -35,6 +35,11 @@ public class CraftingStatusWindow : M3PanelWindow
     private long[] _cachedRemainingEstimatesByIndex = [];
     private int _cachedEstimateQueueCount = -1;
     private int _cachedEstimateActionDelayMs = -1;
+    private long _cachedSolutionRevision = -1;
+    private long _cachedEstimateQueueRevision = -1;
+    private long _cachedTimingRevision = -1;
+    private long _nextSolutionEstimateRefreshMs;
+    private (int Mode, bool Specialist, int AdaptiveTier) _cachedEstimateSolverSettings;
 
     public CraftingStatusWindow()
         : base(WindowId, "Crafting Status", DefaultSize, DefaultConstraints)
@@ -312,10 +317,21 @@ public class CraftingStatusWindow : M3PanelWindow
         var queue = _queueProcessor.Queue;
         var consumables = _queueProcessor.ListConsumables;
         var actionDelayMs = GatherBuddy.Config.VulcanExecutionDelayMs;
+        var solutionRevision = GatherBuddy.RaphaelSolveCoordinator.SolutionRevision;
+        var queueRevision = _queueProcessor.EstimateQueueRevision;
+        var timings = _queueProcessor.CraftTimings;
+        var solverConfig = GatherBuddy.Config.RaphaelSolverConfig;
+        var solverSettings = ((int)solverConfig.SolverMode, solverConfig.RaphaelAllowSpecialistActions,
+            solverConfig.AdaptiveCollectabilityTier);
+        var now = Environment.TickCount64;
         if (ReferenceEquals(_cachedEstimateQueue, queue)
          && ReferenceEquals(_cachedEstimateConsumables, consumables)
          && _cachedEstimateQueueCount == queue.Count
-         && _cachedEstimateActionDelayMs == actionDelayMs)
+         && _cachedEstimateActionDelayMs == actionDelayMs
+         && _cachedEstimateQueueRevision == queueRevision
+         && _cachedTimingRevision == timings.Revision
+         && _cachedEstimateSolverSettings == solverSettings
+         && (_cachedSolutionRevision == solutionRevision || now < _nextSolutionEstimateRefreshMs))
         {
             return GetCachedRemainingEstimateAtIndex(currentIndex);
         }
@@ -324,13 +340,19 @@ public class CraftingStatusWindow : M3PanelWindow
         _cachedEstimateConsumables = consumables;
         _cachedEstimateQueueCount = queue.Count;
         _cachedEstimateActionDelayMs = actionDelayMs;
-        _cachedRemainingEstimatesByIndex = BuildRemainingEstimates(queue, actionDelayMs, consumables);
+        _cachedSolutionRevision = solutionRevision;
+        _cachedEstimateQueueRevision = queueRevision;
+        _cachedTimingRevision = timings.Revision;
+        _cachedEstimateSolverSettings = solverSettings;
+        // Coalesce background solve bursts; confirmed craft samples still refresh immediately.
+        _nextSolutionEstimateRefreshMs = now + 500;
+        _cachedRemainingEstimatesByIndex = BuildRemainingEstimates(queue, actionDelayMs, consumables, timings);
         return GetCachedRemainingEstimateAtIndex(currentIndex);
     }
 
     private long GetCachedRemainingEstimateAtIndex(int currentIndex)
     {
-        if (_cachedRemainingEstimatesByIndex.Length == 0)
+        if (_cachedRemainingEstimatesByIndex.Length == 0 || currentIndex >= _cachedRemainingEstimatesByIndex.Length)
         {
             return 0;
         }
@@ -339,7 +361,8 @@ public class CraftingStatusWindow : M3PanelWindow
         return _cachedRemainingEstimatesByIndex[safeIndex];
     }
 
-    private static long[] BuildRemainingEstimates(IReadOnlyList<CraftingListItem> queue, int actionDelayMs, CraftingListConsumableSettings? consumables)
+    private static long[] BuildRemainingEstimates(IReadOnlyList<CraftingListItem> queue, int actionDelayMs,
+        CraftingListConsumableSettings? consumables, CraftTimingHistory timings)
     {
         if (queue.Count == 0)
         {
@@ -347,10 +370,19 @@ public class CraftingStatusWindow : M3PanelWindow
         }
 
         var remainingByIndex = new long[queue.Count];
+        // Expanded queue copies share one effective setup per recipe/original group.
+        var estimatesByGroup = new Dictionary<(uint Recipe, bool Original), long>();
         long remainingMs = 0;
         for (var i = queue.Count - 1; i >= 0; i--)
         {
-            remainingMs += CraftingTimeEstimator.EstimateItemMs(queue[i], actionDelayMs, consumables);
+            var item = queue[i];
+            if (!item.Options.Skipping)
+            {
+                var group = (item.RecipeId, item.IsOriginalRecipe);
+                if (!estimatesByGroup.TryGetValue(group, out var estimate))
+                    estimatesByGroup[group] = estimate = CraftingTimeEstimator.EstimateItemMs(item, actionDelayMs, consumables, timings);
+                remainingMs += estimate;
+            }
             remainingByIndex[i] = remainingMs;
         }
 

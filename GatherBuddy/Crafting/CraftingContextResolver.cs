@@ -71,6 +71,11 @@ public static class CraftingContextResolver
             && executionContext.EffectiveSolverMode == VulcanSolverMode.PureRaphael
             && !UsesSelectedMacro(executionContext);
 
+    internal static bool UsesAdaptiveSeed(Recipe recipe, CraftingExecutionContext context)
+        => !context.UseQuickSynthesis && context.EffectiveSolverMode == VulcanSolverMode.Adaptive
+            && string.IsNullOrEmpty(context.SelectedMacroId)
+            && CraftingGameInterop.UserMacroLibrary.GetMacrosForRecipe(recipe.RowId).Count == 0;
+
     public static bool TryResolveListExecutionContext(
         CraftingListDefinition list,
         uint recipeId,

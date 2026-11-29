@@ -60,6 +60,13 @@ public partial class CraftingQueueProcessor
     private DateTime _craftHangSince = DateTime.MinValue;
     private bool _lastCraftWasQuickSynth = false;
     private readonly Dictionary<string, RaphaelSolveRequest> _enqueuedRaphaelRequests = [];
+    private readonly HashSet<string> _prewarmedAdaptiveKeys = [];
+    internal long EstimateQueueRevision { get; private set; }
+    internal CraftTimingHistory CraftTimings { get; } = new();
+    private CraftTimingHistory.Attempt? _craftTimingAttempt;
+    private int _timingExpectedInitialQuality;
+    private bool _timingStartMatched;
+    private readonly Dictionary<uint, string?> _lastCraftTimingKeys = [];
     private readonly Dictionary<uint, int> _missingIngredientFailures = [];
     private string _pauseReason = string.Empty;
     private AutoRetainerCompletionTicket? _completionTicket;
@@ -109,6 +116,7 @@ public partial class CraftingQueueProcessor
 
     public CraftingQueueProcessor()
     {
+        CraftingGameInterop.CraftStarted += ValidateTimingStart;
         CraftingGameInterop.CraftFinished += OnCraftFinished;
         CraftingGameInterop.QuickSynthProgress += OnQuickSynthProgress;
     }
@@ -145,6 +153,11 @@ public partial class CraftingQueueProcessor
         _listConsumables = listConsumables;
         _consumableDelayUntil = DateTime.MinValue;
         _enqueuedRaphaelRequests.Clear();
+        _prewarmedAdaptiveKeys.Clear();
+        EstimateQueueRevision++;
+        CraftTimings.Clear();
+        _lastCraftTimingKeys.Clear();
+        _craftTimingAttempt = null;
         _missingIngredientFailures.Clear();
         _pauseReason = string.Empty;
         _retainerRestock = executionPlan.RetainerRestock;
@@ -818,7 +831,26 @@ public partial class CraftingQueueProcessor
             return;
         }
         GatherBuddy.Log.Information($"[CraftingQueueProcessor] Starting craft {_currentQueueIndex + 1}/{QueueItems.Count}: {recipe.Value.ItemResult.Value.Name} x{craftQuantity}");
-        CraftingGameInterop.StartCraft(recipe.Value, craftQuantity, useQuickSynthesis, homeTravelHandled: true);
+        (string Key, int InitialQuality)? timingProfile = null;
+        try
+        {
+            timingProfile = CraftingTimeEstimator.TryTimingProfile(recipe.Value, executionContext, GatherBuddy.Config.VulcanExecutionDelayMs);
+        }
+        catch (Exception ex)
+        {
+            GatherBuddy.Log.Debug($"[CraftingQueueProcessor] Timing profile unavailable for recipe {recipeItem.RecipeId}: {ex.Message}");
+        }
+        var timingKey = timingProfile?.Key;
+        if (!_lastCraftTimingKeys.TryGetValue(recipeItem.RecipeId, out var previousTimingKey) || timingKey != previousTimingKey)
+        {
+            _lastCraftTimingKeys[recipeItem.RecipeId] = timingKey;
+            EstimateQueueRevision++;
+        }
+        _timingExpectedInitialQuality = timingProfile?.InitialQuality ?? 0;
+        _timingStartMatched = false;
+        var timingAttempt = _craftTimingAttempt = timingKey == null ? null : new(timingKey);
+        CraftingGameInterop.StartCraft(recipe.Value, craftQuantity, useQuickSynthesis, homeTravelHandled: true,
+            timingAttempt == null ? null : running => timingAttempt.SetRunning(_runClock.Elapsed, running));
         _currentState = QueueState.Crafting;
         StateChanged?.Invoke(_currentState);
     }
@@ -910,6 +942,7 @@ public partial class CraftingQueueProcessor
         _craftHangSince = DateTime.MinValue;
 
         _resultCancelled = cancelled;
+        _craftTimingAttempt?.Finish(_runClock.Elapsed);
         _resultDeadline = _runClock.Elapsed + TimeSpan.FromSeconds(3);
         if (awaitingInventory)
         {
@@ -919,6 +952,23 @@ public partial class CraftingQueueProcessor
         }
         _currentState = QueueState.WaitingForCraftResult;
         StateChanged?.Invoke(_currentState);
+    }
+
+    private void ValidateTimingStart(Recipe? recipe, uint recipeId)
+    {
+        if (_craftTimingAttempt == null || _currentState != QueueState.Crafting
+            || recipe?.RowId != recipeId || CurrentRecipeItem?.RecipeId != recipeId) return;
+        // Ingredient fallback can change initial quality after we built the projected profile.
+        // A sample from that different starting state must not calibrate the projected profile.
+        try
+        {
+            _timingStartMatched = AdaptiveShadowNativeReader.TryFrame(out var frame, out _)
+                && frame.IsFreshStart && frame.Quality == _timingExpectedInitialQuality;
+        }
+        catch (Exception ex)
+        {
+            GatherBuddy.Log.Debug($"[CraftingQueueProcessor] Timing start unavailable for recipe {recipeId}: {ex.Message}");
+        }
     }
 
     private bool HandlePreparationFailure()
@@ -942,6 +992,7 @@ public partial class CraftingQueueProcessor
 
         _craftHangSince = DateTime.MinValue;
         var recipe = RecipeManager.GetRecipe(failure.RecipeId);
+        _craftTimingAttempt = null;
         var itemName = recipe != null ? recipe.Value.ItemResult.Value.Name.ExtractText() : $"Recipe {failure.RecipeId}";
         var priorFailures = _missingIngredientFailures.GetValueOrDefault(failure.RecipeId);
         var failureContext = failure.Reason switch
@@ -1092,7 +1143,7 @@ public partial class CraftingQueueProcessor
         return false;
     }
 
-    private unsafe void EnqueueRaphaelSolvesFromCraftStates(List<CraftingListItem> queue)
+    private void EnqueueRaphaelSolvesFromCraftStates(List<CraftingListItem> queue, bool adaptiveRefreshOnly = false)
     {
         if (_raphaelCoordinator == null)
         {
@@ -1107,23 +1158,27 @@ public partial class CraftingQueueProcessor
         }
 
         var requests = new List<RaphaelSolveRequest>();
+        // Expanded entries share settings within each recipe/original group.
+        var evaluated = new HashSet<(uint Recipe, bool Original)>();
         foreach (var item in queue)
         {
             try
             {
-                if (!recipeSheet.TryGetRow(item.RecipeId, out var recipe))
+                if (item.Options.Skipping || !evaluated.Add((item.RecipeId, item.IsOriginalRecipe))
+                    || !recipeSheet.TryGetRow(item.RecipeId, out var recipe))
                 {
                     continue;
                 }
 
                 var executionContext = CraftingContextResolver.ResolveExecutionContext(item, recipe, _listConsumables);
-                if (!CraftingContextResolver.UsesRaphaelSolver(executionContext))
+                var adaptive = CraftingContextResolver.UsesAdaptiveSeed(recipe, executionContext);
+                if (!adaptive && (adaptiveRefreshOnly || !CraftingContextResolver.UsesRaphaelSolver(executionContext)))
                 {
                     continue;
                 }
 
                 var isNQOnly = !recipe.CanHq && !recipe.IsExpert && !recipe.ItemResult.Value.AlwaysCollectable && recipe.RequiredQuality == 0;
-                if (isNQOnly || executionContext.UseQuickSynthesis)
+                if (!adaptive && isNQOnly)
                 {
                     continue;
                 }
@@ -1135,8 +1190,15 @@ public partial class CraftingQueueProcessor
                     continue;
                 }
 
-                requests.Add(simulationContext.RaphaelRequest);
-                _enqueuedRaphaelRequests.TryAdd(simulationContext.RaphaelRequest.GetKey(), simulationContext.RaphaelRequest);
+                var request = adaptive ? simulationContext.RaphaelRequest.ForAdaptiveSeed() : simulationContext.RaphaelRequest;
+                if (adaptive)
+                {
+                    if (_prewarmedAdaptiveKeys.Add(request.GetKey())) requests.Add(request);
+                }
+                else if (_enqueuedRaphaelRequests.TryAdd(request.GetKey(), request))
+                {
+                    requests.Add(request);
+                }
             }
             catch (Exception ex)
             {
@@ -1147,7 +1209,8 @@ public partial class CraftingQueueProcessor
         if (requests.Count > 0)
         {
             GatherBuddy.Log.Debug($"[CraftingQueueProcessor] Enqueuing {requests.Count} requests with effective consumables");
-            _raphaelCoordinator.ClearIfAutoEnabled();
+            if (!adaptiveRefreshOnly && _enqueuedRaphaelRequests.Count > 0)
+                _raphaelCoordinator.ClearIfAutoEnabled();
             _raphaelCoordinator.EnqueueSolvesFromRequests(requests, RaphaelSolvePriority.Background);
         }
     }
@@ -1500,6 +1563,8 @@ public partial class CraftingQueueProcessor
 
         GatherBuddy.Log.Debug("[CraftingQueueProcessor] Rebuilding queue and materials from current inventory after retainer stage");
         _executionPlan.RefreshFromCurrentInventory();
+        EstimateQueueRevision++;
+        EnqueueRaphaelSolvesFromCraftStates(QueueItems, adaptiveRefreshOnly: true);
         GatherBuddy.Log.Debug($"[CraftingQueueProcessor] Rebuilt post-retainer queue with {QueueItems.Count} craft(s) and {MaterialTargets.Count} leaf material(s)");
     }
 
@@ -1645,6 +1710,7 @@ public partial class CraftingQueueProcessor
         }
 
         GatherBuddy.Log.Information("[CraftingQueueProcessor] Pausing queue");
+        _craftTimingAttempt = null; // Don't calibrate from interrupted attempts.
         _paused = true;
         _preparationGate.Pause(_runClock.Elapsed);
         _inventoryRecovery?.Pause(_runClock.Elapsed);
@@ -1750,6 +1816,7 @@ public partial class CraftingQueueProcessor
 
     public void Stop()
     {
+        _craftTimingAttempt = null;
         _completionTicket?.Invalidate();
         _completionTicket = null;
         GatherBuddy.AutoRetainerIntegration?.Completion.Cancel();
@@ -1814,6 +1881,9 @@ public partial class CraftingQueueProcessor
 
     public void Reset()
     {
+        _craftTimingAttempt = null;
+        _lastCraftTimingKeys.Clear();
+        CraftTimings.Clear();
         _completionTicket?.Invalidate();
         _completionTicket = null;
         GatherBuddy.AutoRetainerIntegration?.Completion.Cancel();

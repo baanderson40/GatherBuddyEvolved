@@ -16,6 +16,8 @@ public record RaphaelSolveRequest(
     string? ValidationContext = null
 )
 {
+    internal RaphaelSolveRequest ForAdaptiveSeed() => this with { Specialist = false, ValidationContext = null };
+
     public static RaphaelSolveRequest FromCraftState(CraftState craft, bool allowSpecialistActions, string? validationContext = null)
         => new(
             RecipeId: craft.RecipeId,

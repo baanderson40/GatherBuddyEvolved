@@ -68,6 +68,7 @@ public partial class CraftingQueueProcessor
     {
         if (_arParked) return;
         _arParked = true;
+        _craftTimingAttempt = null;
         _acquisition?.Pause(DateTime.UtcNow);
         _preparationGate.Pause(_runClock.Elapsed);
         _inventoryRecovery?.Pause(_runClock.Elapsed);

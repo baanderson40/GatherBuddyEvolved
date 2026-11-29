@@ -41,6 +41,7 @@
     <Compile Include="../../GatherBuddy/Crafting/CraftPreparationGate.cs" Link="Production/CraftPreparationGate.cs" />
     <Compile Include="../../GatherBuddy/Crafting/PreCraftHomeTravel.cs" Link="Production/PreCraftHomeTravel.cs" />
     <Compile Include="../../GatherBuddy/Crafting/PreCraftHomeTravelRules.cs" Link="Production/PreCraftHomeTravelRules.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/CraftTimingHistory.cs" Link="Production/CraftTimingHistory.cs" />
     <Compile Include="../../GatherBuddy/Crafting/HomeTravelArrivalReadiness.cs" Link="Production/HomeTravelArrivalReadiness.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CraftingQueueProgress.cs" Link="Production/CraftingQueueProgress.cs" />
     <Compile Include="../../GatherBuddy/Crafting/AutomaticVendorPurchasePolicy.cs" Link="Production/AutomaticVendorPurchasePolicy.cs" />

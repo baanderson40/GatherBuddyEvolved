@@ -19,6 +19,8 @@ public class RaphaelSolveCoordinator
     private readonly RaphaelSolveCoordinatorConfig _config;
     private readonly ConcurrentDictionary<string, CachedRaphaelSolution> _cachedSolutions = new();
     private readonly RaphaelAdaptiveSeedCache _adaptiveSeeds = new();
+    private long _solutionRevision;
+    internal long SolutionRevision => Interlocked.Read(ref _solutionRevision);
     private readonly ConcurrentDictionary<string, SolveTask> _inProgressTasks = new();
     private readonly Lock _queueLock = new();
     private Queue<RaphaelSolveRequest> _urgentQueue = new();
@@ -151,7 +153,10 @@ public class RaphaelSolveCoordinator
                 }
 
                 if (_cachedSolutions.TryAdd(solution.Key, solution))
+                {
                     _adaptiveSeeds.Publish(solution, solution.ActionIds);
+                    Interlocked.Increment(ref _solutionRevision);
+                }
                 loaded++;
             }
 
@@ -420,6 +425,7 @@ public class RaphaelSolveCoordinator
         GatherBuddy.Log.Debug($"[RaphaelSolveCoordinator] Auto-clearing solution cache on queue start ({_cachedSolutions.Count} solutions)");
         _cachedSolutions.Clear();
         _adaptiveSeeds.Clear();
+        Interlocked.Increment(ref _solutionRevision);
     }
 
     public void ReenqueueIfMissing(RaphaelSolveRequest request)
@@ -438,6 +444,7 @@ public class RaphaelSolveCoordinator
         CancelAllPendingSolves();
         _cachedSolutions.Clear();
         _adaptiveSeeds.Clear();
+        Interlocked.Increment(ref _solutionRevision);
         Save();
     }
 
@@ -475,6 +482,7 @@ public class RaphaelSolveCoordinator
         if (_cachedSolutions.TryRemove(key, out _))
         {
             _adaptiveSeeds.Remove(key);
+            Interlocked.Increment(ref _solutionRevision);
             Save();
             return true;
         }
@@ -816,6 +824,7 @@ public class RaphaelSolveCoordinator
             cacheEntry.ActionIds = actionIds;
             _adaptiveSeeds.Publish(cacheEntry, actionIds);
             _cachedSolutions[key] = cacheEntry;
+            Interlocked.Increment(ref _solutionRevision);
             GatherBuddy.Log.Information($"[RaphaelSolveCoordinator] SUCCESS: Raphael solved recipe {request.RecipeId} with {actionIds.Count} actions");
             Save();
         }
