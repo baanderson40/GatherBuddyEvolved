@@ -133,10 +133,30 @@ public class RetainerCoordinationBoundaryTests
         Assert.DoesNotContain("get_TerritoryType", Calls("HousingManager", "IsInsideHousing"));
         foreach (var method in new[] { "SuspendForAutoRetainer", "ResumeFromAutoRetainer", "InvalidateForGathering" })
             Assert.Contains("Reset", Calls("PreCraftHomeTravelHost", method));
-        Assert.Contains("CheckBellArrival", Calls("CraftingQueueProcessor", "EnsureRetainerNavigationAdmission"));
-        Assert.Contains("CheckBellArrival", Calls("CraftingQueueProcessor", "EnsureRetainerWithdrawalProtection"));
+        Assert.Contains("CheckBellArrival", Calls("CraftingQueueProcessor", "CheckRetainerBellArrival"));
+        foreach (var method in new[] { "EnsureRetainerNavigationAdmission", "EnsureRetainerWithdrawalProtection" })
+        {
+            var calls = Calls("CraftingQueueProcessor", method).ToList();
+            Assert.Contains("IsOnRetainerHomeWorld", calls);
+            Assert.Contains("CheckRetainerBellArrival", calls);
+            Assert.True(calls.IndexOf("IsOnRetainerHomeWorld") < calls.IndexOf("CheckRetainerBellArrival"));
+        }
         Assert.Contains("get_NeedsBellInteraction", Calls("CraftingQueueProcessor", "EnsureRetainerWithdrawalProtection"));
         Assert.DoesNotContain("RecordSubmission", Calls("PreCraftHomeTravelHost", "CheckBellArrival"));
+    }
+
+    [Fact]
+    public void HomeWorldAdmissionPrecedesBellSearchAndFallbackReentersTravel()
+    {
+        var startup = Calls("CraftingQueueProcessor", "UpdateRetainerHomeTravel").ToList();
+        Assert.Contains("EnsureRetainerHomeWorld", startup);
+        Assert.Contains("FindNearestBell", startup);
+        Assert.True(startup.IndexOf("EnsureRetainerHomeWorld") < startup.IndexOf("FindNearestBell"));
+        var world = Calls("CraftingQueueProcessor", "EnsureRetainerHomeWorld").ToList();
+        Assert.True(world.IndexOf("TrySubmit") < world.IndexOf("InvokeFunc"));
+        Assert.Contains("Pause", world);
+        Assert.Contains("ResetPreparationGate", Calls("CraftingQueueProcessor", "HandleUnavailableRetainerBell"));
+        Assert.Contains("ObserveRetainerHomeWorld", Calls("CraftingQueueProcessor", "TryYieldToAutoRetainer"));
     }
 
     [Fact]

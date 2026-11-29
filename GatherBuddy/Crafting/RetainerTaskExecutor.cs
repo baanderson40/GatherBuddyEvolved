@@ -1008,7 +1008,7 @@ internal unsafe class RetainerTaskExecutor
         return nearest;
     }
 
-    private static IGameObject? FindNearestBell()
+    internal static IGameObject? FindNearestBell()
     {
         var player = Dalamud.Objects.LocalPlayer;
         if (player == null)

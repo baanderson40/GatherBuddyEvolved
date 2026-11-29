@@ -11,6 +11,17 @@ public partial class CraftingQueueProcessor
     internal bool TryYieldToAutoRetainer(out string reason)
     {
         reason = $"Vulcan settling {_currentState}";
+        if (_retainerHomeWorld is { Pending: true } world)
+        {
+            // Observe our submitted world return but never submit travel while yielding.
+            try { ObserveRetainerHomeWorld(world); }
+            catch (Exception) { world.Fail("Cannot observe active retainer world return. Inspect travel and restart."); }
+            if (world.Pending)
+            {
+                reason = "Waiting for Vulcan's submitted home-world return";
+                return false;
+            }
+        }
         if (_currentState is QueueState.NavigatingToRetainerBell or QueueState.WithdrawingFromRetainer)
         {
             SuspendRetainerStageForAutoRetainer();

@@ -51,7 +51,7 @@ internal sealed class PreCraftHomeTravelHost
             Tick(allowStart: false);
     }
 
-    public HomeTravelAdmission Tick(bool allowStart)
+    public HomeTravelAdmission Tick(bool allowStart, bool skipIndoor = true)
     {
         try
         {
@@ -67,7 +67,7 @@ internal sealed class PreCraftHomeTravelHost
             var busy = Lifestream.Enabled && Lifestream.IsBusy();
             var ready = CapturePlayerReady();
             var arrivalReady = !Submitted ? ready : ObserveArrival(busy, ready);
-            var alreadyInside = enabled && !Submitted && !busy && ready && IsInsidePreCraftDestination();
+            var alreadyInside = skipIndoor && enabled && !Submitted && !busy && ready && IsInsidePreCraftDestination();
             var skippedBefore = _receipt.SkippedIndoorFastPath;
             var admission = _receipt.Observe(Clock.Elapsed, character, command, enabled, busy, arrivalReady, alreadyInside);
             if (!skippedBefore && _receipt.SkippedIndoorFastPath)

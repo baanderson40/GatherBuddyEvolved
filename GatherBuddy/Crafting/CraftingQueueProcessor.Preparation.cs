@@ -20,13 +20,27 @@ public partial class CraftingQueueProcessor
     private void UpdateRetainerHomeTravel()
     {
         if (_paused || _currentState != QueueState.WaitingForRetainerTravel) return;
+        if (RetainerBellNavigator.HasOutstanding || GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true)
+        {
+            RetainerCoordinationStatus = "Waiting for bell cleanup before retainer travel";
+            return;
+        }
+        // World travel owns the login/zone transition and its longer timeout.
+        if (!EnsureRetainerHomeWorld()) return;
         if (DeferForInventory(QueueState.WaitingForRetainerTravel)) return;
-        var nearbyBell = RetainerTaskExecutor.FindNearestBellForNavigation() != null;
+        var nearbyBell = !_retainerLocationFallback && (RetainerTaskExecutor.FindNearestBell() != null
+            || (GatherBuddy.Config.VulcanRetainerBellConfig.AutoNavigateToRetainerBell
+                && RetainerTaskExecutor.FindNearestBellForNavigation() != null));
         var useNearbyBell = PreCraftHomeTravelRules.ShouldSkipInitialTravelForNearbyBell(
             nearbyBell, _homeTravel?.Submitted == true);
+        if (!useNearbyBell && _homeTravel?.Submitted != true && !GatherBuddy.Config.VulcanReturnHomeBeforeCrafting)
+        {
+            Pause("No usable summoning bell for restock. Move into bell range and resume, or enable Lifestream location fallback.");
+            return;
+        }
         var home = useNearbyBell
             ? HomeTravelAdmission.Ready
-            : _homeTravel?.Tick(allowStart: true) ?? HomeTravelAdmission.Ready;
+            : _homeTravel?.Tick(allowStart: true, skipIndoor: false) ?? HomeTravelAdmission.Ready;
         if (home is HomeTravelAdmission.Failed or HomeTravelAdmission.Cancelled)
         {
             Pause(_homeTravel?.Status ?? "Pre-retainer home travel cancelled.");
@@ -38,8 +52,6 @@ public partial class CraftingQueueProcessor
             RetainerCoordinationStatus = _homeTravel!.Status;
             return;
         }
-        if (useNearbyBell)
-            RetainerCoordinationStatus = "Nearby summoning bell found; navigating locally before restock";
         var blockers = CapturePreparationBlockers();
         var admission = _preparationGate.Tick(_runClock.Elapsed, blockers);
         RetainerCoordinationStatus = "Waiting for stable readiness before retainer bell access";
@@ -49,16 +61,16 @@ public partial class CraftingQueueProcessor
             return;
         }
         if (admission != CraftPreparationAdmission.Ready) return;
-        _homeTravel?.Consume();
+        _retainerUsesLocalBell = useNearbyBell;
+        if (!useNearbyBell) _homeTravel?.Consume();
         RetainerCoordinationStatus = string.Empty;
         BeginRetainerStage();
     }
 
     private void BeginRetainerStage()
     {
-        // Bell discovery lives inside these deferred tasks, after arrival and AR admission.
-        if (GatherBuddy.Config.VulcanRetainerBellConfig.AutoNavigateToRetainerBell
-            || RetainerTaskExecutor.FindNearestBellForNavigation() != null)
+        GatherBuddy.Log.Debug($"[CraftingQueueProcessor] Retainer restock admitted via {(_retainerUsesLocalBell ? "local bell" : "Lifestream location")}");
+        if (GatherBuddy.Config.VulcanRetainerBellConfig.AutoNavigateToRetainerBell)
         {
             GatherBuddy.Log.Debug("[CraftingQueueProcessor] Home travel ready; starting retainer bell navigation");
             _currentState = QueueState.NavigatingToRetainerBell;

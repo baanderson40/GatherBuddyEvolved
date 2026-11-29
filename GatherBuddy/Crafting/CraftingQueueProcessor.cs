@@ -164,6 +164,8 @@ public partial class CraftingQueueProcessor
         _retainerExecutor = null;
         _retainerBellNavigator = null;
         _retainerRestartAfterAr = false;
+        _retainerUsesLocalBell = _retainerLocationFallback = false;
+        _retainerHomeWorld = new(Dalamud.PlayerState.ContentId);
         RetainerCoordinationStatus = string.Empty;
         var hasRetainerWork = _retainerRestock && AllaganTools.Enabled
             && (MaterialTargets.Count > 0 || RetainerPrecraftTargets.Count > 0);
@@ -171,9 +173,8 @@ public partial class CraftingQueueProcessor
         if (hasRetainerWork)
         {
             GatherBuddy.Log.Information("[CraftingQueueProcessor] Retainer restock enabled");
-            // Do not select a bell or acquire withdrawal protection at the departure location.
             _currentState = QueueState.WaitingForRetainerTravel;
-            RetainerCoordinationStatus = "Returning home before retainer bell access";
+            RetainerCoordinationStatus = "Checking home world and local summoning bell";
         }
         else
         {
@@ -1371,8 +1372,9 @@ public partial class CraftingQueueProcessor
             RetainerCoordinationStatus = "Navigating to reachable bell interaction range";
             if (_retainerBellNavigator == null)
             {
-                var bell = RetainerTaskExecutor.FindNearestBellForNavigation();
+                var bell = RetainerTaskExecutor.FindNearestBell() ?? RetainerTaskExecutor.FindNearestBellForNavigation();
                 if (bell == null) return CraftingTasks.TaskResult.Done;
+                if (RetainerBellNavigator.HasOutstanding) return CraftingTasks.TaskResult.Retry;
                 _retainerBellNavigator = new RetainerBellNavigator();
                 _retainerBellNavigator.StartNavigation(bell);
             }
@@ -1381,7 +1383,7 @@ public partial class CraftingQueueProcessor
             {
                 if (_retainerBellNavigator.IsFailed)
                 {
-                    GatherBuddy.Log.Warning("[CraftingQueueProcessor] Retainer bell navigation failed, proceeding to withdrawal anyway");
+                    GatherBuddy.Log.Warning("[CraftingQueueProcessor] Retainer bell navigation failed; rechecking bell range after movement cleanup");
                 }
 
                 return CraftingTasks.TaskResult.Done;
@@ -1392,6 +1394,17 @@ public partial class CraftingQueueProcessor
         _tasks.Add(() =>
         {
             if (RetainerBellNavigator.CleanupPending) return CraftingTasks.TaskResult.Retry;
+            if (!IsOnRetainerHomeWorld())
+            {
+                RedirectRetainerWorldAdmission();
+                return CraftingTasks.TaskResult.Retry;
+            }
+            if (RetainerTaskExecutor.FindNearestBell() == null)
+            {
+                HandleUnavailableRetainerBell("Navigation ended without a summoning bell in interaction range.");
+                return CraftingTasks.TaskResult.Retry;
+            }
+            _retainerBellNavigator = null;
             _currentState = QueueState.WithdrawingFromRetainer;
             QueueRetainerWithdrawalTasks();
             return CraftingTasks.TaskResult.Done;
@@ -1881,6 +1894,7 @@ public partial class CraftingQueueProcessor
 
     public void Reset()
     {
+        _retainerHomeWorld = null;
         _craftTimingAttempt = null;
         _lastCraftTimingKeys.Clear();
         CraftTimings.Clear();
