@@ -133,6 +133,7 @@ public partial class CraftingQueueProcessor
             throw new InvalidOperationException("Wait for previous Vulcan bell cleanup before starting another queue.");
         YesAlready.Lock();
         _executionPlan = executionPlan;
+        MaterialResultRevision = 0;
         _completionTicket = new($"Vulcan:{executionPlan.AcquisitionRunId}", Dalamud.PlayerState.ContentId,
             GatherBuddy.Config.AutoGatherConfig.EnableAutoRetainerWhenFinished);
         _acquisition = null;

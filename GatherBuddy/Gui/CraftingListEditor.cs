@@ -198,6 +198,18 @@ public class CraftingListEditor
     private CraftingExecutionPlan? GetActiveExecutionPlan()
         => CraftingGatherBridge.GetActiveExecutionPlan(_list.ID);
 
+    internal CraftingQueueProcessor? GetMaterialDisplayQueue()
+        => GetActiveExecutionPlan() != null ? CraftingGatherBridge.AutoRetainerQueue : null;
+
+    internal void RefreshSettledMaterialDisplay()
+    {
+        // Invalidate both halves before rebuilding; the inventory event for the result
+        // is not guaranteed to have arrived before the queue reconciles it.
+        _cachedInventorySplitCounts.Clear();
+        _inventoryRefreshTimes.Clear();
+        InvalidateMaterialCaches();
+    }
+
     private CraftingListDefinition GetPlanningList()
         => GetActiveExecutionPlan()?.PlanningSnapshot ?? _list;
 
@@ -2784,7 +2796,7 @@ public class CraftingListEditor
         return GetQualityAwareAvailableCount(itemId, demand, retNQ, retHQ, countRetainersTowardNeed);
     }
 
-    private int GetQualityAwareAvailableCount(uint itemId, IngredientQualityDemand demand, int retNQ, int retHQ, bool countRetainersTowardNeed)
+    internal int GetQualityAwareAvailableCount(uint itemId, IngredientQualityDemand demand, int retNQ, int retHQ, bool countRetainersTowardNeed)
     {
         var (inventoryNQ, inventoryHQ) = GetInventorySplitCounts(itemId);
         var availableNQ = inventoryNQ + (countRetainersTowardNeed ? retNQ : 0);

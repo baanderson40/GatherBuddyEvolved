@@ -20,6 +20,8 @@ namespace GatherBuddy.Gui;
 
 public class CraftingMaterialsWindow : M3PanelWindow
 {
+    private CraftingQueueProcessor? _displayResultQueue;
+    private long _displayResultRevision;
     public const string WindowId = "Materials###CraftingMaterials";
     private const uint MobDropIconId = 60041u;
 
@@ -136,6 +138,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
     {
         if (!ReferenceEquals(_editor, editor))
         {
+            _displayResultQueue = null;
+            _displayResultRevision = 0;
             InvalidateMaterialView();
         }
 
@@ -181,7 +185,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 return ("No list open", null);
             }
 
-            if (_editor.IsGeneratingMaterials)
+            if (_editor.IsGeneratingMaterials && (!_cachedMaterialViewValid
+                || _editor.GetMaterialDisplayQueue()?.HasUnsettledMaterialConsumption != true))
             {
                 return ($"{_editor.ListName} · calculating materials...", M3.Scheme.Primary);
             }
@@ -222,6 +227,32 @@ public class CraftingMaterialsWindow : M3PanelWindow
             return;
         }
 
+        var queue = _editor.GetMaterialDisplayQueue();
+        if (queue?.HasUnsettledMaterialConsumption == true)
+        {
+            // Keep the last coherent view, but never allow actions from stale shortages.
+            if (_cachedMaterialViewValid)
+            {
+                using var disabled = ImRaii.Disabled();
+                DrawMaterialView(_cachedMaterialViewShowRetainer);
+            }
+            else
+                DrawCalculating();
+            return;
+        }
+
+        var revision = queue?.MaterialResultRevision ?? 0;
+        if (!ReferenceEquals(_displayResultQueue, queue) || _displayResultRevision != revision)
+        {
+            if (_displayResultRevision != 0 || revision != 0)
+            {
+                _editor.RefreshSettledMaterialDisplay();
+                InvalidateMaterialView();
+            }
+            _displayResultQueue = queue;
+            _displayResultRevision = revision;
+        }
+
         if (!_editor.HasCachedDisplayMaterials && !_editor.IsGeneratingMaterials)
         {
             _editor.TriggerMaterialsRegeneration();
@@ -241,6 +272,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
         if (ShouldRebuildMaterialView(showRetainer, purchaseContext))
             RebuildMaterialView(showRetainer, purchaseContext);
 
+        DrawMaterialView(showRetainer);
+    }
+
+    private void DrawMaterialView(bool showRetainer)
+    {
         if (_cachedPurchaseDataPending)
             M3Widgets.Banner("##materials_purchase_pending", "Supported purchase methods are pending or unavailable; acquisition choices may be incomplete until vendor data is ready.",
                 M3Severity.Warning, FontAwesomeIcon.ExclamationTriangle);
@@ -258,7 +294,6 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
         DrawToolbar(showRetainer);
         if (!_cachedHasVisibleEntries)
-
         {
             M3Widgets.EmptyState("##materials_all_ready", "All materials ready",
                 "You have everything this list needs. Turn on Keep fulfilled to list them anyway.", FontAwesomeIcon.CheckDouble);
@@ -417,8 +452,15 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
         try
         {
-            var materials = _editor.GetDisplayMaterials();
-            _cachedHasMaterials = materials.Count > 0;
+            var settledDemands = _displayResultRevision > 0
+                ? _displayResultQueue?.CaptureRemainingMaterialDisplayDemands()
+                : null;
+            var materials = settledDemands?.ToDictionary(p => p.Key, p => p.Value.Total)
+                ?? _editor.GetDisplayMaterials();
+            var craftMaterials = _matsShowPrecrafts
+                ? _editor.GetDisplayPrecraftMaterials()
+                : null;
+            _cachedHasMaterials = materials.Count > 0 || craftMaterials is { Count: > 0 };
             _cachedPanels = [];
             _cachedTotalMissing = 0;
             _cachedTotalReady = 0;
@@ -439,10 +481,6 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
             var countRetainersTowardNeed = showRetainer && _editor.RetainerRestockEnabled;
             var hideSatisfiedRows = !_matsKeepFulfilled;
-            var craftMaterials = _matsShowPrecrafts
-                ? _editor.GetDisplayPrecraftMaterials()
-                : null;
-
             var snapshotItemIds = materials.Keys.Concat(craftMaterials != null ? craftMaterials.Keys : Enumerable.Empty<uint>());
             VendorShopResolver.InitializeAsync();
             if (VendorShopResolver.IsInitialized) VendorNpcLocationCache.InitializeAsync(VendorShopResolver.AllVendorNpcIds);
@@ -453,7 +491,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
             _cachedPurchaseDataPending = offerSnapshot.Status != VendorOfferDataStatus.Ready;
             var offersByItem = offerSnapshot.Offers.ToLookup(o => o.ItemId);
             var acquisitionItems = _editor.GetCachedMaterials();
-            var qualityDemands = _editor.GetDisplayIngredientDemands();
+            IReadOnlyDictionary<uint, IngredientQualityDemand> qualityDemands =
+                settledDemands ?? _editor.GetDisplayIngredientDemands();
             var currentSeals = GetDisplaySealCurrency();
             var retainerSnapshot = showRetainer
                 ? _editor.GetRetainerSnapshot(snapshotItemIds)
@@ -543,7 +582,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
             foreach (var (itemId, needed) in materials)
             {
-                if (TryCreateMaterialEntry(itemSheet, itemId, needed, false, retainerSnapshot, countRetainersTowardNeed, out var entry))
+                if (TryCreateMaterialEntry(itemSheet, itemId, needed, false, retainerSnapshot, countRetainersTowardNeed,
+                        out var entry, settledDemands?.GetValueOrDefault(itemId)))
                 {
                     AddEntry(entry);
                 }
@@ -681,7 +721,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
     }
 
     private bool TryCreateMaterialEntry(ExcelSheet<Item> itemSheet, uint itemId, int needed, bool isPrecraft,
-        RetainerItemSnapshot retainerSnapshot, bool countRetainersTowardNeed, out MaterialEntry entry)
+        RetainerItemSnapshot retainerSnapshot, bool countRetainersTowardNeed, out MaterialEntry entry,
+        IngredientQualityDemand? settledDemand = null)
     {
         entry = default;
         if (!itemSheet.TryGetRow(itemId, out var item))
@@ -692,7 +733,9 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var have = _editor?.GetInventoryCount(itemId) ?? 0;
         var retNQ = retainerSnapshot.GetCountNQ(itemId);
         var retHQ = retainerSnapshot.GetCountHQ(itemId);
-        var effectiveAvailable = isPrecraft
+        var effectiveAvailable = settledDemand is { } remaining
+            ? _editor?.GetQualityAwareAvailableCount(itemId, remaining, retNQ, retHQ, countRetainersTowardNeed) ?? 0
+            : isPrecraft
             ? _editor?.GetDisplayCraftMaterialAvailableCount(itemId, retNQ, retHQ, countRetainersTowardNeed) ?? 0
             : _editor?.GetDisplayMaterialAvailableCount(itemId, retNQ, retHQ, countRetainersTowardNeed) ?? 0;
         var skipExtras = CraftingRowIcons.IsElementalCrystal(itemId);

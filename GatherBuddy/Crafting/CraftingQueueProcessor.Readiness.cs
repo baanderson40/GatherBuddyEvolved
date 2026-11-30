@@ -23,6 +23,16 @@ public partial class CraftingQueueProcessor
     private bool _resultCancelled;
     private TimeSpan _resultDeadline;
 
+    internal long MaterialResultRevision { get; private set; }
+
+    internal bool HasUnsettledMaterialConsumption
+        => _currentState is QueueState.Crafting or QueueState.WaitingForCraftResult
+            || _currentState == QueueState.WaitingForPlayerInventory
+                && _inventoryContinuation is QueueState.Crafting or QueueState.WaitingForCraftResult;
+
+    internal Dictionary<uint, IngredientQualityDemand> CaptureRemainingMaterialDisplayDemands()
+        => BuildRemainingRequirements();
+
     private List<PendingCraft> CapturePendingCrafts()
     {
         var pending = new List<PendingCraft>();
@@ -205,6 +215,8 @@ public partial class CraftingQueueProcessor
         var recipeId = CurrentRecipeItem?.RecipeId ?? 0;
         var previousIndex = _currentQueueIndex;
         _currentQueueIndex += confirmed;
+        // Publish even on failed or partial results: ingredients may have been spent.
+        MaterialResultRevision++;
         var progress = Progress;
         GatherBuddy.Log.Debug($"[Vulcan Crafting][{_executionPlan?.AcquisitionRunId}][Result] recipe={recipeId}; outputItem={_resultItemId}; before={_resultBefore}; after={observedOutputCount}; yield={_resultOutputQuantity}; requested={_resultRequested}; attempted={attempted}; confirmed={confirmed}; cancelled={_resultCancelled}; index={previousIndex}->{_currentQueueIndex}; confirmedTotal={progress.ConfirmedCrafts}; explicitlySkipped={progress.ExplicitSkips}; remaining={progress.RemainingCrafts}; collectable={_resultCollectable}");
         _readinessSelected = false;
