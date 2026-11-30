@@ -191,9 +191,9 @@ public class CraftingStatusWindow : M3PanelWindow
 
         var retainedStop = currentState is CraftingQueueProcessor.QueueState.BlockedByMaterials
             or CraftingQueueProcessor.QueueState.AcquisitionFailed or CraftingQueueProcessor.QueueState.Cancelled;
-        if (paused)
+        if (!retainedStop && (!paused || handoff?.IsStopping != true))
         {
-            if (!retainedStop && handoff?.IsStopping != true)
+            if (paused)
             {
                 using (ImRaii.Disabled(handoff != null))
                 {
@@ -202,14 +202,15 @@ public class CraftingStatusWindow : M3PanelWindow
                 }
                 if (handoff != null) M3Tooltip.Hovered(handoff.Status);
             }
-        }
-        else if (!retainedStop && M3Widgets.Button("##craft_pause", "Pause", M3ButtonStyle.Tonal, FontAwesomeIcon.Pause,
-                     tooltip: "Pause queue processing. An active crafting action may finish first."))
-        {
-            _queueProcessor.Pause();
+            else if (M3Widgets.Button("##craft_pause", "Pause", M3ButtonStyle.Tonal, FontAwesomeIcon.Pause,
+                         tooltip: "Pause queue processing. An active crafting action may finish first."))
+            {
+                _queueProcessor.Pause();
+            }
+
+            ImGui.SameLine(0, M3.Space1);
         }
 
-        ImGui.SameLine(0, M3.Space1);
         if (M3Widgets.Button("##craft_stop", "Stop queue", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
         {
             CraftingGatherBridge.StopQueue();
