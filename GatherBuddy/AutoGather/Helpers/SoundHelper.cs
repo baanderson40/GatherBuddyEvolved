@@ -26,11 +26,7 @@ public sealed class SoundHelper : IDisposable
         try
         {
             var assembly = Assembly.GetExecutingAssembly();
-            using var resourceStream = assembly.GetManifestResourceStream(SoundResource);
-            if (resourceStream == null)
-            {
-                throw new FileNotFoundException($"Embedded resource {SoundResource} not found.");
-            }
+            using var resourceStream = assembly.GetManifestResourceStream(SoundResource) ?? throw new FileNotFoundException($"Embedded resource {SoundResource} not found.");
 
             using var ms = new MemoryStream();
             resourceStream.CopyTo(ms);
