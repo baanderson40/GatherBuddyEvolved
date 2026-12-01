@@ -1212,8 +1212,9 @@ public class CraftingMaterialsWindow : M3PanelWindow
             return;
         }
 
-        using var sub = M3Menu.BeginSub(id, label, FontAwesomeIcon.ListUl, VendorBuyListManager.Lists.Count > 0);
-        if (!sub.IsOpen)
+        // M3Menu.BeginSub pops the parent's ID after switching to the submenu window.
+        using var sub = ImRaii.Menu($"{label}{id}", VendorBuyListManager.Lists.Count > 0);
+        if (!sub)
         {
             return;
         }
