@@ -8,8 +8,8 @@ public class TransientExecutionTests
 {
     private static readonly Guid Session = Guid.NewGuid();
     private static readonly DateTime Now = new(2026, 11, 3, 0, 0, 0, DateTimeKind.Utc);
-    private static VendorPurchaseAllocation Allocation(uint quantity = 5, uint item = 100, ulong cost = 10)
-        => new(Session, item, quantity, 1, 1, VendorCurrencyGroup.Gil, cost, VendorShopType.GilShop, new(10, "Vendor", 20));
+    private static VendorPurchaseAllocation Allocation(uint quantity = 5, uint item = 100, ulong cost = 10, uint vendor = 10)
+        => new(Session, item, quantity, 1, 1, VendorCurrencyGroup.Gil, cost, VendorShopType.GilShop, new(vendor, "Vendor", 20));
     private static ResolvedVendorPurchasePolicy Policy(ulong? cap = null)
         => ResolvedVendorPurchasePolicy.Resolve(new() { Enabled = true, MaximumGilSpendPerRun = cap,
             CurrencyReservesByItemId = new() { [1] = 50 } });
@@ -31,6 +31,118 @@ public class TransientExecutionTests
         { SubmittedOutputQuantity = submitted });
         execution.Tick(Now);
         execution.Tick(Now);
+    }
+
+    [Theory]
+    [InlineData(0u, new uint[] { 100, 102, 101, 103, 104 }, new uint[] { 128, 133, 180 })]
+    [InlineData(133u, new uint[] { 101, 103, 100, 102, 104 }, new uint[] { 128, 180 })]
+    public void ClearsLocalVendorsAndReusesCompatibleShopBeforeTravel(uint startingTerritory,
+        uint[] expectedItems, uint[] expectedTravel)
+    {
+        var port = new FakePort { Territory = startingTerritory, AllowShopReuse = true };
+        port.VendorTerritories[10] = [128];
+        port.VendorTerritories[11] = [133, 200];
+        port.VendorTerritories[12] = [128];
+        port.VendorTerritories[13] = [180];
+        var execution = Start(port, [Allocation(item: 100), Allocation(item: 101, vendor: 11),
+            Allocation(item: 102, vendor: 12), Allocation(item: 103, vendor: 11), Allocation(item: 104, vendor: 13)], cap: 250);
+
+        execution.Tick(Now);
+        foreach (var item in expectedItems)
+        {
+            Assert.Equal(item, port.Requests.Last().Allocation.ItemId);
+            Settle(execution, port, 5, 50);
+            execution.Tick(Now);
+        }
+
+        Assert.Equal(expectedTravel, port.Travel);
+        Assert.Equal(new ulong[] { 200, 150, 100, 50, 0 }, port.Requests.Select(r => r.Budget.OtherCommitments));
+        Assert.All(port.Requests, request => Assert.Equal(50ul, request.Budget.MaximumSpend));
+        Assert.Equal(4, port.CleanupCalls);
+        Assert.Equal(250ul, execution.LastResult!.SettledSpending[1]);
+    }
+
+    [Fact]
+    public void LocalOfferCannotOvertakeEarlierOfferForSameItem()
+    {
+        var port = new FakePort { Territory = 133 };
+        port.VendorTerritories[10] = [128];
+        port.VendorTerritories[11] = [133];
+        var preferred = Allocation(quantity: 2);
+        var local = Allocation(quantity: 3, vendor: 11);
+        var execution = Start(port, [preferred, local, Allocation(item: 101, vendor: 11)]);
+
+        execution.Tick(Now);
+        Assert.Equal(101u, Assert.Single(port.Requests).Allocation.ItemId);
+        Settle(execution, port, 5, 50);
+        execution.Tick(Now);
+        Assert.Equal(preferred.AllocationId, port.Requests.Last().Allocation.AllocationId);
+        Settle(execution, port, 1, 10);
+        execution.Tick(Now);
+        Assert.Equal(local.AllocationId, port.Requests.Last().Allocation.AllocationId);
+        Settle(execution, port, 3, 30);
+
+        Assert.Equal(new uint[] { 128, 133 }, port.Travel);
+        Assert.Equal(90ul, execution.LastResult!.SettledSpending[1]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SettledOrInterruptedShopIsCleanedBeforeAnotherVendorStarts(bool pause)
+    {
+        var port = new FakePort { Territory = 128, AllowShopReuse = true };
+        port.VendorTerritories[10] = [128];
+        port.VendorTerritories[11] = [133];
+        var execution = Start(port, [Allocation(), Allocation(item: 101, vendor: 11), Allocation(item: 102)]);
+        execution.Tick(Now);
+        Settle(execution, port, 5, 50);
+        Assert.Equal(102u, port.Requests.Last().Allocation.ItemId);
+
+        if (pause) execution.Pause();
+        else execution.Cancel();
+        port.CleanupReady = false;
+        Settle(execution, port, 2, 20, interrupted: true);
+        Assert.Equal(TransientVendorState.CleaningUp, execution.State);
+        Assert.Equal(2, port.Requests.Count);
+        Assert.Empty(port.Travel);
+
+        port.CleanupReady = true;
+        execution.Tick(Now);
+        if (pause)
+        {
+            Assert.Equal(TransientVendorState.Paused, execution.State);
+            execution.Resume();
+            execution.Tick(Now);
+            Assert.Equal(102u, port.Requests.Last().Allocation.ItemId);
+            Assert.Equal(3u, port.Requests.Last().Quantity);
+        }
+        else
+        {
+            Assert.Equal(MaterialAcquisitionCompletion.Cancelled, execution.LastResult!.Completion);
+            Assert.Equal(70ul, execution.LastResult.SettledSpending[1]);
+        }
+        Assert.Empty(port.Travel);
+    }
+
+    [Fact]
+    public void SatisfiedTargetAtRetainedShopCleansUpBeforeLeaving()
+    {
+        var port = new FakePort { Territory = 128, AllowShopReuse = true };
+        port.VendorTerritories[10] = [128];
+        port.VendorTerritories[11] = [133];
+        port.Inventory[102] = 5;
+        var execution = Start(port, [Allocation(), Allocation(item: 101, vendor: 11), Allocation(item: 102)]);
+
+        execution.Tick(Now);
+        Settle(execution, port, 5, 50);
+
+        Assert.Equal(TransientVendorState.CleaningUp, execution.State);
+        Assert.Single(port.Requests);
+        execution.Tick(Now);
+        Assert.Equal(1, port.CleanupCalls);
+        execution.Tick(Now);
+        Assert.Equal(101u, port.Requests.Last().Allocation.ItemId);
     }
 
     [Fact]
@@ -460,24 +572,43 @@ public class TransientExecutionTests
     private sealed class FakePort : ITransientVendorPort
     {
         public bool Available = true, Safe = true, CleanupReady = true, Acquired, Released;
+        public bool AllowShopReuse;
+        public uint Territory;
+        public int CleanupCalls;
         public TransientPurchaseStart StartResult = TransientPurchaseStart.Started;
+        public Dictionary<uint, uint[]> VendorTerritories { get; } = new();
+        public List<uint> Travel { get; } = new();
         public Dictionary<uint, uint> Inventory { get; } = new();
         public List<(VendorPurchaseAllocation Allocation, uint Quantity, TransientPurchaseBudget Budget)> Requests { get; } = new();
         public Queue<TransientPurchaseReceipt> Receipts { get; } = new();
         public bool TryAcquire(Guid sessionId, out string reason) { reason = "Ownership"; return Acquired = Available; }
         public bool IsSafe(out string reason) { reason = "Safety"; return Safe; }
         public uint ReadItemCount(uint itemId) => Inventory.GetValueOrDefault(itemId);
+        public bool IsVendorInCurrentTerritory(VendorPurchaseAllocation allocation)
+            => VendorTerritories.GetValueOrDefault(allocation.Vendor.NpcId)?.Contains(Territory) == true;
+        public bool CanContinueInteraction(Guid sessionId, VendorPurchaseAllocation previous, VendorPurchaseAllocation next)
+            => AllowShopReuse && previous.CanShareShopWith(next);
         public TransientPurchaseStart TryStart(Guid sessionId, VendorPurchaseAllocation allocation, uint quantity,
             uint inventoryTarget, TransientPurchaseBudget budget, out string reason)
         {
             Requests.Add((allocation, quantity, budget));
+            if (StartResult == TransientPurchaseStart.Started && !IsVendorInCurrentTerritory(allocation)
+                && VendorTerritories.TryGetValue(allocation.Vendor.NpcId, out var destinations))
+            {
+                Territory = destinations.Min();
+                Travel.Add(Territory);
+            }
             reason = "Started";
             return StartResult;
         }
         public TransientPurchaseReceipt? Poll(Guid sessionId) => Receipts.TryDequeue(out var receipt) ? receipt : null;
         public void Pause(Guid sessionId) { }
         public void Cancel(Guid sessionId) { }
-        public bool TryCleanup(Guid sessionId) => CleanupReady;
+        public bool TryCleanup(Guid sessionId)
+        {
+            CleanupCalls++;
+            return CleanupReady;
+        }
         public void Release(Guid sessionId) => Released = true;
     }
 }

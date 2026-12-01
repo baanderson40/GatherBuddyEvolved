@@ -187,10 +187,7 @@ public sealed class TransientVendorPurchaseService : ITransientVendorPort, IDisp
             reason = "Exact authorized offer unavailable, changed, or vendor data not ready. No substitution performed.";
             return TransientPurchaseStart.Skipped;
         }
-        var player = Dalamud.Objects.LocalPlayer!;
-        var location = VendorNpcLocationCache.GetLocations(allocation.Vendor.NpcId)
-            .OrderBy(place => place.TerritoryId != Dalamud.ClientState.TerritoryType)
-            .ThenBy(place => place.TerritoryId).ThenBy(place => Vector3.DistanceSquared(player.Position, place.Position)).FirstOrDefault();
+        var location = ResolveVendorLocation(allocation);
         if (location == null) { reason = "Vendor location unavailable"; return TransientPurchaseStart.Skipped; }
         var inventory = InventoryManager.Instance();
         if (inventory == null || inventory->GetEmptySlotsInBag() == 0)
@@ -276,6 +273,21 @@ public sealed class TransientVendorPurchaseService : ITransientVendorPort, IDisp
         _receipt = null;
         return result;
     }
+
+    private static VendorNpcLocation? ResolveVendorLocation(VendorPurchaseAllocation allocation)
+    {
+        if (Dalamud.Objects.LocalPlayer is not { } player) return null;
+
+        var territory = Dalamud.ClientState.TerritoryType;
+        return VendorNpcLocationCache.GetLocations(allocation.Vendor.NpcId)
+            .OrderBy(place => place.TerritoryId != territory)
+            .ThenBy(place => place.TerritoryId)
+            .ThenBy(place => Vector3.DistanceSquared(player.Position, place.Position))
+            .FirstOrDefault();
+    }
+
+    public bool IsVendorInCurrentTerritory(VendorPurchaseAllocation allocation)
+        => ResolveVendorLocation(allocation)?.TerritoryId == Dalamud.ClientState.TerritoryType;
 
     public bool CanContinueInteraction(Guid sessionId, VendorPurchaseAllocation previous, VendorPurchaseAllocation next)
         => _retainedInteraction != null && _retainedInteraction.Vendor == previous.Vendor

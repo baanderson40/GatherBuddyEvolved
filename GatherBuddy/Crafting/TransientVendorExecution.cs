@@ -36,6 +36,7 @@ public interface ITransientVendorPort
     void Cancel(Guid sessionId);
     bool TryCleanup(Guid sessionId);
     void Release(Guid sessionId);
+    bool IsVendorInCurrentTerritory(VendorPurchaseAllocation allocation) => false;
     bool CanContinueInteraction(Guid sessionId, VendorPurchaseAllocation previous, VendorPurchaseAllocation next) => false;
 }
 
@@ -46,11 +47,13 @@ public sealed class TransientVendorExecution
     private readonly List<TransientAllocationResult> _results = new();
     private readonly Dictionary<uint, ulong> _spent = new();
     private readonly HashSet<Guid> _startedSessions = new();
-    private IReadOnlyList<VendorPurchaseAllocation> _allocations = Array.Empty<VendorPurchaseAllocation>();
+    private List<VendorPurchaseAllocation> _allocations = new();
     private IReadOnlyDictionary<uint, uint> _targets = new ReadOnlyDictionary<uint, uint>(new Dictionary<uint, uint>());
     private ResolvedVendorPurchasePolicy? _policy;
     private AcquisitionTrace? _trace;
     private int _index;
+    private bool _allocationSelected;
+    private bool _retainedShop;
     private uint _acquired;
     private ulong _allocationSpend;
     private readonly Dictionary<uint, ulong> _allocationCosts = new();
@@ -104,11 +107,12 @@ public sealed class TransientVendorExecution
         SessionId = sessionId;
         _startedSessions.Add(sessionId);
         _policy = policy;
-        _allocations = batch.AsReadOnly();
+        _allocations = batch;
         _targets = new ReadOnlyDictionary<uint, uint>(new Dictionary<uint, uint>(inventoryTargets));
         _results.Clear();
         _spent.Clear();
         _index = 0;
+        _allocationSelected = _retainedShop = false;
         _acquired = 0;
         _allocationSpend = 0;
         _allocationCosts.Clear();
@@ -195,16 +199,21 @@ public sealed class TransientVendorExecution
                     TryNextAuthorizedVendor();
                 Record("Receipt", $"allocation={allocation.AllocationId}; acquired={receipt.AcquiredQuantity}; confirmedSpend={receipt.ConfirmedSpend?.ToString() ?? "unknown"}; certain={!_uncertain}; message={receipt.Message}");
                 var finished = _skipAllocation || _acquired >= allocation.RequestedOutputQuantity;
-                var nextIndex = finished ? _index + 1 : _index;
                 if (!_cancel && !_fatal && !_pause && !receipt.Interrupted && !_skipAllocation
-                    && receipt.AcquiredQuantity > 0 && nextIndex < _allocations.Count
-                    && _port.CanContinueInteraction(SessionId, allocation, nextIndex == _index ? _alternative ?? allocation : _allocations[nextIndex]))
+                    && receipt.AcquiredQuantity > 0)
                 {
-                    if (finished) FinishAllocation();
-                    State = TransientVendorState.Ready;
-                    Status = "Keeping owned shop open; revalidating next batch";
-                    Record("KeepShopOpen", "Settled transaction; compatible owned vendor context retained");
-                    return;
+                    var nextIndex = finished ? FindNextAllocation(_index + 1, allocation)
+                        : _port.CanContinueInteraction(SessionId, allocation, allocation) ? _index : -1;
+                    if (nextIndex >= 0)
+                    {
+                        if (finished) FinishAllocation();
+                        SelectAllocation(nextIndex);
+                        _retainedShop = true;
+                        State = TransientVendorState.Ready;
+                        Status = "Keeping owned shop open; revalidating next batch";
+                        Record("KeepShopOpen", "Settled transaction; compatible owned vendor context retained");
+                        return;
+                    }
                 }
                 BeginCleanup(now);
                 return;
@@ -240,6 +249,8 @@ public sealed class TransientVendorExecution
                 return;
             }
             State = TransientVendorState.Ready;
+            if (!_allocationSelected)
+                SelectAllocation(FindNextAllocation(_index));
             var current = _alternative ?? _allocations[_index];
             var owned = _port.ReadItemCount(current.ItemId);
             var target = _targets[current.ItemId];
@@ -252,6 +263,7 @@ public sealed class TransientVendorExecution
                 _targetSatisfied = needed == 0;
                 _allocationMessage = "Inventory target already satisfied or allocation fulfilled";
                 FinishAllocation();
+                if (_retainedShop) BeginCleanup(now);
                 return;
             }
             var budgets = new Dictionary<uint, TransientPurchaseBudget>();
@@ -272,6 +284,7 @@ public sealed class TransientVendorExecution
             _activeRequested = quantity;
             _attemptedVendors.Add(current.Vendor);
             var start = _port.TryStart(SessionId, current, quantity, target, budget, out var startReason);
+            _retainedShop = false;
             Record("Request", $"allocation={current.AllocationId}; item={current.ItemId}; quantity={quantity}; otherCommitments={budget.OtherCommitments}; maximumSpend={budget.MaximumSpend}; result={start}; reason={startReason}");
             Status = startReason;
             if (start == TransientPurchaseStart.Started) State = TransientVendorState.Purchasing;
@@ -320,9 +333,39 @@ public sealed class TransientVendorExecution
 
     private void BeginCleanup(DateTime now)
     {
+        _retainedShop = false;
         State = TransientVendorState.CleaningUp;
         _cleanupStarted = now;
         Status = "Waiting for vendor interaction and purchase settlement";
+    }
+
+    private int FindNextAllocation(int start, VendorPurchaseAllocation? openShop = null)
+    {
+        var seenItems = new HashSet<uint>();
+        for (var index = start; index < _allocations.Count; index++)
+        {
+            var candidate = _allocations[index];
+            // Only the first outstanding offer for an item may move ahead.
+            if (!seenItems.Add(candidate.ItemId)) continue;
+            if (openShop != null
+                ? _port.CanContinueInteraction(SessionId, openShop, candidate)
+                : _port.IsVendorInCurrentTerritory(candidate))
+                return index;
+        }
+
+        return openShop == null ? start : -1;
+    }
+
+    private void SelectAllocation(int index)
+    {
+        _allocationSelected = true;
+        if (index == _index) return;
+
+        // Keep every other pending allocation in order and in the reservation tail.
+        var allocation = _allocations[index];
+        _allocations.RemoveAt(index);
+        _allocations.Insert(_index, allocation);
+        Record("RoutePriority", $"allocation={allocation.AllocationId}; item={allocation.ItemId}; vendor={allocation.Vendor.NpcId}");
     }
 
     private void TryNextAuthorizedVendor()
@@ -341,6 +384,7 @@ public sealed class TransientVendorExecution
             _targetSatisfied ? 0 : current.RequestedOutputQuantity - _acquired, _uncertain ? null : _allocationSpend, _allocationMessage));
         Record("AllocationFinished", $"allocation={current.AllocationId}; acquired={_acquired}; unspentReservationReleased={!_uncertain}");
         _index++;
+        _allocationSelected = false;
         _acquired = 0;
         _allocationSpend = 0;
         _allocationCosts.Clear();
