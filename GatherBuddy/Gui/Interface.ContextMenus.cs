@@ -318,9 +318,9 @@ public partial class Interface
         return preset;
     }
 
-    public static void CreateGatherWindowContextMenu(IGatherable item, bool clicked)
+    public static void CreateGatherWindowContextMenu(IGatherable item, bool clicked, bool actionsLocked = false)
     {
-        if (clicked)
+        if (clicked && !actionsLocked)
         {
             M3Menu.Open(item.Name[GatherBuddy.Language]);
         }
@@ -328,6 +328,12 @@ public partial class Interface
         using var menu = M3Menu.Begin(item.Name[GatherBuddy.Language]);
         if (!menu.IsOpen)
         {
+            return;
+        }
+
+        if (actionsLocked)
+        {
+            M3Menu.Close();
             return;
         }
 

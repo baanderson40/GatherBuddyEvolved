@@ -84,6 +84,7 @@ public static class CraftingGatherBridge
     public static bool IsAcquiringMaterials => _isQueueMode && _queueProcessor?.IsAcquiringMaterials == true;
     public static bool HasActiveCraftingLogQueue => _isQueueMode && _queueProcessor != null
         && _queueProcessor.CurrentState is not (CraftingQueueProcessor.QueueState.Idle or CraftingQueueProcessor.QueueState.Complete or CraftingQueueProcessor.QueueState.Cancelled);
+    internal static bool LocksGatherWindowActions => HasActiveCraftingLogQueue || _recipeIdToCraft != 0;
     public static bool HasAcquisitionOwnership => IsAcquiringMaterials || (_activeExecutionPlan?.PurchasePolicy.Enabled == true
          && _queueProcessor?.CurrentState is CraftingQueueProcessor.QueueState.NavigatingToRetainerBell
             or CraftingQueueProcessor.QueueState.WithdrawingFromRetainer or CraftingQueueProcessor.QueueState.WaitingForRetainerTravel);
