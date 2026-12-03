@@ -13,13 +13,16 @@ public partial class CraftingQueueProcessor
     public string AcquisitionStatus { get; private set; } = string.Empty;
     public string? ActivePurchaseItemName => _currentState == QueueState.PurchasingMaterials && _executionPlan != null
         ? GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_executionPlan.AcquisitionSessionId) : null;
+    public MarketboardPurchaseProposal? MarketboardPurchaseProposal => _acquisition?.MarketboardProposal;
     public IReadOnlyList<string> AcquisitionShortages { get; private set; } = Array.Empty<string>();
     public bool CanRetryMaterialAcquisition => _executionPlan?.InventoryOnly != true;
     public string AcquisitionPolicyDescription => _executionPlan?.PurchasePolicy.Enabled == true
         ? $"Purchase policy: {_executionPlan.PurchasePolicy.Origin}; gil cap={_executionPlan.PurchasePolicy.MaximumGilSpendPerRun?.ToString() ?? "unlimited"}; GC seal reserve={_executionPlan.PurchasePolicy.GrandCompanySealReserve}; reserves: {string.Join(", ", _executionPlan.PurchasePolicy.CurrencyReservesByItemId.Select(p => $"{p.Key}={p.Value}"))}"
         : string.Empty;
     public bool IsAcquiringMaterials => _currentState is QueueState.PlanningAcquisition or QueueState.WaitingForVendorData
-        or QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup;
+        or QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup or QueueState.PlanningMarketboard
+        or QueueState.AwaitingMarketboardApproval or QueueState.MarketboardTravel or QueueState.MarketboardPurchasing
+        or QueueState.MarketboardCleanup;
 
     private void BeginMaterialAcquisition()
     {
@@ -48,6 +51,11 @@ public partial class CraftingQueueProcessor
             CraftingAcquisitionState.WaitingForVendorData => QueueState.WaitingForVendorData,
             CraftingAcquisitionState.Purchasing => QueueState.PurchasingMaterials,
             CraftingAcquisitionState.WaitingForCleanup => QueueState.WaitingForVendorCleanup,
+            CraftingAcquisitionState.PlanningMarketboard => QueueState.PlanningMarketboard,
+            CraftingAcquisitionState.AwaitingMarketboardApproval => QueueState.AwaitingMarketboardApproval,
+            CraftingAcquisitionState.MarketboardTravel => QueueState.MarketboardTravel,
+            CraftingAcquisitionState.MarketboardPurchasing => QueueState.MarketboardPurchasing,
+            CraftingAcquisitionState.MarketboardCleanup => QueueState.MarketboardCleanup,
             CraftingAcquisitionState.Failed => QueueState.AcquisitionFailed,
             CraftingAcquisitionState.Cancelled => QueueState.Cancelled,
             _ => QueueState.WaitingForGather,
@@ -137,6 +145,12 @@ public partial class CraftingQueueProcessor
         _pauseReason = string.Empty;
         YesAlready.Lock();
         BeginMaterialAcquisition();
+    }
+
+    public bool ApproveMarketboardPurchase()
+    {
+        if (_currentState != QueueState.AwaitingMarketboardApproval || _acquisition == null) return false;
+        return _acquisition.ApproveMarketboardPurchase();
     }
 
     private void BlockAcquisition(string reason, QueueState state = QueueState.BlockedByMaterials)

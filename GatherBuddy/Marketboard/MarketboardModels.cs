@@ -12,6 +12,9 @@ public sealed class MarketListing
     public string WorldName    { get; init; } = string.Empty;
     public string DataCenter   { get; init; } = string.Empty;
     public long StackTotal => (long)PricePerUnit * Quantity;
+    public uint? TotalTax { get; init; }
+    // Cached listings do not reliably include buyer tax. Live listings carry the actual fee.
+    public ulong StackTotalWithTax => (ulong)StackTotal + (TotalTax ?? (ulong)StackTotal / 20);
 }
 
 public sealed class MarketItemData

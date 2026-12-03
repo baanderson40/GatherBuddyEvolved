@@ -23,6 +23,7 @@
     <Compile Include="../../GatherBuddy/FishTimer/Parser/HookInitialization.cs" Link="Production/HookInitialization.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardModels.cs" Link="Production/MarketboardModels.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketLookupCoordinator.cs" Link="Production/MarketLookupCoordinator.cs" />
+    <Compile Include="../../GatherBuddy/Marketboard/MarketboardShortagePlanner.cs" Link="Production/MarketboardShortagePlanner.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardTravelCoordinator.cs" Link="Production/MarketboardTravelCoordinator.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/UniversalisService.cs" Link="Production/UniversalisService.cs" />
     <Compile Include="../../GatherBuddy/Automation/AutoRetainerCoordinator.cs" Link="Production/AutoRetainerCoordinator.cs" />

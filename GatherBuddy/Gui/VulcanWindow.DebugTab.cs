@@ -51,6 +51,13 @@ public partial class VulcanWindow
             }
         }
 
+        using (M3Card.Begin("##debugMarketboardCapture", "Marketboard purchase test", FontAwesomeIcon.ShoppingCart,
+                   M3.AccentFor(5), M3CardStyle.Filled,
+                   "Capture manually or explicitly approve one purchase from an open native confirmation."))
+        {
+            _marketboardPurchaseCapture.Draw();
+        }
+
         using (M3Card.Begin("##debugMateria", "Materia extraction", FontAwesomeIcon.Gem, M3.AccentFor(3)))
         {
             M3Widgets.RowValue("Extraction unlocked", Crafting.MateriaManager.IsExtractionUnlocked() ? "Yes" : "No");

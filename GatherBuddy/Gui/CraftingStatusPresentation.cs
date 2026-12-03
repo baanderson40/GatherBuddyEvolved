@@ -26,6 +26,10 @@ internal static class CraftingStatusPresentation
         var subject = state switch
         {
             CraftingQueueProcessor.QueueState.PurchasingMaterials => purchaseItemName,
+            CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval
+                or CraftingQueueProcessor.QueueState.MarketboardTravel
+                or CraftingQueueProcessor.QueueState.MarketboardPurchasing
+                or CraftingQueueProcessor.QueueState.MarketboardCleanup => purchaseItemName,
             CraftingQueueProcessor.QueueState.WaitingForGather => gatherItemName,
             _ => IsRecipePhase(state) ? recipeName : null,
         };
@@ -54,6 +58,11 @@ internal static class CraftingStatusPresentation
             CraftingQueueProcessor.QueueState.WaitingForVendorData => "Waiting for vendor data",
             CraftingQueueProcessor.QueueState.PurchasingMaterials => "Purchasing",
             CraftingQueueProcessor.QueueState.WaitingForVendorCleanup => "Vendor cleanup",
+            CraftingQueueProcessor.QueueState.PlanningMarketboard => "Checking Market Board",
+            CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval => "Market Board approval",
+            CraftingQueueProcessor.QueueState.MarketboardTravel => "Market Board travel",
+            CraftingQueueProcessor.QueueState.MarketboardPurchasing => "Market Board purchase",
+            CraftingQueueProcessor.QueueState.MarketboardCleanup => "Market Board cleanup",
             CraftingQueueProcessor.QueueState.BlockedByMaterials => "Materials blocked",
             CraftingQueueProcessor.QueueState.AcquisitionFailed => "Acquisition failed",
             CraftingQueueProcessor.QueueState.Cancelled => "Cancelled",

@@ -66,6 +66,7 @@ public partial class VulcanWindow
                    M3.AccentFor(0)))
         {
             VendorPurchasePolicyUi.DrawGlobal();
+            MarketboardPurchaseSettingsUi.DrawGlobal();
         }
 
         using (M3Card.Begin("vulcan_settings_auto_retainer", "AutoRetainer", FontAwesomeIcon.Users, M3.AccentFor(1)))

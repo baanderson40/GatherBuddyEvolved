@@ -102,6 +102,20 @@ public sealed class MarketboardService : IDisposable
         return scope;
     }
 
+    public MarketScope? GetPurchaseScope(MarketboardPurchaseScope scope)
+    {
+        var home = GetHome();
+        if (home == null) return null;
+        var options = MarketScope.Options(home);
+        return scope switch
+        {
+            MarketboardPurchaseScope.CrossDc => options.FirstOrDefault(option => option.Id == MarketScope.CrossDcId),
+            MarketboardPurchaseScope.CrossWorld => options.FirstOrDefault(option => option.Id == MarketScope.CrossWorldId),
+            MarketboardPurchaseScope.HomeWorld => options.FirstOrDefault(option => option.Id == $"world:{home.WorldId}"),
+            _ => null,
+        };
+    }
+
     public void SelectScope(MarketScope scope)
     {
         Preferences.ScopeId = scope.Id;

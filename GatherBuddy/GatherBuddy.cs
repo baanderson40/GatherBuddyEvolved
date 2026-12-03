@@ -343,7 +343,16 @@ public partial class GatherBuddy : IDalamudPlugin
         {
             RetainerBellNavigator.TickCleanup();
             MarketboardTravel?.Update();
-            if (MarketboardTravel?.Coordinator.BlocksAutomation == true) return;
+            VulcanWindow?.ArmPendingMarketboardPurchaseReview();
+            if (MarketboardTravel?.Coordinator.BlocksAutomation == true)
+            {
+                if (MarketboardTravel.IsCraftingOwnedTravel)
+                {
+                    CraftingGameInterop.Update();
+                    CraftingGatherBridge.Update();
+                }
+                return;
+            }
             AutoRetainerIntegration?.Update();
             if (AutoRetainerIntegration?.Coordinator.BlocksAutomation == true)
                 return;

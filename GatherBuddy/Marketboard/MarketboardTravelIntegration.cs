@@ -1,12 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using GatherBuddy.Crafting;
 using GatherBuddy.Automation;
 using GatherBuddy.Plugin;
+using GatherBuddy.Vulcan.Vendors;
 using Lumina.Excel.Sheets;
 
 namespace GatherBuddy.Marketboard;
@@ -16,6 +22,36 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
 {
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private bool _disposed;
+    private MarketTravelDestination? _purchaseReviewDestination;
+    private Guid _purchaseReviewRequestId;
+    private bool _purchaseReviewPending;
+    private bool _purchaseReviewActivationSent;
+    private bool _purchaseSearchWaitStarted;
+    private bool _sellerResultsLifecycleSeen;
+    private string _sellerResultsStableSignature = string.Empty;
+    private int _sellerResultsStableSamples;
+    private TimeSpan _sellerResultsStableSince;
+    private int _purchaseReviewStableRow = -1;
+    private int _purchaseReviewStableSamples;
+    private string _purchaseReviewStableSignature = string.Empty;
+    private TimeSpan _purchaseReviewStableSince;
+    private bool _purchaseReviewReady;
+    private TimeSpan _purchaseReviewDeadline;
+    private Guid _craftingPurchaseOwner;
+    private Guid _craftingTravelRequestId;
+    private bool _startingCraftingRequest;
+    private Guid _startingCraftingSession;
+    private Guid _craftingCleanupSession;
+    private TimeSpan _craftingCleanupDeadline;
+    private string? _craftingCleanupPendingAddon;
+    private bool _keepCraftingBoardOpen;
+    private bool _reuseSellerResults;
+    public MarketboardPurchaseCleanupState CraftingPurchaseCleanupState { get; private set; }
+    public string CraftingPurchaseCleanupStatus { get; private set; } = string.Empty;
+    public string PurchaseReviewStatus { get; private set; } = string.Empty;
+    public bool IsCraftingOwnedTravel => _craftingPurchaseOwner != Guid.Empty
+        && _craftingTravelRequestId != Guid.Empty && _craftingTravelRequestId == Coordinator.RequestId
+        && Coordinator.BlocksAutomation;
     public MarketboardTravelCoordinator Coordinator { get; }
     public MarketboardTravelIntegration() => Coordinator = new(this);
 
@@ -65,7 +101,14 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
                 return "Finish Vulcan retainer interaction cleanup before Marketboard travel.";
             if (GatherBuddy.AutoGather.Enabled || GatherBuddy.AutoGather.TaskManager.IsBusy)
                 return "Stop gathering/fishing and let queued GBR actions settle first.";
-            if (CraftingGatherBridge.AutoRetainerOwner != null || CraftingGatherBridge.HasAcquisitionOwnership
+            var ownsCraftingSession = _startingCraftingRequest
+                ? _startingCraftingSession != Guid.Empty
+                    && CraftingGatherBridge.IsAcquiringMaterialsFor(_startingCraftingSession)
+                : IsCraftingOwnedTravel
+                    && _craftingPurchaseOwner != Guid.Empty
+                    && CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner);
+            if ((CraftingGatherBridge.AutoRetainerOwner != null && !ownsCraftingSession)
+                || (CraftingGatherBridge.HasAcquisitionOwnership && !ownsCraftingSession)
                 || CraftingGatherBridge.WaitingForGatherComplete || CraftingGatherBridge.RecipeToCraft != 0)
                 return "Stop the Vulcan queue/material acquisition first.";
             if (CraftingGameInterop.CurrentState is not (CraftingGameInterop.CraftState.IdleNormal or CraftingGameInterop.CraftState.IdleBetween))
@@ -125,6 +168,14 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     public unsafe bool TrySearchItem(MarketTravelDestination destination, out string reason)
     {
         reason = string.Empty;
+        if (_reuseSellerResults && _purchaseReviewRequestId == Coordinator.RequestId
+            && IsSellerResultsOpen() && GetSearchedItemId() == destination.ItemId)
+        {
+            _sellerResultsLifecycleSeen = true;
+            _purchaseReviewActivationSent = true;
+            Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Reusing open seller listings for item {destination.ItemId}; checking stability again.");
+            return true;
+        }
         if (!GenericHelpers.TryGetAddonByName<AddonItemSearch>("ItemSearch", out var addon) || addon == null
             || !addon->IsVisible || addon->SearchTextInput == null)
         {
@@ -152,14 +203,620 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     }
 
     public bool Start(MarketTravelDestination destination, out string reason) => Coordinator.Start(destination, _clock.Elapsed, out reason);
+    public bool StartPurchaseReview(MarketTravelDestination destination, out string reason)
+        => StartPurchaseReview(destination, reuseSellerResults: false, out reason);
+
+    private bool StartPurchaseReview(MarketTravelDestination destination, bool reuseSellerResults, out string reason)
+    {
+        if (destination.PurchaseAuthorization is not { Quantity: > 0 } authorization
+            || (authorization.MaximumStackTotal is { } total ? total == 0 : authorization.MaximumUnitPrice == 0))
+        {
+            reason = "A valid one-stack purchase authorization is required.";
+            return false;
+        }
+        if (_purchaseReviewPending || _purchaseReviewReady)
+        {
+            reason = "Finish the active guided Marketboard purchase review first.";
+            return false;
+        }
+        if (IsSellerResultsOpen() && !reuseSellerResults)
+        {
+            reason = "Close the current seller listing window before starting a guided purchase review.";
+            return false;
+        }
+        if (!Start(destination, out reason)) return false;
+        _purchaseReviewDestination = destination;
+        _purchaseReviewRequestId = Coordinator.RequestId;
+        _reuseSellerResults = reuseSellerResults;
+        _purchaseReviewPending = true;
+        _purchaseReviewActivationSent = false;
+        _purchaseSearchWaitStarted = false;
+        _sellerResultsLifecycleSeen = false;
+        ResetSellerResultsStability();
+        ResetPurchaseReviewCandidate();
+        _purchaseReviewReady = false;
+        _purchaseReviewDeadline = TimeSpan.MaxValue;
+        PurchaseReviewStatus = $"Authorized one stack of {destination.ItemName}; travelling to {destination.WorldName}.";
+        Dalamud.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "ItemSearchResult", OnSellerResultsLifecycle);
+        Dalamud.AddonLifecycle.RegisterListener(AddonEvent.PostShow, "ItemSearchResult", OnSellerResultsLifecycle);
+        return true;
+    }
+
+    public bool StartPurchaseReviewForCrafting(MarketTravelDestination destination, Guid session, out string reason)
+        => StartForCrafting(destination, session, returningHome: false, out reason);
+
+    public bool StartReturnHomeForCrafting(uint homeWorld, Guid session, out string reason)
+    {
+        if (Dalamud.GameData.GetExcelSheet<World>()?.TryGetRow(homeWorld, out var world) != true
+            || world.DataCenter.ValueNullable?.Name.ExtractText() is not { Length: > 0 } dc)
+        {
+            reason = "Could not resolve the character's home world.";
+            return false;
+        }
+        return StartForCrafting(new(homeWorld, world.Name.ExtractText(), dc, 0, string.Empty, false),
+            session, returningHome: true, out reason);
+    }
+
+    private bool StartForCrafting(MarketTravelDestination destination, Guid session, bool returningHome, out string reason)
+    {
+        if (session == Guid.Empty)
+        {
+            reason = "Crafting Market Board purchase has no owning session.";
+            return false;
+        }
+        if (_craftingPurchaseOwner != Guid.Empty && _craftingPurchaseOwner != session)
+        {
+            reason = "Another crafting session owns Market Board purchasing.";
+            return false;
+        }
+
+        _startingCraftingRequest = true;
+        _startingCraftingSession = session;
+        try
+        {
+            var previousRequest = Coordinator.RequestId;
+            var reuseSellerResults = _craftingPurchaseOwner == session
+                && Coordinator.Destination is { } previous
+                && previous.WorldId == destination.WorldId && previous.ItemId == destination.ItemId
+                && Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId == destination.WorldId
+                && GetSearchedItemId() == destination.ItemId;
+            var started = returningHome
+                ? Coordinator.StartReturnHome(destination, _clock.Elapsed, out reason)
+                : StartPurchaseReview(destination, reuseSellerResults, out reason);
+            if (started || Coordinator.RequestId != previousRequest && Coordinator.BlocksAutomation)
+            {
+                _craftingPurchaseOwner = session;
+                _craftingTravelRequestId = Coordinator.RequestId;
+            }
+            return started;
+        }
+        finally
+        {
+            _startingCraftingRequest = false;
+            _startingCraftingSession = Guid.Empty;
+        }
+    }
+
+    public void ReleaseCraftingPurchaseOwner(Guid session, bool stopTravel)
+    {
+        if (session == Guid.Empty || _craftingPurchaseOwner != session) return;
+        if (stopTravel && Coordinator.BlocksAutomation)
+        {
+            Coordinator.StopFollowup(_clock.Elapsed);
+            return;
+        }
+        if (Coordinator.BlocksAutomation) return;
+        _craftingPurchaseOwner = Guid.Empty;
+        _craftingTravelRequestId = Guid.Empty;
+        if (_craftingCleanupSession == session
+            && (CraftingPurchaseCleanupState is MarketboardPurchaseCleanupState.Complete or MarketboardPurchaseCleanupState.Failed))
+        {
+            _craftingCleanupSession = Guid.Empty;
+            _craftingCleanupPendingAddon = null;
+        }
+    }
+
+    public bool BeginCraftingPurchaseCleanup(Guid session, out string reason, bool keepBoardOpen = false)
+    {
+        if (session == Guid.Empty || _craftingPurchaseOwner != session
+            || _craftingTravelRequestId == Guid.Empty || _craftingTravelRequestId != Coordinator.RequestId)
+        {
+            reason = "Crafting session does not own the Market Board attempt.";
+            return false;
+        }
+
+        _craftingCleanupSession = session;
+        _craftingCleanupDeadline = _clock.Elapsed + TimeSpan.FromSeconds(10);
+        _craftingCleanupPendingAddon = null;
+        _keepCraftingBoardOpen = keepBoardOpen;
+        CraftingPurchaseCleanupState = MarketboardPurchaseCleanupState.Waiting;
+        CraftingPurchaseCleanupStatus = "Closing crafting-owned Market Board windows.";
+        reason = string.Empty;
+        return true;
+    }
+
+    public MarketboardPurchaseCleanupState TickCraftingPurchaseCleanup(Guid session, out string status)
+    {
+        if (_craftingCleanupSession != session || session == Guid.Empty)
+        {
+            status = "Crafting Market Board cleanup ownership was lost.";
+            CraftingPurchaseCleanupState = MarketboardPurchaseCleanupState.Failed;
+            return CraftingPurchaseCleanupState;
+        }
+
+        if (_clock.Elapsed >= _craftingCleanupDeadline)
+        {
+            var blocker = GetCraftingPurchaseCleanupBlocker() ?? "closure was not verified before the deadline";
+            status = $"Market Board cleanup timed out: {blocker}.";
+            CraftingPurchaseCleanupStatus = status;
+            CraftingPurchaseCleanupState = MarketboardPurchaseCleanupState.Failed;
+            return CraftingPurchaseCleanupState;
+        }
+
+        unsafe
+        {
+            if (_craftingCleanupPendingAddon != null)
+            {
+                if (IsAddonVisible(_craftingCleanupPendingAddon))
+                {
+                    status = $"Waiting for {_craftingCleanupPendingAddon} to close.";
+                    CraftingPurchaseCleanupStatus = status;
+                    return MarketboardPurchaseCleanupState.Waiting;
+                }
+                _craftingCleanupPendingAddon = null;
+            }
+
+            foreach (var addonName in CraftingCleanupAddons())
+            {
+                if (!GenericHelpers.TryGetAddonByName<AtkUnitBase>(addonName, out var addon)
+                    || addon == null || !addon->IsVisible) continue;
+
+                _craftingCleanupPendingAddon = addonName;
+                status = $"Closing {addonName}.";
+                CraftingPurchaseCleanupStatus = status;
+                Callback.Fire(addon, true, -1);
+                return MarketboardPurchaseCleanupState.Waiting;
+            }
+        }
+
+        var remaining = GetCraftingPurchaseCleanupBlocker();
+        if (remaining != null)
+        {
+            status = $"Waiting for Market Board cleanup: {remaining}.";
+            CraftingPurchaseCleanupStatus = status;
+            return MarketboardPurchaseCleanupState.Waiting;
+        }
+
+        status = _keepCraftingBoardOpen
+            ? "Seller listings closed; keeping the Market Board search open."
+            : "Market Board windows closed and player interaction settled.";
+        CraftingPurchaseCleanupStatus = status;
+        CraftingPurchaseCleanupState = MarketboardPurchaseCleanupState.Complete;
+        return CraftingPurchaseCleanupState;
+    }
+
+    private unsafe string? GetCraftingPurchaseCleanupBlocker()
+    {
+        foreach (var addonName in CraftingCleanupAddons())
+            if (IsAddonVisible(addonName)) return $"{addonName} still open";
+        if (_keepCraftingBoardOpen && IsAddonVisible("ItemSearch"))
+            return IsAddonVisible("SelectYesno") ? "confirmation still open" : null;
+        return VendorInteractionHelper.GetVendorExitBlocker();
+    }
+
+    private IEnumerable<string> CraftingCleanupAddons()
+    {
+        yield return "ItemDetail";
+        yield return "ItemSearchResult";
+        if (!_keepCraftingBoardOpen) yield return "ItemSearch";
+    }
+
+    private static unsafe bool IsAddonVisible(string addonName)
+        => GenericHelpers.TryGetAddonByName<AtkUnitBase>(addonName, out var addon) && addon != null && addon->IsVisible;
+
+    public bool TryTakePurchaseReview(out MarketTravelDestination destination)
+    {
+        if (!_purchaseReviewReady || _purchaseReviewDestination == null)
+        {
+            destination = null!;
+            return false;
+        }
+        destination = _purchaseReviewDestination;
+        _purchaseReviewReady = false;
+        _purchaseReviewDestination = null;
+        PurchaseReviewStatus = string.Empty;
+        return true;
+    }
+
     public void StopFollowup() => Coordinator.StopFollowup(_clock.Elapsed);
     public bool Recover() => Coordinator.Recover(_clock.Elapsed);
-    public void Update() { if (!_disposed) Coordinator.Tick(_clock.Elapsed); }
+    public void Update()
+    {
+        if (_disposed) return;
+        Coordinator.Tick(_clock.Elapsed);
+        if (_craftingPurchaseOwner != Guid.Empty && _craftingCleanupSession == Guid.Empty
+            && !Coordinator.BlocksAutomation && !CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner))
+            ReleaseCraftingPurchaseOwner(_craftingPurchaseOwner, stopTravel: false);
+        try
+        {
+            TickPurchaseReview();
+            if (_craftingCleanupSession != Guid.Empty
+                && !CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingCleanupSession))
+            {
+                var cleanup = TickCraftingPurchaseCleanup(_craftingCleanupSession, out var status);
+                if (cleanup is MarketboardPurchaseCleanupState.Complete or MarketboardPurchaseCleanupState.Failed)
+                {
+                    CraftingPurchaseCleanupStatus = status;
+                    ReleaseCraftingPurchaseOwner(_craftingCleanupSession, stopTravel: false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            FailPurchaseReview($"Could not safely open exact item results: {ex.GetBaseException().Message}");
+        }
+    }
+
+    private void TickPurchaseReview()
+    {
+        if (!_purchaseReviewPending || _purchaseReviewDestination is not { } destination) return;
+        if (Coordinator.RequestId != _purchaseReviewRequestId)
+        {
+            FailPurchaseReview("Travel request changed; guided purchase review cancelled.");
+            return;
+        }
+        if (Coordinator.State == MarketTravelState.Failed || Coordinator.State == MarketTravelState.StoppingFollowup)
+        {
+            FailPurchaseReview("Travel did not complete; guided purchase review was not opened.");
+            return;
+        }
+        if (Coordinator.State != MarketTravelState.Complete) return;
+        if (!Coordinator.SearchStarted)
+        {
+            FailPurchaseReview("Marketboard search could not be started; guided purchase review cancelled.");
+            return;
+        }
+        if (!_purchaseSearchWaitStarted)
+        {
+            _purchaseReviewDeadline = _clock.Elapsed + TimeSpan.FromSeconds(45);
+            _purchaseSearchWaitStarted = true;
+        }
+        if (_clock.Elapsed >= _purchaseReviewDeadline)
+        {
+            FailPurchaseReview(_purchaseReviewActivationSent
+                ? _sellerResultsLifecycleSeen
+                    ? "Seller-results window opened, but live offers did not stabilize before timeout. No purchase was submitted."
+                    : "Fired the exact Fast Item Search row callback, but seller results did not open before timeout. No purchase was submitted."
+                : "Timed out waiting for the exact item search result/listing window. No purchase was submitted.");
+            return;
+        }
+
+        var result = TryOpenSellerListings(destination, out var reason);
+        if (result == SellerListingOpenResult.Pending)
+        {
+            PurchaseReviewStatus = reason;
+            return;
+        }
+        if (result == SellerListingOpenResult.Failed)
+        {
+            FailPurchaseReview(reason);
+            return;
+        }
+
+        _purchaseReviewPending = false;
+        _purchaseReviewReady = true;
+        StopSellerResultsObservation();
+        PurchaseReviewStatus = $"Live seller listings ready for authorized {destination.ItemName} stack on {destination.WorldName}.";
+        Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Verified seller listings for item {destination.ItemId}.");
+    }
+
+    private enum SellerListingOpenResult { Pending, Opened, Failed }
+
+    private unsafe SellerListingOpenResult TryOpenSellerListings(MarketTravelDestination destination, out string reason)
+    {
+        reason = "Waiting for exact Fast Item Search results.";
+        if (Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId != destination.WorldId)
+        {
+            reason = "Destination world changed before opening item listings.";
+            return SellerListingOpenResult.Failed;
+        }
+        if (!GenericHelpers.TryGetAddonByName<AddonItemSearch>("ItemSearch", out var addon) || addon == null
+            || !addon->IsVisible || addon->ResultsList == null)
+            return SellerListingOpenResult.Pending;
+
+        if (_sellerResultsLifecycleSeen)
+        {
+            var current = GetSearchedItemId();
+            if (current != destination.ItemId)
+            {
+                reason = $"Seller results opened for item {current}, expected {destination.ItemId}.";
+                return SellerListingOpenResult.Failed;
+            }
+
+            if (!TryBuildSellerResultsSignature(destination.ItemId, out var signature, out reason))
+            {
+                ResetSellerResultsStability();
+                return SellerListingOpenResult.Pending;
+            }
+
+            if (!string.Equals(signature, _sellerResultsStableSignature, StringComparison.Ordinal))
+            {
+                _sellerResultsStableSignature = signature;
+                _sellerResultsStableSamples = 1;
+                _sellerResultsStableSince = _clock.Elapsed;
+                reason = "Live offers populated; waiting for stable rows (1/3).";
+                return SellerListingOpenResult.Pending;
+            }
+
+            _sellerResultsStableSamples++;
+            var stableFor = _clock.Elapsed - _sellerResultsStableSince;
+            if (_sellerResultsStableSamples < 3 || stableFor < TimeSpan.FromMilliseconds(250))
+            {
+                reason = $"Live offers stable for {stableFor.TotalMilliseconds:F0} ms ({_sellerResultsStableSamples}/3); waiting for 250 ms.";
+                return SellerListingOpenResult.Pending;
+            }
+
+            reason = string.Empty;
+            Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Seller offers stable for {stableFor.TotalMilliseconds:F0} ms across {_sellerResultsStableSamples} samples: {signature}");
+            return SellerListingOpenResult.Opened;
+        }
+
+        var info = InfoModule.Instance();
+        var proxy = info == null ? null : info->GetInfoProxyById(InfoProxyId.CatalogSearch);
+        var catalog = (InfoProxyCatalogSearch*)proxy;
+        if (catalog == null) return SellerListingOpenResult.Pending;
+        var query = catalog->Query.ToString().Trim();
+        if (!string.Equals(query, destination.ItemName, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = $"Waiting for exact item query; current query is \"{query}\".";
+            return SellerListingOpenResult.Pending;
+        }
+
+        var list = addon->ResultsList;
+        var count = Math.Min((int)list->GetItemCount(), 20);
+        if (count <= 0)
+        {
+            reason = "Exact item query is active; waiting for Fast Item Search rows.";
+            return SellerListingOpenResult.Pending;
+        }
+
+        var entries = (InfoProxyCatalogSearch.Entry*)((byte*)catalog + 0x90);
+        var hasCatalogEntries = catalog->EntryCount > 0;
+        var matchingRows = new List<int>();
+        var rowDetails = new List<string>(count);
+        for (var index = 0; index < count; index++)
+        {
+            var renderer = list->GetItemRenderer(index);
+            if (renderer == null)
+            {
+                rowDetails.Add($"{index}=<renderer unavailable>");
+                continue;
+            }
+            var texts = ReadRowTexts(renderer);
+            var rowText = string.Join("|", texts);
+            var catalogItemId = hasCatalogEntries && index < catalog->EntryCount ? entries[index].ItemId : 0;
+            rowDetails.Add($"{index}/renderer={renderer->ListItemIndex}/catalogItem={catalogItemId}/text={rowText}");
+            if (renderer->ListItemIndex != index
+                || hasCatalogEntries && (index >= catalog->EntryCount || catalogItemId != destination.ItemId))
+                continue;
+            if (texts.Contains(destination.ItemName, StringComparer.OrdinalIgnoreCase))
+                matchingRows.Add(index);
+        }
+
+        if (matchingRows.Count == 0)
+        {
+            ResetPurchaseReviewCandidate();
+            reason = $"No exact row for {destination.ItemName} yet; query=\"{query}\", rows={count}: {string.Join("; ", rowDetails)}.";
+            return SellerListingOpenResult.Pending;
+        }
+        if (matchingRows.Count != 1)
+        {
+            ResetPurchaseReviewCandidate();
+            reason = $"Fast Item Search returned {matchingRows.Count} exact rows for item {destination.ItemId}; refusing ambiguous selection.";
+            return SellerListingOpenResult.Failed;
+        }
+        if (_purchaseReviewActivationSent)
+        {
+            reason = $"Fired ItemSearch callback for exact row {matchingRows[0]}; waiting for seller-results window.";
+            return SellerListingOpenResult.Pending;
+        }
+
+        var targetRow = matchingRows[0];
+        var targetRenderer = list->GetItemRenderer(targetRow);
+        var targetTexts = targetRenderer == null ? string.Empty : string.Join("|", ReadRowTexts(targetRenderer));
+        var catalogItemIdForTarget = hasCatalogEntries && targetRow < catalog->EntryCount ? entries[targetRow].ItemId : 0;
+        var stableSignature = $"{targetRow}|{count}|{catalogItemIdForTarget}|{targetTexts}|{list->SelectedItemIndex}|{list->HoveredItemIndex}";
+        if (_purchaseReviewStableRow != targetRow
+            || !string.Equals(_purchaseReviewStableSignature, stableSignature, StringComparison.Ordinal))
+        {
+            _purchaseReviewStableRow = targetRow;
+            _purchaseReviewStableSignature = stableSignature;
+            _purchaseReviewStableSamples = 1;
+            _purchaseReviewStableSince = _clock.Elapsed;
+            reason = $"Exact row {targetRow} found; waiting for stable list state (1/3).";
+            return SellerListingOpenResult.Pending;
+        }
+
+        _purchaseReviewStableSamples++;
+        if (_purchaseReviewStableSamples < 3 || _clock.Elapsed - _purchaseReviewStableSince < TimeSpan.FromMilliseconds(100))
+        {
+            reason = $"Exact row {targetRow} found; waiting for stable list state ({_purchaseReviewStableSamples}/3).";
+            return SellerListingOpenResult.Pending;
+        }
+
+        Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Exact item row stable: item={destination.ItemId}, row={targetRow}, " +
+            $"text={targetTexts}, selected={list->SelectedItemIndex}, hovered={list->HoveredItemIndex}; " +
+            $"firing ItemSearch addon callback values=[5,{targetRow}], updateVisibility=true.");
+        Callback.Fire((AtkUnitBase*)addon, true, 5, targetRow);
+        _purchaseReviewActivationSent = true;
+        _purchaseReviewDeadline = _clock.Elapsed + TimeSpan.FromSeconds(10);
+        reason = $"Fired ItemSearch callback [5,{targetRow}] for {destination.ItemName}; verifying seller results.";
+        return SellerListingOpenResult.Pending;
+    }
+
+    private void ResetPurchaseReviewCandidate()
+    {
+        _purchaseReviewStableRow = -1;
+        _purchaseReviewStableSamples = 0;
+        _purchaseReviewStableSignature = string.Empty;
+        _purchaseReviewStableSince = TimeSpan.Zero;
+    }
+
+    private static unsafe uint GetSearchedItemId()
+    {
+        var info = InfoModule.Instance();
+        var proxy = info == null ? null : info->GetInfoProxyById(InfoProxyId.ItemSearch);
+        return proxy == null ? 0 : ((InfoProxyItemSearch*)proxy)->SearchItemId;
+    }
+
+    private static unsafe bool IsSellerResultsOpen()
+        => GenericHelpers.TryGetAddonByName<AtkUnitBase>("ItemSearchResult", out var addon)
+            && addon != null && addon->IsVisible;
+
+    private unsafe bool TryBuildSellerResultsSignature(uint expectedItemId, out string signature, out string reason)
+    {
+        signature = string.Empty;
+        reason = "Seller-results list is not ready.";
+        if (!GenericHelpers.TryGetAddonByName<AddonItemSearchResult>("ItemSearchResult", out var addon)
+            || addon == null || addon->Results == null)
+            return false;
+
+        var info = InfoModule.Instance();
+        var proxy = info == null ? null : info->GetInfoProxyById(InfoProxyId.ItemSearch);
+        var search = (InfoProxyItemSearch*)proxy;
+        if (search == null || search->SearchItemId != expectedItemId)
+        {
+            reason = $"Waiting for live item data; proxy item={(search == null ? 0 : search->SearchItemId)}, expected={expectedItemId}.";
+            return false;
+        }
+
+        var listingCount = (int)Math.Min(search->ListingCount, 100);
+        var list = addon->Results;
+        var rowCount = Math.Min(list->GetItemCount(), listingCount);
+        if (listingCount <= 0 || rowCount <= 0)
+        {
+            reason = $"Seller-results window open; waiting for live offers (proxy={listingCount}, rows={list->GetItemCount()}).";
+            return false;
+        }
+
+        var listings = (MarketBoardListing*)((byte*)search + 0x30);
+        var rows = new List<string>(rowCount);
+        for (var row = 0; row < rowCount; row++)
+        {
+            var renderer = list->GetItemRenderer(row);
+            var component = renderer == null || renderer->ComponentNode == null
+                ? null : renderer->ComponentNode->Component;
+            if (renderer == null || renderer->ListItemIndex != row || component == null)
+            {
+                reason = $"Waiting for seller row {row} renderer to settle.";
+                return false;
+            }
+
+            var listing = listings[row];
+            var unitPrice = ParseMarketDigits(ReadText(component->GetTextNodeById(5)));
+            var quantity = ParseMarketDigits(ReadText(component->GetTextNodeById(6)));
+            if (listing.ListingId == 0 || listing.ItemId != expectedItemId
+                || unitPrice != listing.UnitPrice || quantity != listing.Quantity)
+            {
+                reason = $"Waiting for seller row {row} UI/data to agree (id={listing.ListingId}, item={listing.ItemId}, unit={unitPrice}/{listing.UnitPrice}, qty={quantity}/{listing.Quantity}).";
+                return false;
+            }
+
+            rows.Add($"{row}:{listing.ListingId}:{listing.ItemId}:{listing.IsHqItem}:{listing.UnitPrice}:{listing.Quantity}:{listing.TotalTax}");
+        }
+
+        signature = $"{expectedItemId}|{listingCount}|{rowCount}|{string.Join(";", rows)}";
+        reason = string.Empty;
+        return true;
+    }
+
+    private static unsafe string ReadText(AtkTextNode* node)
+        => node == null ? string.Empty : node->NodeText.AsDalamudSeString().TextValue;
+
+    private static uint ParseMarketDigits(string value)
+    {
+        Span<char> digits = stackalloc char[value.Length];
+        var count = 0;
+        foreach (var c in value)
+            if (char.IsDigit(c)) digits[count++] = c;
+        return uint.TryParse(digits[..count], out var result) ? result : 0;
+    }
+
+    private void ResetSellerResultsStability()
+    {
+        _sellerResultsStableSignature = string.Empty;
+        _sellerResultsStableSamples = 0;
+        _sellerResultsStableSince = TimeSpan.Zero;
+    }
+
+    private void OnSellerResultsLifecycle(AddonEvent eventType, AddonArgs args)
+    {
+        if (!_purchaseReviewPending || args.AddonName != "ItemSearchResult"
+            || eventType is not (AddonEvent.PostSetup or AddonEvent.PostShow))
+            return;
+        if (!_sellerResultsLifecycleSeen)
+            _purchaseReviewDeadline = _clock.Elapsed + TimeSpan.FromSeconds(30);
+        _sellerResultsLifecycleSeen = true;
+        ResetSellerResultsStability();
+        PurchaseReviewStatus = "Seller-results window opened; verifying item identity.";
+        Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] ItemSearchResult {eventType} observed.");
+    }
+
+    private static unsafe HashSet<string> ReadRowTexts(AtkComponentListItemRenderer* renderer)
+    {
+        var texts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (renderer == null) return texts;
+        var visited = new HashSet<nint>();
+        Span<nint> pending = stackalloc nint[128];
+        var pendingCount = 0;
+        if (renderer->RowTemplateNodeCountByte == 1 && renderer->RowTemplateNode != null)
+            pending[pendingCount++] = (nint)renderer->RowTemplateNode;
+        else if (renderer->RowTemplateNodeCountByte > 1 && renderer->RowTemplateNodeList != null)
+        {
+            for (var i = 0; i < renderer->RowTemplateNodeCountByte && pendingCount < pending.Length; i++)
+                if (renderer->RowTemplateNodeList[i] != null)
+                    pending[pendingCount++] = (nint)renderer->RowTemplateNodeList[i];
+        }
+        if (pendingCount == 0 && renderer->ComponentNode != null)
+            pending[pendingCount++] = (nint)renderer->ComponentNode;
+        while (pendingCount > 0 && visited.Count < pending.Length)
+        {
+            var node = (AtkResNode*)pending[--pendingCount];
+            if (node == null || !visited.Add((nint)node)) continue;
+            if (node->Type == NodeType.Text)
+            {
+                var text = ((AtkTextNode*)node)->NodeText.AsDalamudSeString().TextValue.Trim();
+                if (!string.IsNullOrEmpty(text)) texts.Add(text);
+            }
+            for (var child = node->ChildNode; child != null; child = child->NextSiblingNode)
+                if (pendingCount < pending.Length) pending[pendingCount++] = (nint)child;
+        }
+        return texts;
+    }
+
+    private void FailPurchaseReview(string message)
+    {
+        _purchaseReviewPending = false;
+        _purchaseReviewReady = false;
+        StopSellerResultsObservation();
+        PurchaseReviewStatus = message;
+        Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Failed safely: {message}");
+        Communicator.PrintError(message);
+    }
+    private void StopSellerResultsObservation()
+    {
+        Dalamud.AddonLifecycle.UnregisterListener(OnSellerResultsLifecycle);
+        _sellerResultsLifecycleSeen = false;
+    }
     public void Log(string message) => GatherBuddy.Log.Information(message);
     public void Notify(string message, bool error)
     {
         var text = $"Marketboard travel ({Coordinator.Destination?.WorldName}): {message}";
         if (error) Communicator.PrintError(text); else Communicator.Print(text);
     }
-    public void Dispose() => _disposed = true; // No follow-up and no global Lifestream abort on unload.
+    public void Dispose()
+    {
+        _disposed = true;
+        StopSellerResultsObservation();
+    } // No follow-up and no global Lifestream abort on unload.
 }

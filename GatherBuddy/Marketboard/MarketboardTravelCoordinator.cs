@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace GatherBuddy.Marketboard;
 
@@ -9,10 +10,23 @@ public static class MarketTravelConflictPolicy
     // shared handoff still have their own explicit conflict checks.
     public static bool AutoRetainerBlocks(bool ownsTravel, bool multiMode, bool aggregateBusy)
         => multiMode || !ownsTravel && aggregateBusy;
+
 }
 
 public enum MarketTravelState { Idle, Validating, ChangingWorld, WaitingForReadiness, GoingToMarketboard, StoppingFollowup, Complete, Failed }
-public sealed record MarketTravelDestination(uint WorldId, string WorldName, string DataCenter, uint ItemId, string ItemName, bool IsHq);
+public enum MarketboardPurchaseCleanupState { None, Waiting, Complete, Failed }
+public sealed record MarketboardPurchaseAuthorization(uint Quantity, uint MaximumUnitPrice, ulong? GilCap,
+    ulong? MaximumStackTotal = null)
+{
+    public bool Matches(uint quantity, uint unitPrice, uint tax)
+        => quantity == Quantity && (MaximumStackTotal is { } total
+            ? (ulong)quantity * unitPrice + tax <= total
+            : unitPrice <= MaximumUnitPrice);
+}
+public sealed record MarketboardPurchaseAttempt(Guid OperationId, bool Purchased, bool Certain, uint ItemId,
+    uint Quantity, ulong TotalGil, string Reason, IReadOnlyList<MarketListing>? ReplacementOffers = null);
+public sealed record MarketTravelDestination(uint WorldId, string WorldName, string DataCenter, uint ItemId, string ItemName, bool IsHq,
+    MarketboardPurchaseAuthorization? PurchaseAuthorization = null);
 public sealed record MarketTravelObservation(ulong ContentId, uint HomeWorldId, uint WorldId, bool Ready, bool Busy, bool MarketboardOpen);
 
 public interface IMarketTravelPort
@@ -38,9 +52,11 @@ public sealed class MarketboardTravelCoordinator
     private TimeSpan? _readySince;
     private bool _sawBusy;
     private bool _submitted;
+    private bool _returningHome;
     public MarketTravelState State { get; private set; }
     public MarketTravelState? FailedStage { get; private set; }
     public MarketTravelDestination? Destination { get; private set; }
+    public bool SearchStarted { get; private set; }
     public Guid RequestId { get; private set; }
     public bool BlocksAutomation { get; private set; }
     public string Status { get; private set; } = "No marketboard travel requested.";
@@ -71,6 +87,12 @@ public sealed class MarketboardTravelCoordinator
     }
 
     public bool Start(MarketTravelDestination destination, TimeSpan now, out string reason)
+        => Start(destination, now, returningHome: false, out reason);
+
+    public bool StartReturnHome(MarketTravelDestination destination, TimeSpan now, out string reason)
+        => Start(destination, now, returningHome: true, out reason);
+
+    private bool Start(MarketTravelDestination destination, TimeSpan now, bool returningHome, out string reason)
     {
         if (!CanStart(destination, out reason)) return false;
         MarketTravelObservation observation;
@@ -79,6 +101,8 @@ public sealed class MarketboardTravelCoordinator
             observation = _port.Observe();
             if (observation.ContentId == 0 || observation.HomeWorldId == 0 || !observation.Ready || observation.Busy)
                 throw new InvalidOperationException("Player/travel readiness changed; confirm again when ready.");
+            if (returningHome && destination.WorldId != observation.HomeWorldId)
+                throw new InvalidOperationException("Return destination is not the character's home world.");
         }
         catch (Exception ex) { reason = ex.GetBaseException().Message; return false; }
         RequestId = Guid.NewGuid();
@@ -87,7 +111,9 @@ public sealed class MarketboardTravelCoordinator
         LastObservation = observation;
         _character = observation.ContentId;
         _homeWorld = observation.HomeWorldId;
+        _returningHome = returningHome;
         _submitted = _sawBusy = false;
+        SearchStarted = false;
         _readySince = null;
         BlocksAutomation = true;
         SetState(MarketTravelState.Validating, "Destination validated; reserving movement");
@@ -163,6 +189,11 @@ public sealed class MarketboardTravelCoordinator
             if (State == MarketTravelState.WaitingForReadiness)
             {
                 if (!IsStable(now)) return;
+                if (_returningHome)
+                {
+                    Finish("Arrived and ready on the home world.");
+                    return;
+                }
                 if (observed.MarketboardOpen) { SearchAndFinish("Marketboard already open on destination world."); return; }
                 _submitted = true;
                 _sawBusy = false;
@@ -206,12 +237,14 @@ public sealed class MarketboardTravelCoordinator
     {
         try
         {
-            Finish(_port.TrySearchItem(Destination!, out var reason)
+            SearchStarted = _port.TrySearchItem(Destination!, out var reason);
+            Finish(SearchStarted
                 ? $"{arrivalMessage} Searching for {Destination!.ItemName}."
                 : $"{arrivalMessage} Could not start item search: {reason}");
         }
         catch (Exception ex)
         {
+            SearchStarted = false;
             Finish($"{arrivalMessage} Could not start item search; search manually. {ex.GetBaseException().Message}");
         }
     }

@@ -4,7 +4,15 @@ using System.Linq;
 
 namespace GatherBuddy.Crafting;
 
-public enum CraftingAcquisitionState { Planning, WaitingForVendorData, Purchasing, WaitingForCleanup, ReadyForGather, Failed, Cancelled }
+public enum CraftingAcquisitionState
+{
+    Planning, WaitingForVendorData, Purchasing, WaitingForCleanup, PlanningMarketboard,
+    AwaitingMarketboardApproval, MarketboardTravel, MarketboardPurchasing, MarketboardCleanup, ReadyForGather, Failed, Cancelled
+}
+
+public enum MarketboardAcquisitionProgress { NotRequired, Loading, AwaitingApproval, Travelling, Purchasing, CleaningUp, NeedsReconciliation, Complete, Failed }
+public sealed record MarketboardPurchaseProposal(uint ItemId, string ItemName, string WorldName, bool IsHq,
+    uint Quantity, ulong MaximumStackTotal, ulong EstimatedPlanTotal, uint RemainingShortage);
 
 public interface ICraftingAcquisitionPort
 {
@@ -14,6 +22,15 @@ public interface ICraftingAcquisitionPort
     TransientVendorState PurchaseState { get; }
     TransientVendorResult? PurchaseResult { get; }
     string PurchaseStatus { get; }
+    bool MarketboardPurchasesEnabled => false;
+    string MarketboardPurchaseStatus => string.Empty;
+    MarketboardPurchaseProposal? MarketboardProposal => null;
+    MarketboardAcquisitionProgress AdvanceMarketboard(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan)
+        => MarketboardAcquisitionProgress.NotRequired;
+    bool ApproveMarketboardPurchase() => false;
+    void PauseMarketboard(Guid session) { }
+    void ResumeMarketboard(Guid session) { }
+    void CancelMarketboard(Guid session) { }
     bool CanContinue(out string reason);
     void Pause(Guid session);
     void Resume(Guid session);
@@ -31,6 +48,9 @@ public sealed class CraftingAcquisitionCoordinator
     private DateTime? _pausedAt;
     private bool _startedPurchases;
     private bool _reconciling;
+    private MaterialAcquisitionPlanningInput? _marketboardInput;
+    private MaterialAcquisitionPlan? _marketboardPlan;
+    private bool _marketboardNeedsCapture;
     public Guid SessionId { get; }
     public CraftingAcquisitionState State { get; private set; } = CraftingAcquisitionState.Planning;
     public string Status { get; private set; } = "Planning material acquisition";
@@ -38,6 +58,7 @@ public sealed class CraftingAcquisitionCoordinator
     public MaterialAcquisitionPlanningInput? PurchaseInput { get; private set; }
     public MaterialAcquisitionPlanningInput? FinalInput { get; private set; }
     public MaterialAcquisitionPlan? FinalPlan { get; private set; }
+    public MarketboardPurchaseProposal? MarketboardProposal => _port.MarketboardProposal;
     public string? PurchaseFailureReason { get; private set; }
 
     public CraftingAcquisitionCoordinator(Guid session, ResolvedVendorPurchasePolicy policy,
@@ -55,6 +76,50 @@ public sealed class CraftingAcquisitionCoordinator
         if (_pausedAt.HasValue || State is CraftingAcquisitionState.ReadyForGather or CraftingAcquisitionState.Failed or CraftingAcquisitionState.Cancelled) return;
         try
         {
+            if ((State is CraftingAcquisitionState.PlanningMarketboard
+                    or CraftingAcquisitionState.AwaitingMarketboardApproval
+                    or CraftingAcquisitionState.MarketboardTravel
+                    or CraftingAcquisitionState.MarketboardPurchasing
+                    or CraftingAcquisitionState.MarketboardCleanup)
+                && !_marketboardNeedsCapture
+                && _marketboardInput != null && _marketboardPlan != null)
+            {
+                var marketboardProgress = _port.AdvanceMarketboard(_marketboardInput, _marketboardPlan);
+                Status = _port.MarketboardPurchaseStatus;
+                switch (marketboardProgress)
+                {
+                    case MarketboardAcquisitionProgress.Loading:
+                        State = CraftingAcquisitionState.PlanningMarketboard;
+                        return;
+                    case MarketboardAcquisitionProgress.AwaitingApproval:
+                        State = CraftingAcquisitionState.AwaitingMarketboardApproval;
+                        return;
+                    case MarketboardAcquisitionProgress.Travelling:
+                        State = CraftingAcquisitionState.MarketboardTravel;
+                        return;
+                    case MarketboardAcquisitionProgress.Purchasing:
+                        State = CraftingAcquisitionState.MarketboardPurchasing;
+                        return;
+                    case MarketboardAcquisitionProgress.CleaningUp:
+                        State = CraftingAcquisitionState.MarketboardCleanup;
+                        return;
+                    case MarketboardAcquisitionProgress.NeedsReconciliation:
+                        // A confirmed receipt invalidates the previous inventory snapshot.
+                        // Give inventory a fresh bounded window after travel has finished.
+                        _waitingSince = now;
+                        _nextCapture = now;
+                        _marketboardNeedsCapture = true;
+                        State = CraftingAcquisitionState.PlanningMarketboard;
+                        return;
+                    case MarketboardAcquisitionProgress.Failed:
+                        Fail(_port.MarketboardPurchaseStatus);
+                        return;
+                    case MarketboardAcquisitionProgress.Complete:
+                    case MarketboardAcquisitionProgress.NotRequired:
+                        break;
+                }
+            }
+
             if (_startedPurchases && !_reconciling)
             {
                 Status = _port.PurchaseStatus;
@@ -111,15 +176,53 @@ public sealed class CraftingAcquisitionCoordinator
                 _nextCapture = now;
                 return;
             }
+            if (_port.MarketboardPurchasesEnabled)
+            {
+                _marketboardInput = input;
+                _marketboardPlan = plan;
+                _marketboardNeedsCapture = false;
+                var progress = _port.AdvanceMarketboard(input, plan);
+                Status = _port.MarketboardPurchaseStatus;
+                switch (progress)
+                {
+                    case MarketboardAcquisitionProgress.Loading:
+                        State = CraftingAcquisitionState.PlanningMarketboard;
+                        return;
+                    case MarketboardAcquisitionProgress.AwaitingApproval:
+                        State = CraftingAcquisitionState.AwaitingMarketboardApproval;
+                        return;
+                    case MarketboardAcquisitionProgress.Travelling:
+                        State = CraftingAcquisitionState.MarketboardTravel;
+                        return;
+                    case MarketboardAcquisitionProgress.Purchasing:
+                        State = CraftingAcquisitionState.MarketboardPurchasing;
+                        return;
+                    case MarketboardAcquisitionProgress.CleaningUp:
+                        State = CraftingAcquisitionState.MarketboardCleanup;
+                        return;
+                    case MarketboardAcquisitionProgress.NeedsReconciliation:
+                        _waitingSince = now;
+                        _nextCapture = now;
+                        State = CraftingAcquisitionState.PlanningMarketboard;
+                        return;
+                    case MarketboardAcquisitionProgress.Failed:
+                        Fail(_port.MarketboardPurchaseStatus);
+                        return;
+                    case MarketboardAcquisitionProgress.Complete:
+                    case MarketboardAcquisitionProgress.NotRequired:
+                        break;
+                }
+            }
             if (!_port.CanContinue(out var reason)) { Fail(reason); return; }
             FinalInput = input;
             FinalPlan = plan;
             State = CraftingAcquisitionState.ReadyForGather;
-            Status = $"Purchases reconciled; gather={plan.Materials.Count(m => m.GatheringDemand.Total > 0)} types; unresolved={plan.Materials.Count(m => m.UnresolvedDemand.Total > 0)} types";
+            Status = $"Acquisition reconciled; gather={plan.Materials.Count(m => m.GatheringDemand.Total > 0)} types; unresolved={plan.Materials.Count(m => m.UnresolvedDemand.Total > 0)} types";
         }
         catch (Exception ex)
         {
             if (_startedPurchases) _port.Cancel(SessionId);
+            _port.CancelMarketboard(SessionId);
             Fail($"Acquisition failed: {ex.Message}");
         }
     }
@@ -147,6 +250,7 @@ public sealed class CraftingAcquisitionCoordinator
         if (_pausedAt.HasValue) return;
         _pausedAt = now;
         if (_startedPurchases) _port.Pause(SessionId);
+        _port.PauseMarketboard(SessionId);
     }
     public void Resume(DateTime now)
     {
@@ -154,12 +258,17 @@ public sealed class CraftingAcquisitionCoordinator
         _waitingSince += now - since;
         _pausedAt = null;
         if (_startedPurchases) _port.Resume(SessionId);
+        _port.ResumeMarketboard(SessionId);
     }
     public void Cancel()
     {
         if (_startedPurchases) _port.Cancel(SessionId);
+        _port.CancelMarketboard(SessionId);
         State = CraftingAcquisitionState.Cancelled;
         Status = "Material acquisition cancelled; no gathering/crafting transition authorized";
     }
     private void Fail(string reason) { State = CraftingAcquisitionState.Failed; Status = reason; }
+
+    public bool ApproveMarketboardPurchase()
+        => State == CraftingAcquisitionState.AwaitingMarketboardApproval && _port.ApproveMarketboardPurchase();
 }

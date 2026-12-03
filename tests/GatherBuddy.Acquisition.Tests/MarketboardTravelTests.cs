@@ -64,6 +64,42 @@ public class MarketboardTravelTests
     public void AutoRetainerAggregateBusyIsOnlyAStartConflict(bool ownsTravel, bool multiMode, bool busy, bool blocks)
         => Assert.Equal(blocks, MarketTravelConflictPolicy.AutoRetainerBlocks(ownsTravel, multiMode, busy));
 
+
+    [Fact]
+    public void ReturningHomeWaitsForOriginalCharacterAndStableReadinessWithoutOpeningBoard()
+    {
+        var port = new Port { Observation = new(42, 63, 40, true, false, false) };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.StartReturnHome(new(63, "Gilgamesh", "Aether", 0, "", false), At(0), out _));
+        Assert.Equal(63u, port.RequestedWorld);
+
+        port.Observation = new(0, 0, 0, false, true, false);
+        coordinator.Tick(At(6));
+        Assert.Equal(MarketTravelState.ChangingWorld, coordinator.State);
+
+        port.Observation = new(42, 63, 63, true, true, false);
+        coordinator.Tick(At(12));
+        Assert.Equal(MarketTravelState.WaitingForReadiness, coordinator.State);
+        port.Observation = port.Observation with { Busy = false };
+        coordinator.Tick(At(13));
+        Assert.True(coordinator.BlocksAutomation);
+        coordinator.Tick(At(13.5));
+
+        Assert.Equal(MarketTravelState.Complete, coordinator.State);
+        Assert.False(coordinator.BlocksAutomation);
+        Assert.Equal(0, port.Markets);
+        Assert.Equal(0, port.Searches);
+    }
+
+    [Fact]
+    public void ReturningHomeRejectsAnotherWorldBeforeSubmission()
+    {
+        var port = new Port();
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.False(coordinator.StartReturnHome(Target, At(0), out _));
+        Assert.Equal(0, port.Changes);
+    }
+
     [Fact]
     public void OwnedLifestreamTravelDoesNotFailWhenAutoRetainerMirrorsItsBusyState()
     {
@@ -177,6 +213,27 @@ public class MarketboardTravelTests
         Assert.Equal(0, port.Changes + port.Markets);
         Assert.Equal(1, port.Searches);
         Assert.Equal(Target, port.SearchedDestination);
+        Assert.True(coordinator.SearchStarted);
+    }
+
+    [Fact]
+    public void ConsecutiveRequestsOnAnOpenBoardSearchWithoutTravellingAgain()
+    {
+        var port = new Port { Observation = new(42, 63, 40, true, false, true) };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        coordinator.Tick(At(0));
+        coordinator.Tick(At(0.5));
+
+        var nextItem = Target with { ItemId = 12223, ItemName = "Raw Celestine" };
+        Assert.True(coordinator.Start(nextItem, At(1), out _));
+        coordinator.Tick(At(1));
+        coordinator.Tick(At(1.5));
+
+        Assert.Equal(MarketTravelState.Complete, coordinator.State);
+        Assert.Equal(0, port.Changes + port.Markets);
+        Assert.Equal(2, port.Searches);
+        Assert.Equal(nextItem, port.SearchedDestination);
     }
 
     [Fact]
@@ -231,6 +288,7 @@ public class MarketboardTravelTests
         Assert.False(coordinator.BlocksAutomation);
         Assert.Equal(1, port.Searches);
         Assert.Contains("Could not start item search", coordinator.Status, StringComparison.Ordinal);
+        Assert.False(coordinator.SearchStarted);
     }
 
     [Fact]

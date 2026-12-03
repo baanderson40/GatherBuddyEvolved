@@ -74,6 +74,7 @@ public partial class Configuration : IPluginConfiguration
 
     // Vulcan Configs
     public AutomaticVendorPurchasePolicy AutomaticVendorPurchases { get; set; } = new();
+    public Marketboard.MarketboardPurchaseSettings AutomaticMarketboardPurchases { get; set; } = new();
     public RaphaelSolveCoordinatorConfig RaphaelSolverConfig { get; set; } = new();
     public Vulcan.StandardSolverConfig StandardSolverConfig { get; set; } = new();
     public VulcanRepairConfig VulcanRepairConfig { get; set; } = new();
@@ -245,6 +246,9 @@ public partial class Configuration : IPluginConfiguration
                 config.AutomaticVendorPurchases ??= new();
                 config.AutomaticVendorPurchases.DrainLoadDiagnostics(purchaseTrace, "AutomaticVendorPurchases");
                 changed |= config.AutomaticVendorPurchases.Normalize(purchaseTrace, "AutomaticVendorPurchases");
+                changed |= config.AutomaticMarketboardPurchases == null;
+                config.AutomaticMarketboardPurchases ??= new();
+                changed |= config.AutomaticMarketboardPurchases.Normalize();
                 changed |= purchaseTrace.Events.Count > 0;
                 Plugin.AcquisitionTraceLogger.Write(purchaseTrace);
                 changed |= config.AutoGatherConfig == null;

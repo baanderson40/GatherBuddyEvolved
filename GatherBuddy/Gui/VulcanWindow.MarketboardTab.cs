@@ -318,6 +318,36 @@ public partial class VulcanWindow
                     }
                 }
                 if (!allowed) ImGui.TextWrapped(reason);
+                var purchaseSettings = GatherBuddy.Config.AutomaticMarketboardPurchases;
+                var purchaseAllowed = allowed && purchaseSettings.Enabled && listing.Quantity > 0
+                    && listing.PricePerUnit > 0 && _mbTravelMenuDestination != null;
+                using (ImRaii.Disabled(!purchaseAllowed))
+                {
+                    if (ImGui.MenuItem("Travel and purchase"))
+                    {
+                        if (integration != null && _mbTravelMenuDestination is { } destination)
+                        {
+                            var priceMultiplier = (ulong)(100 + purchaseSettings.AllowedPriceOveragePercent);
+                            var maxUnitPrice = Math.Min(uint.MaxValue,
+                                (ulong)listing.PricePerUnit * priceMultiplier / 100);
+                            var authorization = new MarketboardPurchaseAuthorization(
+                                checked((uint)listing.Quantity), checked((uint)maxUnitPrice),
+                                purchaseSettings.GilCapPerShortage);
+                            var purchaseDestination = destination with { PurchaseAuthorization = authorization };
+                            if (!_marketboardPurchaseCapture.ArmGuidedTravelTrace(purchaseDestination))
+                            {
+                                Plugin.Communicator.PrintError(_marketboardPurchaseCapture.Status);
+                            }
+                            else if (!integration.StartPurchaseReview(purchaseDestination, out var startError))
+                            {
+                                _marketboardPurchaseCapture.StopGuidedTravelTrace("Travel start rejected: " + startError);
+                                Plugin.Communicator.PrintError(startError);
+                            }
+                        }
+                    }
+                }
+                if (!purchaseSettings.Enabled && ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Enable automatic Market Board purchases under Vulcan > Settings > Automatic purchases.");
                 if (ImGui.MenuItem("Copy world name")) ImGui.SetClipboardText(_mbTravelMenuWorld);
                 ImGui.Separator();
                 var currentDc = Dalamud.Objects.LocalPlayer?.CurrentWorld.ValueNullable?.DataCenter.ValueNullable?.Name.ExtractText();
@@ -343,6 +373,8 @@ public partial class VulcanWindow
     {
         if (GatherBuddy.MarketboardTravel is not { } travel || travel.Coordinator.State == MarketTravelState.Idle) return;
         var coordinator = travel.Coordinator;
+        if (!string.IsNullOrEmpty(travel.PurchaseReviewStatus))
+            ImGui.TextWrapped($"Purchase · {travel.PurchaseReviewStatus}");
         ImGui.TextWrapped($"Travel · {coordinator.Destination?.WorldName}: {coordinator.Status}");
         if (coordinator.State == MarketTravelState.Failed) ImGui.TextWrapped($"Failed stage: {coordinator.FailedStage}");
         if (coordinator.State == MarketTravelState.Failed && coordinator.LastObservation is { ContentId: not 0 } observed)

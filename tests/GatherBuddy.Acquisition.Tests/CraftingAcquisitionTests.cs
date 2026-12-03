@@ -185,6 +185,85 @@ public class CraftingAcquisitionTests
         Assert.Equal(1, port.Starts);
     }
 
+    [Fact]
+    public void MarketboardTravelDoesNotUseInventoryReconciliationTimeout()
+    {
+        var port = new Port
+        {
+            Demands = [],
+            MarketboardPurchasesEnabled = true,
+            MarketboardProgress = MarketboardAcquisitionProgress.AwaitingApproval,
+        };
+        var run = Run(port);
+        run.Tick(Now);
+        run.Tick(Now.AddMilliseconds(500));
+        Assert.Equal(CraftingAcquisitionState.AwaitingMarketboardApproval, run.State);
+
+        port.MarketboardProgress = MarketboardAcquisitionProgress.Travelling;
+        port.InventoryUnavailable = true;
+        run.Tick(Now.AddSeconds(31));
+
+        Assert.Equal(CraftingAcquisitionState.MarketboardTravel, run.State);
+        Assert.Equal(2, port.Captures);
+        Assert.Equal(0, port.Cancels);
+    }
+
+    [Fact]
+    public void ConfirmedMarketboardReceiptStartsFreshInventoryTimeout()
+    {
+        var port = new Port
+        {
+            Demands = [],
+            MarketboardPurchasesEnabled = true,
+            MarketboardProgress = MarketboardAcquisitionProgress.AwaitingApproval,
+        };
+        var run = Run(port);
+        run.Tick(Now);
+        run.Tick(Now.AddMilliseconds(500));
+
+        port.MarketboardProgress = MarketboardAcquisitionProgress.NeedsReconciliation;
+        port.InventoryUnavailable = true;
+        run.Tick(Now.AddSeconds(31));
+        Assert.Equal(CraftingAcquisitionState.PlanningMarketboard, run.State);
+
+        run.Tick(Now.AddSeconds(31.5));
+        Assert.Equal(CraftingAcquisitionState.WaitingForVendorData, run.State);
+
+        run.Tick(Now.AddSeconds(60));
+        Assert.NotEqual(CraftingAcquisitionState.Failed, run.State);
+        run.Tick(Now.AddSeconds(62));
+        Assert.Equal(CraftingAcquisitionState.Failed, run.State);
+    }
+
+    [Fact]
+    public void MarketboardCleanupMustFinishBeforeInventoryReconciliation()
+    {
+        var port = new Port
+        {
+            Demands = [],
+            MarketboardPurchasesEnabled = true,
+            MarketboardProgress = MarketboardAcquisitionProgress.AwaitingApproval,
+        };
+        var run = Run(port);
+        run.Tick(Now);
+        run.Tick(Now.AddMilliseconds(500));
+
+        port.MarketboardProgress = MarketboardAcquisitionProgress.CleaningUp;
+        run.Tick(Now.AddSeconds(31));
+        Assert.Equal(CraftingAcquisitionState.MarketboardCleanup, run.State);
+        Assert.Equal(2, port.Captures);
+
+        port.MarketboardProgress = MarketboardAcquisitionProgress.NeedsReconciliation;
+        run.Tick(Now.AddSeconds(31.5));
+        Assert.Equal(CraftingAcquisitionState.PlanningMarketboard, run.State);
+        Assert.Equal(2, port.Captures);
+
+        port.InventoryUnavailable = true;
+        run.Tick(Now.AddSeconds(32));
+        Assert.Equal(CraftingAcquisitionState.WaitingForVendorData, run.State);
+        Assert.Equal(3, port.Captures);
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -382,9 +461,13 @@ public class CraftingAcquisitionTests
         public TransientVendorStartResult StartResult = TransientVendorStartResult.Started;
         public TransientVendorState State = TransientVendorState.Idle;
         public TransientVendorResult? Result;
+        public bool MarketboardPurchasesEnabled { get; set; }
+        public MarketboardAcquisitionProgress MarketboardProgress { get; set; }
+        public int MarketboardAdvances { get; private set; }
         public TransientVendorState PurchaseState => State;
         public TransientVendorResult? PurchaseResult => Result;
         public string PurchaseStatus => "Fake purchase status";
+        public string MarketboardPurchaseStatus => "Fake Market Board status";
         public MaterialAcquisitionPlanningInput? Capture(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
         {
             Captures++;
@@ -406,6 +489,8 @@ public class CraftingAcquisitionTests
             Result = new(session ?? Session, completion, Array.Empty<TransientAllocationResult>(), new Dictionary<uint, ulong>(), cleanup, certain);
             State = TransientVendorState.Finished;
         }
+        public MarketboardAcquisitionProgress AdvanceMarketboard(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan)
+        { MarketboardAdvances++; return MarketboardProgress; }
         public bool CanContinue(out string reason) { reason = "Other work active"; return Safe; }
         public void Pause(Guid session) => Pauses++;
         public void Resume(Guid session) => Resumes++;

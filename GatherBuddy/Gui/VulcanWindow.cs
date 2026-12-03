@@ -2,6 +2,7 @@
 using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 using GatherBuddy.Crafting;
+using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
 using GatherBuddy.Utility;
 using Lumina.Excel.Sheets;
@@ -72,6 +73,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     private Task? _artisanToggleTask = null;
 
     private ArtisanChip _artisanChip;
+    private readonly MarketboardPurchaseCapture _marketboardPurchaseCapture = new();
 
     // Debug tab state
     private uint _debugSelectedJobId = 8;
@@ -350,12 +352,39 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
 
     protected override void BeforeDrawShell()
     {
+        ArmPendingMarketboardPurchaseReview();
         _artisanChip = BuildArtisanChip();
         if (GatherBuddy.Config.ShowRecipeBrowserTooltips)
         {
             CaptureRecipesTooltipWindowBounds();
         }
     }
+
+    internal void ArmPendingMarketboardPurchaseReview()
+        => _marketboardPurchaseCapture.ArmPendingGuidedReview();
+
+    internal bool StartCraftingMarketboardPurchase(MarketTravelDestination destination, Guid session,
+        out Guid operationId, out string reason)
+    {
+        operationId = Guid.Empty;
+        if (GatherBuddy.MarketboardTravel is not { } travel)
+        {
+            reason = "Market Board travel integration is unavailable.";
+            return false;
+        }
+        if (!_marketboardPurchaseCapture.ArmGuidedTravelTrace(destination))
+        {
+            reason = _marketboardPurchaseCapture.Status;
+            return false;
+        }
+        operationId = _marketboardPurchaseCapture.GuidedPurchaseOperationId;
+        if (travel.StartPurchaseReviewForCrafting(destination, session, out reason)) return true;
+        _marketboardPurchaseCapture.StopGuidedTravelTrace("Crafting purchase travel rejected: " + reason);
+        return false;
+    }
+
+    internal bool TryTakeCraftingMarketboardPurchase(Guid operationId, out MarketboardPurchaseAttempt attempt)
+        => _marketboardPurchaseCapture.TryTakeGuidedPurchaseAttempt(operationId, out attempt);
 
     protected override float TopAppBarTrailingWidth
         => _artisanChip.Label is { } label ? M3Widgets.ChipWidth(label, _artisanChip.Icon) + M3.Space2 : 0f;
@@ -484,6 +513,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     public void Dispose()
     {
         CraftingGameInterop.CraftFinished -= OnCraftFinished;
+        _marketboardPurchaseCapture.Dispose();
         DisposeListEditor();
         GC.SuppressFinalize(this);
     }

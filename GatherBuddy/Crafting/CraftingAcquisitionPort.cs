@@ -4,6 +4,7 @@ using System.Linq;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using GatherBuddy.Automation;
+using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
 using GatherBuddy.Vulcan.Vendors;
 
@@ -12,12 +13,39 @@ namespace GatherBuddy.Crafting;
 /// <summary>Game-thread adapter. Never reads Debug preview settings or creates saved shopping lists.</summary>
 internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPlan) : ICraftingAcquisitionPort
 {
+    private readonly MarketboardPurchaseSettings _marketboardSettings = SnapshotMarketboardSettings();
+    private readonly Dictionary<(uint ItemId, bool IsHq, uint WorldId, string World), IReadOnlyList<MarketListing>> _marketboardLiveReplacements = new();
+    private readonly Dictionary<uint, ulong> _marketboardSpendByItem = new();
+    private readonly HashSet<(uint ItemId, bool IsHq)> _marketboardFinishedTargets = new();
+    private readonly HashSet<(uint ItemId, bool IsHq, string World)> _marketboardSkippedWorlds = new();
+    private readonly HashSet<uint> _marketboardFreshItems = new();
+    private MarketboardPurchaseProposal? _marketboardProposal;
+    private MarketTravelDestination? _marketboardDestination;
+    private Guid _marketboardOperationId;
+    private uint _marketboardActiveItemId;
+    private bool _marketboardActiveQuality;
+    private bool _marketboardApproved;
+    private bool _marketboardAttemptActive;
+    private bool _marketboardCleanupPending;
+    private bool _keepMarketboardOpenAfterCleanup;
+    private MarketTravelDestination? _marketboardSettledDestination;
+    private ulong _marketboardCharacter;
+    private uint _marketboardHomeWorld;
+    private bool _marketboardReturnAttempted;
+    private Guid _marketboardReturnRequestId;
+    private string? _marketboardReturnError;
+    private DateTime _marketboardWaitStarted;
+    private string _marketboardStatus = string.Empty;
+
     public Func<Dictionary<uint, IngredientQualityDemand>>? RemainingRequirements { get; set; }
     public void PrepareRetry() => executionPlan.AcquisitionRun.Retry(Service.Execution.LastResult);
     private TransientVendorPurchaseService Service => GatherBuddy.TransientVendorPurchases;
     public TransientVendorState PurchaseState => Service.Execution.State;
     public TransientVendorResult? PurchaseResult => Service.Execution.LastResult;
     public string PurchaseStatus => $"{Service.Execution.Status}. {GatherBuddy.VendorPurchaseManager.StatusText}";
+    public bool MarketboardPurchasesEnabled => _marketboardSettings.Enabled;
+    public string MarketboardPurchaseStatus => _marketboardStatus;
+    public MarketboardPurchaseProposal? MarketboardProposal => _marketboardProposal;
 
     public unsafe MaterialAcquisitionPlanningInput? Capture(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
     {
@@ -82,6 +110,375 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         reason = "Vendor cleanup complete";
         return true;
     }
+
+    public MarketboardAcquisitionProgress AdvanceMarketboard(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan)
+    {
+        if (!_marketboardSettings.Enabled) return MarketboardAcquisitionProgress.NotRequired;
+
+        if (_marketboardReturnAttempted) return AdvanceMarketboardReturn(input.SessionId);
+
+        if (_marketboardCleanupPending)
+        {
+            var travel = GatherBuddy.MarketboardTravel;
+            if (travel == null)
+            {
+                _marketboardStatus = "Market Board cleanup coordinator is unavailable.";
+                return MarketboardAcquisitionProgress.Failed;
+            }
+
+            var cleanup = travel.TickCraftingPurchaseCleanup(input.SessionId, out var status);
+            _marketboardStatus = status;
+            if (cleanup == MarketboardPurchaseCleanupState.Waiting)
+                return MarketboardAcquisitionProgress.CleaningUp;
+            if (cleanup == MarketboardPurchaseCleanupState.Failed)
+                return MarketboardAcquisitionProgress.Failed;
+
+            _marketboardCleanupPending = false;
+            if (!_keepMarketboardOpenAfterCleanup)
+            {
+                travel.ReleaseCraftingPurchaseOwner(input.SessionId, stopTravel: false);
+                _marketboardSettledDestination = null;
+            }
+            if (_marketboardProposal != null) return MarketboardAcquisitionProgress.Loading;
+            return MarketboardAcquisitionProgress.NeedsReconciliation;
+        }
+
+        if (_marketboardAttemptActive)
+        {
+            var window = GatherBuddy.VulcanWindow;
+            if (window?.TryTakeCraftingMarketboardPurchase(_marketboardOperationId, out var attempt) == true)
+            {
+                _marketboardAttemptActive = false;
+                if (!attempt.Certain)
+                {
+                    _marketboardStatus = $"Market Board purchase outcome uncertain: {attempt.Reason} Do not retry; reconcile manually.";
+                    return MarketboardAcquisitionProgress.Failed;
+                }
+
+                if (attempt.Purchased)
+                {
+                    _marketboardSpendByItem[_marketboardActiveItemId] = checked(
+                        _marketboardSpendByItem.GetValueOrDefault(_marketboardActiveItemId) + attempt.TotalGil);
+                    _marketboardSkippedWorlds.RemoveWhere(entry =>
+                        entry.ItemId == _marketboardActiveItemId && entry.IsHq == _marketboardActiveQuality);
+                    foreach (var key in _marketboardLiveReplacements.Keys
+                                 .Where(key => key.ItemId == _marketboardActiveItemId && key.IsHq == _marketboardActiveQuality).ToArray())
+                        _marketboardLiveReplacements.Remove(key);
+                    _marketboardFreshItems.Remove(_marketboardActiveItemId);
+                    _marketboardStatus = $"Bought {attempt.Quantity} × {GetItemName(_marketboardActiveItemId)} for {attempt.TotalGil:N0} gil.";
+                }
+                else if (_marketboardDestination is { } destination)
+                {
+                    if (attempt.ReplacementOffers is { } replacements)
+                        _marketboardLiveReplacements[(_marketboardActiveItemId, _marketboardActiveQuality,
+                            destination.WorldId, destination.WorldName)] = replacements;
+                    else
+                        _marketboardSkippedWorlds.Add((_marketboardActiveItemId, _marketboardActiveQuality,
+                            destination.WorldName.ToUpperInvariant()));
+                    _marketboardStatus = $"No authorized live stack on {destination.WorldName}: {attempt.Reason}";
+                }
+
+                _marketboardSettledDestination = _marketboardDestination;
+                _marketboardDestination = null;
+                _marketboardProposal = null;
+                _marketboardStatus += " Replanning from current inventory.";
+                return MarketboardAcquisitionProgress.NeedsReconciliation;
+            }
+            else if (GatherBuddy.MarketboardTravel?.Coordinator.State == MarketTravelState.Failed)
+            {
+                _marketboardStatus = "Market Board travel failed: " + GatherBuddy.MarketboardTravel.Coordinator.Status;
+                return MarketboardAcquisitionProgress.Failed;
+            }
+            else
+            {
+                _marketboardStatus = GatherBuddy.MarketboardTravel?.PurchaseReviewStatus
+                    ?? "Waiting for the authorized Market Board purchase.";
+                return GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true
+                    ? MarketboardAcquisitionProgress.Travelling
+                    : MarketboardAcquisitionProgress.Purchasing;
+            }
+        }
+
+        if (_marketboardProposal != null)
+        {
+            if (_marketboardSettings.RequireApproval && !_marketboardApproved)
+            {
+                _marketboardStatus = $"Approve one {(_marketboardProposal.IsHq ? "HQ" : "NQ")} stack of {_marketboardProposal.ItemName} on {_marketboardProposal.WorldName}.";
+                return MarketboardAcquisitionProgress.AwaitingApproval;
+            }
+
+            if (_marketboardSettledDestination is { } settled && _marketboardDestination is { } next)
+            {
+                if (settled.WorldId != next.WorldId)
+                    return BeginMarketboardCleanup(input.SessionId, keepBoardOpen: false);
+                if (settled.ItemId != 0 && settled.ItemId != next.ItemId)
+                {
+                    _marketboardSettledDestination = settled with { ItemId = 0 };
+                    return BeginMarketboardCleanup(input.SessionId, keepBoardOpen: true);
+                }
+            }
+
+            var reason = string.Empty;
+            if (_marketboardDestination?.PurchaseAuthorization is null
+                || GatherBuddy.VulcanWindow?.StartCraftingMarketboardPurchase(_marketboardDestination, input.SessionId,
+                    out _marketboardOperationId, out reason) != true)
+            {
+                _marketboardStatus = string.IsNullOrWhiteSpace(reason)
+                    ? "Vulcan Market Board purchase controls are unavailable."
+                    : "Could not start authorized Market Board travel: " + reason;
+                _marketboardProposal = null;
+                _marketboardDestination = null;
+                _marketboardApproved = false;
+                return MarketboardAcquisitionProgress.Failed;
+            }
+
+            _marketboardAttemptActive = true;
+            _marketboardSettledDestination = null;
+            _marketboardCharacter = Dalamud.PlayerState.ContentId;
+            _marketboardHomeWorld = Dalamud.Objects.LocalPlayer?.HomeWorld.RowId ?? 0;
+            _marketboardApproved = false;
+            _marketboardStatus = $"Traveling to {_marketboardDestination.WorldName} for {_marketboardProposal.ItemName} × {_marketboardProposal.Quantity}.";
+            return MarketboardAcquisitionProgress.Travelling;
+        }
+
+        var scope = GatherBuddy.MarketboardService?.GetPurchaseScope(_marketboardSettings.Scope);
+        if (scope == null)
+        {
+            if (_marketboardWaitStarted == default) _marketboardWaitStarted = DateTime.UtcNow;
+            if (DateTime.UtcNow - _marketboardWaitStarted < TimeSpan.FromSeconds(30))
+            {
+                _marketboardStatus = "Waiting for Market Board catalog and home-world scope.";
+                return MarketboardAcquisitionProgress.Loading;
+            }
+            _marketboardStatus = "Market Board scope unavailable after 30 seconds; continuing with other acquisition.";
+            return FinishMarketboardPass(input.SessionId);
+        }
+
+        foreach (var material in plan.Materials.OrderBy(material => material.ItemId))
+        {
+            if (material.UnresolvedDemand.Total <= 0) continue;
+            var demand = input.Materials.FirstOrDefault(row => row.ItemId == material.ItemId);
+            if (demand == null || demand.Method.Kind != MaterialAcquisitionMethodKind.Auto) continue;
+            var isHq = material.UnresolvedDemand.RequiredHQ > 0;
+            var shortage = isHq ? material.UnresolvedDemand.RequiredHQ
+                : material.UnresolvedDemand.Total - material.UnresolvedDemand.RequiredHQ;
+            if (shortage <= 0 || demand.CanGatherNQ && !isHq) continue;
+            var target = (material.ItemId, isHq);
+            if (_marketboardFinishedTargets.Contains(target)) continue;
+
+            var service = GatherBuddy.MarketboardService;
+            var item = service?.GetItem(material.ItemId);
+            if (item == null)
+            {
+                _marketboardStatus = $"Marketable item data unavailable for item {material.ItemId}.";
+                _marketboardFinishedTargets.Add(target);
+                continue;
+            }
+            if (!_marketboardFreshItems.Contains(material.ItemId))
+            {
+                service!.Request(material.ItemId, scope, force: true);
+                _marketboardFreshItems.Add(material.ItemId);
+                _marketboardStatus = $"Refreshing {item.Name} listings in {scope.Label}.";
+                return MarketboardAcquisitionProgress.Loading;
+            }
+
+            var snapshots = service!.Snapshot(material.ItemId, scope);
+            if (snapshots.Any(snapshot => snapshot.Pending))
+            {
+                _marketboardStatus = $"Waiting for {item.Name} listings ({snapshots.Count(snapshot => snapshot.Pending)} scope requests remain).";
+                return MarketboardAcquisitionProgress.Loading;
+            }
+
+            var offers = snapshots.Where(snapshot => snapshot.Data != null)
+                .SelectMany(snapshot => snapshot.Data!.Listings)
+                .Where(listing => scope.Targets.Any(targetScope =>
+                    targetScope.IsWorld
+                        ? string.Equals(targetScope.Name, listing.WorldName, StringComparison.OrdinalIgnoreCase)
+                        : string.Equals(targetScope.DataCenter, listing.DataCenter, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            var currentWorld = Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId;
+            string? localReplacementWorld = null;
+            foreach (var (key, replacements) in _marketboardLiveReplacements)
+            {
+                if (key.ItemId != material.ItemId || key.IsHq != isHq) continue;
+                offers.RemoveAll(listing => listing.IsHq == isHq
+                    && string.Equals(listing.WorldName, key.World, StringComparison.OrdinalIgnoreCase));
+                offers.AddRange(replacements);
+                if (replacements.Count > 0 && key.WorldId == currentWorld)
+                    localReplacementWorld = key.World;
+            }
+
+            offers.RemoveAll(listing => _marketboardSkippedWorlds.Contains((material.ItemId, isHq, listing.WorldName.ToUpperInvariant())));
+            var gil = GetCurrentGil();
+            var remainingCap = _marketboardSettings.GilCapPerShortage is { } cap
+                ? cap > _marketboardSpendByItem.GetValueOrDefault(material.ItemId)
+                    ? cap - _marketboardSpendByItem.GetValueOrDefault(material.ItemId) : 0
+                : ulong.MaxValue;
+            var budget = Math.Min(gil, remainingCap);
+            var reason = string.Empty;
+            if (budget == 0 || !MarketboardShortagePlanner.TryPlan((uint)shortage, isHq, budget, offers,
+                    out var stackPlan, out reason, localReplacementWorld, _marketboardSettings.AllowedPriceOveragePercent))
+            {
+                _marketboardFinishedTargets.Add(target);
+                _marketboardStatus = $"Market Board cannot cover {shortage} × {item.Name}: {(budget == 0 ? "gil balance or cumulative shortage cap exhausted." : reason)}";
+                continue;
+            }
+
+            var selected = stackPlan!.Stacks[0];
+            var resolveReason = string.Empty;
+            var destination = GatherBuddy.MarketboardTravel?.ResolveDestination(selected, material.ItemId, item.Name, out resolveReason);
+            if (destination == null)
+            {
+                _marketboardSkippedWorlds.Add((material.ItemId, isHq, selected.WorldName.ToUpperInvariant()));
+                _marketboardStatus = $"Could not resolve {selected.WorldName}: {resolveReason}";
+                return MarketboardAcquisitionProgress.Loading;
+            }
+
+            ulong? gilCap = _marketboardSettings.GilCapPerShortage.HasValue ? remainingCap : null;
+            var purchaseDestination = destination with
+            {
+                PurchaseAuthorization = new MarketboardPurchaseAuthorization(
+                    checked((uint)selected.Quantity), MaximumUnitPrice: 0, GilCap: gilCap,
+                    MaximumStackTotal: selected.StackTotalWithTax),
+            };
+            _marketboardActiveItemId = material.ItemId;
+            _marketboardActiveQuality = isHq;
+            _marketboardDestination = purchaseDestination;
+            _marketboardProposal = new(material.ItemId, item.Name, destination.WorldName, isHq,
+                checked((uint)selected.Quantity), selected.StackTotalWithTax, stackPlan.EstimatedGil, checked((uint)shortage));
+            _marketboardApproved = false;
+            _marketboardStatus = $"Market Board proposal ready for {item.Name} on {destination.WorldName}.";
+            return _marketboardSettings.RequireApproval
+                ? MarketboardAcquisitionProgress.AwaitingApproval
+                : MarketboardAcquisitionProgress.Loading;
+        }
+
+        return FinishMarketboardPass(input.SessionId);
+    }
+
+    private MarketboardAcquisitionProgress FinishMarketboardPass(Guid session)
+    {
+        if (_marketboardSettledDestination != null)
+            return BeginMarketboardCleanup(session, keepBoardOpen: false);
+        if (_marketboardHomeWorld == 0 || IsBackOnMarketboardHomeWorld())
+            return MarketboardAcquisitionProgress.Complete;
+
+        _marketboardReturnAttempted = true;
+        var reason = Dalamud.PlayerState.ContentId != _marketboardCharacter
+            ? "The character changed after the Market Board trip."
+            : "Market Board travel integration is unavailable.";
+        if (GatherBuddy.MarketboardTravel is { } travel
+            && Dalamud.PlayerState.ContentId == _marketboardCharacter
+            && travel.StartReturnHomeForCrafting(_marketboardHomeWorld, session, out reason))
+            _marketboardReturnRequestId = travel.Coordinator.RequestId;
+        else
+            _marketboardReturnError = reason;
+
+        return AdvanceMarketboardReturn(session);
+    }
+
+    private MarketboardAcquisitionProgress BeginMarketboardCleanup(Guid session, bool keepBoardOpen)
+    {
+        var reason = "Market Board travel integration is unavailable.";
+        if (GatherBuddy.MarketboardTravel?.BeginCraftingPurchaseCleanup(session, out reason, keepBoardOpen) != true)
+        {
+            _marketboardStatus = $"Market Board cleanup could not start: {reason}";
+            return MarketboardAcquisitionProgress.Failed;
+        }
+        _keepMarketboardOpenAfterCleanup = keepBoardOpen;
+        _marketboardCleanupPending = true;
+        _marketboardStatus = keepBoardOpen ? "Closing seller listings for the next item." : "Closing Market Board windows.";
+        return MarketboardAcquisitionProgress.CleaningUp;
+    }
+
+    private MarketboardAcquisitionProgress AdvanceMarketboardReturn(Guid session)
+    {
+        var travel = GatherBuddy.MarketboardTravel;
+        var coordinator = travel?.Coordinator;
+        if (_marketboardReturnRequestId != Guid.Empty && coordinator?.RequestId == _marketboardReturnRequestId)
+        {
+            if (coordinator.State == MarketTravelState.Failed)
+                _marketboardReturnError = coordinator.Status;
+            else if (coordinator.BlocksAutomation)
+            {
+                _marketboardStatus = $"Returning to {coordinator.Destination?.WorldName}: {coordinator.Status}";
+                return MarketboardAcquisitionProgress.Travelling;
+            }
+        }
+
+        if (coordinator?.BlocksAutomation != true && IsBackOnMarketboardHomeWorld() && CanContinue(out _))
+        {
+            travel?.ReleaseCraftingPurchaseOwner(session, stopTravel: false);
+            _marketboardReturnAttempted = false;
+            _marketboardReturnRequestId = Guid.Empty;
+            _marketboardReturnError = null;
+            _marketboardStatus = "Back on the home world; refreshing inventory before continuing.";
+            return MarketboardAcquisitionProgress.NeedsReconciliation;
+        }
+
+        _marketboardStatus = _marketboardReturnError is { } error
+            ? $"Return home needs attention: {error} Settle or recover Lifestream travel and return to your home world to continue."
+            : "Waiting for the original character to be ready on the home world.";
+        return MarketboardAcquisitionProgress.Travelling;
+    }
+
+    private bool IsBackOnMarketboardHomeWorld()
+        => Dalamud.ClientState.IsLoggedIn && Dalamud.PlayerState.ContentId == _marketboardCharacter
+            && Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId == _marketboardHomeWorld;
+
+    public bool ApproveMarketboardPurchase()
+    {
+        if (_marketboardProposal == null || _marketboardDestination == null || _marketboardApproved) return false;
+        _marketboardApproved = true;
+        _marketboardStatus = "Stack approved; preparing Market Board travel.";
+        return true;
+    }
+
+    public void PauseMarketboard(Guid session)
+    {
+        if (_marketboardAttemptActive && GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true)
+            GatherBuddy.MarketboardTravel.StopFollowup();
+    }
+
+    public void ResumeMarketboard(Guid session) { }
+
+    public void CancelMarketboard(Guid session)
+    {
+        if (_marketboardSettledDestination != null && !_marketboardAttemptActive)
+            GatherBuddy.MarketboardTravel?.BeginCraftingPurchaseCleanup(session, out _);
+        if (_marketboardAttemptActive || _marketboardReturnAttempted)
+        {
+            GatherBuddy.MarketboardTravel?.ReleaseCraftingPurchaseOwner(session, stopTravel: true);
+            _marketboardAttemptActive = false;
+            _marketboardReturnAttempted = false;
+        }
+        _marketboardProposal = null;
+        _marketboardDestination = null;
+        _marketboardApproved = false;
+    }
+
+    private static MarketboardPurchaseSettings SnapshotMarketboardSettings()
+    {
+        var settings = GatherBuddy.Config.AutomaticMarketboardPurchases;
+        return new()
+        {
+            Enabled = settings.Enabled,
+            RequireApproval = settings.RequireApproval,
+            Scope = settings.Scope,
+            AllowedPriceOveragePercent = settings.AllowedPriceOveragePercent,
+            GilCapPerShortage = settings.GilCapPerShortage,
+        };
+    }
+
+    private static unsafe ulong GetCurrentGil()
+    {
+        var manager = InventoryManager.Instance();
+        return manager == null ? 0 : manager->GetGil();
+    }
+
+    private static string GetItemName(uint itemId)
+        => GatherBuddy.MarketboardService?.GetItemName(itemId) ?? $"Item {itemId}";
+
     public void Pause(Guid session) { if (Service.Execution.SessionId == session) Service.Execution.Pause(); }
     public void Resume(Guid session) { if (Service.Execution.SessionId == session) Service.Execution.Resume(); }
     public void Cancel(Guid session) { if (Service.Execution.SessionId == session) Service.Execution.Cancel(); }
