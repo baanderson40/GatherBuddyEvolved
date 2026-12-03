@@ -10,6 +10,7 @@ public partial class CraftingQueueProcessor
 {
     private CraftingAcquisitionCoordinator? _acquisition;
     private CraftingAcquisitionPort? _acquisitionPort;
+    private TimeSpan _nextTimedFallbackCheck;
     public string AcquisitionStatus { get; private set; } = string.Empty;
     public string? ActivePurchaseItemName => _currentState == QueueState.PurchasingMaterials && _executionPlan != null
         ? GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_executionPlan.AcquisitionSessionId) : null;
@@ -32,10 +33,32 @@ public partial class CraftingQueueProcessor
         _homeTravel?.Cancel();
         _homeTravel = new PreCraftHomeTravelHost();
         _acquisitionPort ??= new(_executionPlan);
+        _nextTimedFallbackCheck = default;
         _acquisition = new(_executionPlan.AcquisitionSessionId, _executionPlan.PurchasePolicy, _acquisitionPort, DateTime.UtcNow);
         _currentState = QueueState.PlanningAcquisition;
         AcquisitionStatus = $"Policy: {_executionPlan.PurchasePolicy.Origin}; gil purchase cap={_executionPlan.PurchasePolicy.MaximumGilSpendPerRun?.ToString() ?? "unlimited"}. Planning acquisition.";
         GatherBuddy.Log.Information($"[Vulcan Acquisition][{_executionPlan.AcquisitionSessionId}][P4][Start] run={_executionPlan.AcquisitionRunId}; list={_executionPlan.ListId}; policy={_executionPlan.PurchasePolicy.Origin}; enabled={_executionPlan.PurchasePolicy.Enabled}; currentInventoryOnly=True; retainerRestock={_executionPlan.RetainerRestock}; debugOverrides=False");
+        StateChanged?.Invoke(_currentState);
+    }
+
+    private void TryStartTimedMarketboardFallback()
+    {
+        if (_acquisitionPort is not { TimedFallbackEnabled: true } port
+            || _acquisition is not { State: CraftingAcquisitionState.ReadyForGather } acquisition
+            || _runClock.Elapsed < _nextTimedFallbackCheck)
+            return;
+
+        _nextTimedFallbackCheck = _runClock.Elapsed + TimeSpan.FromSeconds(2);
+        if (GatherBuddy.AutoGather.TaskManager.IsBusy || !port.CanSwitchFromGathering()
+            || !port.TryBeginTimedFallback(acquisition.BuildGatherTargets()))
+            return;
+
+        _currentState = QueueState.PlanningMarketboard;
+        acquisition.BeginTimedFallback(DateTime.UtcNow);
+        AcquisitionStatus = acquisition.Status;
+        CraftingGatherBridge.ConfirmQueueGatherHandoff();
+        CraftingGatherBridge.DeleteTemporaryGatherList();
+        GatherBuddy.Log.Information($"[Vulcan Acquisition][{acquisition.SessionId}] Checking Market Board fallback for timed-node shortages.");
         StateChanged?.Invoke(_currentState);
     }
 
@@ -67,6 +90,7 @@ public partial class CraftingQueueProcessor
         }
         if (_acquisition.State == CraftingAcquisitionState.ReadyForGather)
         {
+            _acquisitionPort?.EndTimedFallback();
             ReportAcquisitionShortages(_acquisition.FinalPlan!, onlyUnresolved: true);
             CraftingGatherBridge.CreateGatherListForMissingIngredients(_acquisition.BuildGatherTargets());
             if (_currentState == QueueState.WaitingForGather && !GatherBuddy.AutoGather.Enabled && !CraftingGatherBridge.IsGatheringComplete())

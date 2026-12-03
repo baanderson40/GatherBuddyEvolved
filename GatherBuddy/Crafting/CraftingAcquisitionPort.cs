@@ -4,8 +4,11 @@ using System.Linq;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using GatherBuddy.Automation;
+using GatherBuddy.Classes;
+using GatherBuddy.Enums;
 using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
+using GatherBuddy.Time;
 using GatherBuddy.Vulcan.Vendors;
 
 namespace GatherBuddy.Crafting;
@@ -35,7 +38,11 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     private Guid _marketboardReturnRequestId;
     private string? _marketboardReturnError;
     private DateTime _marketboardWaitStarted;
+    private DateTime? _marketboardVendorRouteWaitStarted;
     private string _marketboardStatus = string.Empty;
+    private readonly HashSet<uint> _attemptedTimedFallback = new();
+    private Dictionary<uint, int>? _timedFallbackTargets;
+    private bool _marketboardPaused;
 
     public Func<Dictionary<uint, IngredientQualityDemand>>? RemainingRequirements { get; set; }
     public void PrepareRetry() => executionPlan.AcquisitionRun.Retry(Service.Execution.LastResult);
@@ -46,6 +53,58 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     public bool MarketboardPurchasesEnabled => _marketboardSettings.Enabled;
     public string MarketboardPurchaseStatus => _marketboardStatus;
     public MarketboardPurchaseProposal? MarketboardProposal => _marketboardProposal;
+    public bool TimedFallbackEnabled => MarketboardPurchasesEnabled && _marketboardSettings.BuyTimedNodeShortages;
+
+    public bool TryBeginTimedFallback(Dictionary<uint, int> gatherTargets)
+    {
+        if (!CraftingQueueProcessor.TryCaptureCraftInventory(gatherTargets.Keys, out var inventory)) return false;
+        var candidates = new Dictionary<uint, int>();
+        var now = AutoGather.AutoGather.AdjustedServerTime;
+        var threshold = now.AddMinutes(_marketboardSettings.TimedNodeWaitMinutes);
+        foreach (var (itemId, target) in gatherTargets)
+        {
+            if (inventory[itemId].NQ >= target) continue;
+            if (!TryGetNextTimedWindow(itemId, now, out var next) || next <= now) return false;
+            if (next < threshold || _attemptedTimedFallback.Contains(itemId)
+                || executionPlan.MaterialAcquisitionMethods.GetValueOrDefault(itemId, MaterialAcquisitionMethod.Auto)
+                    .Kind != MaterialAcquisitionMethodKind.Auto
+                || GatherBuddy.MarketboardService?.GetItem(itemId) == null)
+                continue;
+            candidates.Add(itemId, target);
+        }
+        if (candidates.Count == 0) return false;
+
+        _timedFallbackTargets = candidates;
+        _attemptedTimedFallback.UnionWith(candidates.Keys);
+        return true;
+    }
+
+    public void EndTimedFallback() => _timedFallbackTargets = null;
+
+    private static bool TryGetNextTimedWindow(uint itemId, TimeStamp now, out TimeStamp next)
+    {
+        next = TimeStamp.MaxValue;
+        if (!GatherBuddy.GameData.Gatherables.TryGetValue(itemId, out var item)) return false;
+        foreach (var location in item.Locations)
+        {
+            // A normal source or unknown schedule must not trigger purchases.
+            if (location is not GatheringNode { NodeType: NodeType.Legendary or NodeType.Unspoiled or NodeType.Clouded } node
+                || node.GatheringType.ToGroup() is not (GatheringType.Miner or GatheringType.Botanist))
+                return false;
+            var window = node.Times.NextUptime(now);
+            if (window == TimeInterval.Always || window == TimeInterval.Invalid || window == TimeInterval.Never
+                || window.End <= now)
+                return false;
+            next = next.Min(window.Start);
+        }
+        return next != TimeStamp.MaxValue;
+    }
+
+    private static bool TimedWindowStillClosed(uint itemId)
+    {
+        var now = AutoGather.AutoGather.AdjustedServerTime;
+        return TryGetNextTimedWindow(itemId, now, out var next) && next > now;
+    }
 
     public unsafe MaterialAcquisitionPlanningInput? Capture(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
     {
@@ -98,12 +157,23 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
 
     public bool CanContinue(out string reason)
     {
+        if (!IsAcquisitionReady(out reason)) return false;
+        if (!GatherBuddy.AutoGather.Enabled) return true;
+        reason = "AutoGather is still active.";
+        return false;
+    }
+
+    public bool CanSwitchFromGathering()
+        => IsAcquisitionReady(out _);
+
+    private bool IsAcquisitionReady(out string reason)
+    {
         reason = "Other vendor, travel, or player activity remains active; acquisition cannot advance safely.";
         if (GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || GatherBuddy.VendorPurchaseManager.IsRunning
             || GatherBuddy.VendorBuyListManager.IsBusy || GatherBuddy.VendorNavigator.IsActive
             || !VendorInteractionHelper.IsReadyToLeaveVendor() || !Dalamud.ClientState.IsLoggedIn
             || Dalamud.Conditions[ConditionFlag.InCombat] || Dalamud.Conditions[ConditionFlag.Crafting]
-            || Dalamud.Conditions[ConditionFlag.Gathering] || GatherBuddy.AutoGather.Enabled || GatherBuddy.CollectableManager.IsRunning
+            || Dalamud.Conditions[ConditionFlag.Gathering] || GatherBuddy.CollectableManager.IsRunning
             || Dalamud.Objects.LocalPlayer == null || !GenericHelpers.IsScreenReady()) return false;
         if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress())
             || Lifestream.Enabled && Lifestream.IsBusy()) return false;
@@ -201,6 +271,13 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
 
         if (_marketboardProposal != null)
         {
+            if (_timedFallbackTargets != null && !TimedWindowStillClosed(_marketboardProposal.ItemId))
+            {
+                _marketboardProposal = null;
+                _marketboardDestination = null;
+                _marketboardApproved = false;
+                return MarketboardAcquisitionProgress.NeedsReconciliation;
+            }
             if (_marketboardSettings.RequireApproval && !_marketboardApproved)
             {
                 _marketboardStatus = $"Approve one {(_marketboardProposal.IsHq ? "HQ" : "NQ")} stack of {_marketboardProposal.ItemName} on {_marketboardProposal.WorldName}.";
@@ -256,13 +333,16 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
 
         foreach (var material in plan.Materials.OrderBy(material => material.ItemId))
         {
-            if (material.UnresolvedDemand.Total <= 0) continue;
             var demand = input.Materials.FirstOrDefault(row => row.ItemId == material.ItemId);
             if (demand == null || demand.Method.Kind != MaterialAcquisitionMethodKind.Auto) continue;
-            var isHq = material.UnresolvedDemand.RequiredHQ > 0;
-            var shortage = isHq ? material.UnresolvedDemand.RequiredHQ
-                : material.UnresolvedDemand.Total - material.UnresolvedDemand.RequiredHQ;
-            if (shortage <= 0 || demand.CanGatherNQ && !isHq) continue;
+            var timedFallback = _timedFallbackTargets != null;
+            if (timedFallback && (!_timedFallbackTargets!.ContainsKey(material.ItemId) || !TimedWindowStillClosed(material.ItemId)))
+                continue;
+            var isHq = !timedFallback && material.UnresolvedDemand.RequiredHQ > 0;
+            var shortage = timedFallback ? material.GatheringDemand.Total
+                : isHq ? material.UnresolvedDemand.RequiredHQ
+                : material.UnresolvedDemand.Total;
+            if (shortage <= 0 || !timedFallback && demand.CanGatherNQ && !isHq) continue;
             var target = (material.ItemId, isHq);
             if (_marketboardFinishedTargets.Contains(target)) continue;
 
@@ -273,6 +353,31 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 _marketboardStatus = $"Marketable item data unavailable for item {material.ItemId}.";
                 _marketboardFinishedTargets.Add(target);
                 continue;
+            }
+            if (!_marketboardSettings.AllowNonGilVendorFallback)
+            {
+                if (!VendorShopResolver.IsInitialized)
+                {
+                    VendorShopResolver.InitializeAsync();
+                    var now = DateTime.UtcNow;
+                    _marketboardVendorRouteWaitStarted ??= now;
+                    if (now - _marketboardVendorRouteWaitStarted < CraftingAcquisitionCoordinator.DataTimeout)
+                    {
+                        _marketboardStatus = "Waiting for vendor routes before checking Market Board fallback.";
+                        return MarketboardAcquisitionProgress.Loading;
+                    }
+
+                    _marketboardStatus = "Vendor routes unavailable; skipping Market Board fallback.";
+                    GatherBuddy.Log.Warning($"[Vulcan Acquisition][{input.SessionId}] {_marketboardStatus}");
+                    return FinishMarketboardPass(input.SessionId);
+                }
+                _marketboardVendorRouteWaitStarted = null;
+                if (VendorShopResolver.HasNonGilVendorRoute(material.ItemId))
+                {
+                    _marketboardFinishedTargets.Add(target);
+                    GatherBuddy.Log.Information($"[Vulcan Acquisition][{input.SessionId}] Market Board fallback disabled for {item.Name}: a non-gil vendor route exists.");
+                    continue;
+                }
             }
             if (!_marketboardFreshItems.Contains(material.ItemId))
             {
@@ -339,7 +444,14 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             {
                 PurchaseAuthorization = new MarketboardPurchaseAuthorization(
                     checked((uint)selected.Quantity), MaximumUnitPrice: 0, GilCap: gilCap,
-                    MaximumStackTotal: selected.StackTotalWithTax),
+                    MaximumStackTotal: selected.StackTotalWithTax)
+                {
+                    CanSubmit = timedFallback ? () => !_marketboardPaused
+                        && _timedFallbackTargets?.TryGetValue(material.ItemId, out var targetQuantity) == true
+                        && TimedWindowStillClosed(material.ItemId)
+                        && CraftingQueueProcessor.TryCaptureCraftInventory([material.ItemId], out var inventory)
+                        && inventory[material.ItemId].NQ < targetQuantity : null,
+                },
             };
             _marketboardActiveItemId = material.ItemId;
             _marketboardActiveQuality = isHq;
@@ -436,14 +548,16 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
 
     public void PauseMarketboard(Guid session)
     {
+        _marketboardPaused = true;
         if (_marketboardAttemptActive && GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true)
             GatherBuddy.MarketboardTravel.StopFollowup();
     }
 
-    public void ResumeMarketboard(Guid session) { }
+    public void ResumeMarketboard(Guid session) => _marketboardPaused = false;
 
     public void CancelMarketboard(Guid session)
     {
+        EndTimedFallback();
         if (_marketboardSettledDestination != null && !_marketboardAttemptActive)
             GatherBuddy.MarketboardTravel?.BeginCraftingPurchaseCleanup(session, out _);
         if (_marketboardAttemptActive || _marketboardReturnAttempted)
@@ -464,6 +578,9 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         {
             Enabled = settings.Enabled,
             RequireApproval = settings.RequireApproval,
+            AllowNonGilVendorFallback = settings.AllowNonGilVendorFallback,
+            BuyTimedNodeShortages = settings.BuyTimedNodeShortages,
+            TimedNodeWaitMinutes = settings.TimedNodeWaitMinutes,
             Scope = settings.Scope,
             AllowedPriceOveragePercent = settings.AllowedPriceOveragePercent,
             GilCapPerShortage = settings.GilCapPerShortage,

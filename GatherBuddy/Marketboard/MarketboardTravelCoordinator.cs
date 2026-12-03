@@ -18,6 +18,7 @@ public enum MarketboardPurchaseCleanupState { None, Waiting, Complete, Failed }
 public sealed record MarketboardPurchaseAuthorization(uint Quantity, uint MaximumUnitPrice, ulong? GilCap,
     ulong? MaximumStackTotal = null)
 {
+    internal Func<bool>? CanSubmit { get; init; }
     public bool Matches(uint quantity, uint unitPrice, uint tax)
         => quantity == Quantity && (MaximumStackTotal is { } total
             ? (ulong)quantity * unitPrice + tax <= total

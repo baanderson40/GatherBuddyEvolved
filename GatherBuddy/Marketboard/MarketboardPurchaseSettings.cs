@@ -14,6 +14,9 @@ public sealed class MarketboardPurchaseSettings
 {
     public bool Enabled { get; set; }
     public bool RequireApproval { get; set; } = true;
+    public bool AllowNonGilVendorFallback { get; set; } = true;
+    public bool BuyTimedNodeShortages { get; set; }
+    public int TimedNodeWaitMinutes { get; set; } = 15;
     public MarketboardPurchaseScope Scope { get; set; } = MarketboardPurchaseScope.CrossDc;
     public int AllowedPriceOveragePercent { get; set; } = 15;
     public ulong? GilCapPerShortage { get; set; }
@@ -21,6 +24,12 @@ public sealed class MarketboardPurchaseSettings
     public bool Normalize()
     {
         var changed = false;
+        var wait = Math.Clamp(TimedNodeWaitMinutes, 1, 1440);
+        if (wait != TimedNodeWaitMinutes)
+        {
+            TimedNodeWaitMinutes = wait;
+            changed = true;
+        }
         if (!Enum.IsDefined(Scope))
         {
             Scope = MarketboardPurchaseScope.CrossDc;

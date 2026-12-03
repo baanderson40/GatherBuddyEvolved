@@ -67,9 +67,9 @@ public static class VendorShopResolver
     private static DateTime _lastInitializeAttemptUtc = DateTime.MinValue;
 
     private sealed record ShopCache(List<VendorShopEntry> Gil, List<VendorShopEntry> Special,
-        List<VendorShopEntry> AcquisitionSpecial, List<VendorShopEntry> Gc, HashSet<uint> Npcs);
+        List<VendorShopEntry> AcquisitionSpecial, List<VendorShopEntry> Gc, HashSet<uint> Npcs, HashSet<uint> NonGilVendorItems);
     // Publish completed collections together; failed builds leave the previous generation intact.
-    private static volatile ShopCache _cache = new(new(), new(), new(), new(), new());
+    private static volatile ShopCache _cache = new(new(), new(), new(), new(), new(), new());
     private static Dictionary<uint, HashSet<uint>> _fallbackGilMap = new();
     private static Dictionary<uint, HashSet<uint>> _fallbackSpecialMap = new();
     private static Dictionary<uint, HashSet<uint>> _fallbackGcMap = new();
@@ -93,6 +93,7 @@ public static class VendorShopResolver
     public static IReadOnlyList<VendorShopEntry> AcquisitionSpecialEntries => _cache.AcquisitionSpecial;
     public static IReadOnlyList<VendorShopEntry> GcShopEntries      => _cache.Gc;
     public static IReadOnlySet<uint>             AllVendorNpcIds    => _cache.Npcs;
+    internal static bool HasNonGilVendorRoute(uint itemId) => _cache.NonGilVendorItems.Contains(itemId);
 
     public static IReadOnlySet<uint> GatherableIds => _gatherableIds;
     public static IReadOnlySet<uint> FishIds => _fishIds;
@@ -225,9 +226,12 @@ public static class VendorShopResolver
             stage = "Gil discovery";
             var gilEntries     = BuildGilShopEntries(gilMap, npcNames);
             stage = "Special-shop discovery";
-            var specialEntries = BuildSpecialShopEntries(specialMap, directSpecialMap, inclusionMap, inclusionRoutes, npcNames, tomestoneLookup, out var acquisitionSpecialEntries);
+            var nonGilVendorItems = new HashSet<uint>();
+            var specialEntries = BuildSpecialShopEntries(specialMap, directSpecialMap, inclusionMap, inclusionRoutes, npcNames,
+                tomestoneLookup, nonGilVendorItems, out var acquisitionSpecialEntries);
             stage = "GC discovery";
             var gcEntries      = BuildGcShopEntries(gcMap, npcNames);
+            nonGilVendorItems.UnionWith(gcEntries.Where(entry => entry.Npcs.Count > 0).Select(entry => entry.ItemId));
 
             if (gilEntries.Count == 0 && specialEntries.Count == 0 && acquisitionSpecialEntries.Count == 0 && gcEntries.Count == 0)
             {
@@ -239,7 +243,7 @@ public static class VendorShopResolver
 
             stage = "Location initialization";
             var npcIds = BuildVendorNpcIdSet(gilEntries, specialEntries.Concat(acquisitionSpecialEntries), gcEntries);
-            var replacement = new ShopCache(gilEntries, specialEntries, acquisitionSpecialEntries, gcEntries, npcIds);
+            var replacement = new ShopCache(gilEntries, specialEntries, acquisitionSpecialEntries, gcEntries, npcIds, nonGilVendorItems);
             VendorNpcLocationCache.InitializeAsync(npcIds);
             stage = "Cache publication";
             _cache = replacement;
@@ -1027,7 +1031,8 @@ public static class VendorShopResolver
         IReadOnlySet<uint> tomestoneItemIds,
         out ResolvedSpecialShopCost selectedCost,
         out int resolvedCostCount,
-        out bool hasAdditionalDistinctCosts)
+        out bool hasAdditionalDistinctCosts,
+        out bool hasNonGilCost)
     {
         var resolvedCosts = new List<ResolvedSpecialShopCost>();
         var originalIndex = 0;
@@ -1061,6 +1066,7 @@ public static class VendorShopResolver
 
         resolvedCostCount = resolvedCosts.Count;
         hasAdditionalDistinctCosts = false;
+        hasNonGilCost = resolvedCosts.Any(cost => cost.CurrencyItemId != GilCurrencyItemId);
         if (resolvedCosts.Count == 0)
         {
             selectedCost = default;
@@ -1127,7 +1133,7 @@ public static class VendorShopResolver
         Dictionary<uint, HashSet<uint>> inclusionMap,
         Dictionary<uint, List<InclusionShopRoute>> inclusionRoutes,
         Dictionary<uint, string> npcNames,
-        Dictionary<uint, uint> tomestoneLookup, out List<VendorShopEntry> acquisitionEntries)
+        Dictionary<uint, uint> tomestoneLookup, HashSet<uint> nonGilVendorItems, out List<VendorShopEntry> acquisitionEntries)
     {
         acquisitionEntries = new();
         var entries              = new List<VendorShopEntry>();
@@ -1171,8 +1177,12 @@ public static class VendorShopResolver
                                 npcs.Select(npc => npc with { ShopItemIndex = sourceItemIndex, SourceItemIndex = sourceItemIndex, SourceShopId = shop.RowId }).ToList(),
                                 VendorShopType.SpecialCurrency, VendorCurrencyGroup.BicolorGemstones));
                     }
-                    if (!TryResolvePreferredSpecialShopCost(shop.RowId, entry, useCurrencyType, itemSheet, tomestoneLookup, tomestoneItemIds, out var selectedCost, out var resolvedCostCount, out var hasAdditionalDistinctCosts))
+                    if (!TryResolvePreferredSpecialShopCost(shop.RowId, entry, useCurrencyType, itemSheet, tomestoneLookup,
+                            tomestoneItemIds, out var selectedCost, out var resolvedCostCount, out var hasAdditionalDistinctCosts, out var hasNonGilCost))
                         continue;
+                    // Include known vendor routes even if their exchanges cannot be automated.
+                    if (hasNonGilCost && npcs.Count > 0)
+                        nonGilVendorItems.UnionWith(receivedItems.Where(item => item.ReceiveCount > 0).Select(item => item.Item.RowId));
                     if (resolvedCostCount > 1)
                     {
                         multiCostListings++;

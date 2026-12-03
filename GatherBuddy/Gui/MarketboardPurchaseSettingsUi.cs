@@ -34,6 +34,33 @@ internal static class MarketboardPurchaseSettingsUi
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("When off, Gather + Craft can buy planned stacks without asking. Price, gil cap, and live balance checks still apply. Changes apply to the next run.");
 
+            var allowNonGilVendorFallback = settings.AllowNonGilVendorFallback;
+            if (ImGui.Checkbox("Allow fallback for non-gil vendor items", ref allowNonGilVendorFallback))
+            {
+                settings.AllowNonGilVendorFallback = allowNonGilVendorFallback;
+                changed = true;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("When off, Gather + Craft skips Market Board purchases for items with a known non-gil vendor exchange, even when that currency is disabled or unaffordable. Changes apply to the next run.");
+
+            var buyTimed = settings.BuyTimedNodeShortages;
+            if (ImGui.Checkbox("Buy timed-node shortages", ref buyTimed))
+            {
+                settings.BuyTimedNodeShortages = buyTimed;
+                changed = true;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("After regular gather targets are fulfilled, consider buying Auto mining and botany shortages if the next timed window is far enough away.");
+            ImGui.BeginDisabled(!buyTimed);
+            var wait = settings.TimedNodeWaitMinutes;
+            ImGui.SetNextItemWidth(VulcanUiScaling.Scaled(180f));
+            if (ImGui.InputInt("Minimum wait (real minutes)", ref wait))
+            {
+                settings.TimedNodeWaitMinutes = Math.Clamp(wait, 1, 1440);
+                changed = true;
+            }
+            ImGui.EndDisabled();
+
             var scope = (int)settings.Scope;
             ImGui.SetNextItemWidth(VulcanUiScaling.Scaled(180f));
             if (ImGui.Combo("Search scope", ref scope, ScopeNames, ScopeNames.Length))

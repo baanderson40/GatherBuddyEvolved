@@ -46,6 +46,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     private string? _craftingCleanupPendingAddon;
     private bool _keepCraftingBoardOpen;
     private bool _reuseSellerResults;
+    private int _sellerScrollRow = -1;
     public MarketboardPurchaseCleanupState CraftingPurchaseCleanupState { get; private set; }
     public string CraftingPurchaseCleanupStatus { get; private set; } = string.Empty;
     public string PurchaseReviewStatus { get; private set; } = string.Empty;
@@ -228,6 +229,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         _purchaseReviewDestination = destination;
         _purchaseReviewRequestId = Coordinator.RequestId;
         _reuseSellerResults = reuseSellerResults;
+        _sellerScrollRow = -1;
         _purchaseReviewPending = true;
         _purchaseReviewActivationSent = false;
         _purchaseSearchWaitStarted = false;
@@ -533,7 +535,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
                 return SellerListingOpenResult.Failed;
             }
 
-            if (!TryBuildSellerResultsSignature(destination.ItemId, out var signature, out reason))
+            if (!TryBuildSellerResultsSignature(destination, out var signature, out reason))
             {
                 ResetSellerResultsStability();
                 return SellerListingOpenResult.Pending;
@@ -673,12 +675,13 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         => GenericHelpers.TryGetAddonByName<AtkUnitBase>("ItemSearchResult", out var addon)
             && addon != null && addon->IsVisible;
 
-    private unsafe bool TryBuildSellerResultsSignature(uint expectedItemId, out string signature, out string reason)
+    private unsafe bool TryBuildSellerResultsSignature(MarketTravelDestination destination, out string signature, out string reason)
     {
+        var expectedItemId = destination.ItemId;
         signature = string.Empty;
         reason = "Seller-results list is not ready.";
         if (!GenericHelpers.TryGetAddonByName<AddonItemSearchResult>("ItemSearchResult", out var addon)
-            || addon == null || addon->Results == null)
+            || addon == null || !addon->AtkUnitBase.IsVisible || addon->Results == null)
             return false;
 
         var info = InfoModule.Instance();
@@ -701,28 +704,58 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
 
         var listings = (MarketBoardListing*)((byte*)search + 0x30);
         var rows = new List<string>(rowCount);
+        var renderedRows = 0;
+        var bestRow = -1;
+        var bestCost = ulong.MaxValue;
+        var bestRendered = false;
+        var excludedListing = destination.PurchaseAuthorization?.MaximumStackTotal != null
+            ? GatherBuddy.VulcanWindow?.LastSettledCraftingMarketboardListingId : null;
         for (var row = 0; row < rowCount; row++)
         {
+            var listing = listings[row];
+            if (listing.ListingId == 0 || listing.ItemId != expectedItemId || listing.Quantity == 0 || listing.UnitPrice == 0)
+            {
+                reason = $"Waiting for live seller data at row {row}.";
+                return false;
+            }
+
             var renderer = list->GetItemRenderer(row);
             var component = renderer == null || renderer->ComponentNode == null
                 ? null : renderer->ComponentNode->Component;
-            if (renderer == null || renderer->ListItemIndex != row || component == null)
-            {
-                reason = $"Waiting for seller row {row} renderer to settle.";
-                return false;
-            }
+            var rendered = renderer != null && renderer->ListItemIndex == row && component != null;
+            var verified = rendered
+                && ParseMarketDigits(ReadText(component->GetTextNodeById(5))) == listing.UnitPrice
+                && ParseMarketDigits(ReadText(component->GetTextNodeById(6))) == listing.Quantity;
+            if (verified) renderedRows++;
 
-            var listing = listings[row];
-            var unitPrice = ParseMarketDigits(ReadText(component->GetTextNodeById(5)));
-            var quantity = ParseMarketDigits(ReadText(component->GetTextNodeById(6)));
-            if (listing.ListingId == 0 || listing.ItemId != expectedItemId
-                || unitPrice != listing.UnitPrice || quantity != listing.Quantity)
+            rows.Add($"{row}:{listing.ListingId}:{listing.IsHqItem}:{listing.UnitPrice}:{listing.Quantity}:{listing.TotalTax}:{verified}");
+            if (listing.ListingId == excludedListing || listing.IsHqItem != destination.IsHq
+                || destination.PurchaseAuthorization?.Matches(listing.Quantity, listing.UnitPrice, listing.TotalTax) != true)
+                continue;
+            var cost = (ulong)listing.UnitPrice * listing.Quantity + listing.TotalTax;
+            if (cost < bestCost || cost == bestCost && verified && !bestRendered)
             {
-                reason = $"Waiting for seller row {row} UI/data to agree (id={listing.ListingId}, item={listing.ItemId}, unit={unitPrice}/{listing.UnitPrice}, qty={quantity}/{listing.Quantity}).";
-                return false;
+                bestRow = row;
+                bestCost = cost;
+                bestRendered = verified;
             }
+        }
 
-            rows.Add($"{row}:{listing.ListingId}:{listing.ItemId}:{listing.IsHqItem}:{listing.UnitPrice}:{listing.Quantity}:{listing.TotalTax}");
+        if (bestRow >= 0 && !bestRendered)
+        {
+            if (_sellerScrollRow != bestRow)
+            {
+                _sellerScrollRow = bestRow;
+                list->ScrollToItem((short)bestRow);
+                Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Bringing eligible seller row {bestRow} into view.");
+            }
+            reason = $"Waiting for eligible seller row {bestRow} to render and match live data.";
+            return false;
+        }
+        if (renderedRows == 0)
+        {
+            reason = "Waiting for rendered seller rows to match live data.";
+            return false;
         }
 
         signature = $"{expectedItemId}|{listingCount}|{rowCount}|{string.Join(";", rows)}";
@@ -796,11 +829,17 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
 
     private void FailPurchaseReview(string message)
     {
+        var wasPending = _purchaseReviewPending;
         _purchaseReviewPending = false;
         _purchaseReviewReady = false;
         StopSellerResultsObservation();
         PurchaseReviewStatus = message;
         Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Failed safely: {message}");
+        if (wasPending && _craftingPurchaseOwner != Guid.Empty
+            && _craftingTravelRequestId == _purchaseReviewRequestId
+            && Coordinator.State == MarketTravelState.Complete
+            && GatherBuddy.VulcanWindow?.ReportCraftingMarketboardReviewFailure(message) == true)
+            return;
         Communicator.PrintError(message);
     }
     private void StopSellerResultsObservation()

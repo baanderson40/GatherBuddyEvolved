@@ -186,6 +186,29 @@ public class CraftingAcquisitionTests
     }
 
     [Fact]
+    public void TimedFallbackReconcilesAgainWithoutStartingAnotherVendorPass()
+    {
+        var port = new Port { MarketboardPurchasesEnabled = true };
+        var run = Run(port);
+        run.Tick(Now);
+        Assert.Equal(1, port.Starts);
+        port.Complete();
+        run.Tick(Now.AddSeconds(1));
+        Assert.Equal(CraftingAcquisitionState.ReadyForGather, run.State);
+
+        run.BeginTimedFallback(Now.AddMinutes(2));
+        port.Inventory[100] = new(7, 0);
+        port.MarketboardProgress = MarketboardAcquisitionProgress.Complete;
+        run.Tick(Now.AddMinutes(2));
+
+        Assert.Equal(1, port.Starts);
+        Assert.False(port.CapturePurchasing.Last());
+        Assert.Equal(CraftingAcquisitionState.ReadyForGather, run.State);
+        Assert.Equal(3, run.FinalPlan!.Materials.Single().GatheringDemand.Total);
+        Assert.Equal(10, run.BuildGatherTargets()[100]);
+    }
+
+    [Fact]
     public void MarketboardTravelDoesNotUseInventoryReconciliationTimeout()
     {
         var port = new Port

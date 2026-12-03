@@ -71,6 +71,15 @@ public sealed class CraftingAcquisitionCoordinator
         _waitingSince = now;
     }
 
+    internal void BeginTimedFallback(DateTime now)
+    {
+        _reconciling = true;
+        _marketboardNeedsCapture = true;
+        _waitingSince = _nextCapture = now;
+        State = CraftingAcquisitionState.PlanningMarketboard;
+        Status = "Checking Market Board fallback for timed-node shortages.";
+    }
+
     public void Tick(DateTime now)
     {
         if (_pausedAt.HasValue || State is CraftingAcquisitionState.ReadyForGather or CraftingAcquisitionState.Failed or CraftingAcquisitionState.Cancelled) return;

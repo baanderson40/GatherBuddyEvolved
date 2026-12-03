@@ -279,6 +279,7 @@ public partial class CraftingQueueProcessor
                 break;
             case QueueState.WaitingForGather:
                 if (!GatherBuddy.AutoGather.Enabled) OnGatherInterrupted();
+                else TryStartTimedMarketboardFallback();
                 break;
             case QueueState.WaitingForJobSwitch:
                 UpdateJobSwitch();

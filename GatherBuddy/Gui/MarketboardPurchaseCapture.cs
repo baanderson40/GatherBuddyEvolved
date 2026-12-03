@@ -162,6 +162,16 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
             ImGui.BulletText(line);
     }
 
+    internal ulong LastSettledCraftingListingId => _lastSettledCraftingListingId;
+
+    internal bool ReportGuidedReviewFailure(string reason)
+    {
+        if (!_guidedTravelTrace || _guidedPurchaseOperationId == Guid.Empty) return false;
+        StopGuidedTravelTrace(reason);
+        RecordGuidedPurchaseAttempt(false, true, 0, 0, 0, reason);
+        return true;
+    }
+
     public void ArmPendingGuidedReview()
     {
         if (GatherBuddy.MarketboardTravel is not { } travel || !travel.TryTakePurchaseReview(out var destination))
@@ -945,6 +955,15 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
                 || (liveOffers != null && candidate.ListingId == _lastSettledCraftingListingId))
                 continue;
 
+            if (liveOffers != null && candidate.UnitPrice <= int.MaxValue && candidate.Quantity <= int.MaxValue)
+                liveOffers.Add(new()
+                {
+                    WorldName = destination.WorldName, DataCenter = destination.DataCenter, IsHq = candidate.IsHqItem,
+                    PricePerUnit = (int)candidate.UnitPrice, Quantity = (int)candidate.Quantity, TotalTax = candidate.TotalTax,
+                });
+            if (authorization != null && !authorization.Matches(candidate.Quantity, candidate.UnitPrice, candidate.TotalTax))
+                continue;
+
             var renderer = list->GetItemRenderer(row);
             var component = renderer == null || renderer->ComponentNode == null
                 ? null : renderer->ComponentNode->Component;
@@ -954,15 +973,6 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
             var displayedUnit = ParseDigits(ReadNodeText(component->GetTextNodeById(5)));
             var displayedQuantity = ParseDigits(ReadNodeText(component->GetTextNodeById(6)));
             if (displayedUnit != candidate.UnitPrice || displayedQuantity != candidate.Quantity)
-                continue;
-
-            if (liveOffers != null && candidate.UnitPrice <= int.MaxValue && candidate.Quantity <= int.MaxValue)
-                liveOffers.Add(new()
-                {
-                    WorldName = destination.WorldName, DataCenter = destination.DataCenter, IsHq = candidate.IsHqItem,
-                    PricePerUnit = (int)candidate.UnitPrice, Quantity = (int)candidate.Quantity, TotalTax = candidate.TotalTax,
-                });
-            if (authorization != null && !authorization.Matches(candidate.Quantity, candidate.UnitPrice, candidate.TotalTax))
                 continue;
 
             var candidateTotal = (ulong)candidate.UnitPrice * candidate.Quantity + candidate.TotalTax;
@@ -1153,6 +1163,12 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
         if (inventory == null || inventory->GetGil() < cost)
         {
             reason = "Current gil balance is unavailable or below the purchase total.";
+            return false;
+        }
+
+        if (automatic && _automaticPurchaseAuthorization!.CanSubmit?.Invoke() == false)
+        {
+            reason = "Timed-node fallback is no longer eligible; leaving the material to gathering.";
             return false;
         }
 

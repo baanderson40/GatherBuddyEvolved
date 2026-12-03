@@ -386,6 +386,11 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     internal bool TryTakeCraftingMarketboardPurchase(Guid operationId, out MarketboardPurchaseAttempt attempt)
         => _marketboardPurchaseCapture.TryTakeGuidedPurchaseAttempt(operationId, out attempt);
 
+    internal ulong LastSettledCraftingMarketboardListingId => _marketboardPurchaseCapture.LastSettledCraftingListingId;
+
+    internal bool ReportCraftingMarketboardReviewFailure(string reason)
+        => _marketboardPurchaseCapture.ReportGuidedReviewFailure(reason);
+
     protected override float TopAppBarTrailingWidth
         => _artisanChip.Label is { } label ? M3Widgets.ChipWidth(label, _artisanChip.Icon) + M3.Space2 : 0f;
 
