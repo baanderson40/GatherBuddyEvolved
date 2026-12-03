@@ -1,5 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using GatherBuddy.Config;
@@ -7,6 +8,7 @@ using GatherBuddy.Gui;
 using GatherBuddy.RebornUI;
 using GatherBuddy.SeFunctions;
 using GatherBuddy.Utility;
+using RebornMaterial;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
@@ -82,8 +84,14 @@ public partial class FishTimerWindow : Window, IDisposable
             ImGui.Text(text);
         }
 
-        ImGui.GetWindowDrawList().AddRectFilled(_windowPos + _textLines * Vector2.UnitY, _windowPos + _windowSize,
-            ColorId.FishTimerBackground.Value(), Rounding);
+        var themed = MaterialUI.UsesDefaultWindowBackground(ColorId.FishTimerBackground);
+        var backgroundStart = themed ? _windowPos : _windowPos + _textLines * Vector2.UnitY;
+        ImGui.GetWindowDrawList().AddRectFilled(backgroundStart, _windowPos + _windowSize,
+            MaterialUI.WindowBackground(ColorId.FishTimerBackground), Rounding);
+        if (themed)
+            M3Draw.WindowBackdrop(Rounding);
+
+        using var textColor = ImRaii.PushColor(ImGuiCol.Text, M3.Scheme.OnSurface, themed);
         ImGui.GetWindowDrawList().AddRect(_windowPos, _windowPos + _windowSize, ColorId.FishTimerMarkersAll.Value(), Rounding);
         ImGui.SetCursorPosY((_windowSize.Y - 6 * ImGui.GetTextLineHeightWithSpacing()) / 2);
         DrawCenteredText(_windowSize.X, "FISH");
@@ -137,8 +145,12 @@ public partial class FishTimerWindow : Window, IDisposable
     private void DrawTextHeader(string bait, string spot, int milliseconds)
     {
         var drawList = ImGui.GetWindowDrawList();
+        var themed = MaterialUI.UsesDefaultWindowBackground(ColorId.FishTimerBackground);
         drawList.AddRectFilled(_windowPos, _windowPos + new Vector2(_windowSize.X, _textLines),
-            ColorId.FishTimerBackground.Value(), 4 * ImGuiHelpers.GlobalScale);
+            MaterialUI.WindowBackground(ColorId.FishTimerBackground), Rounding);
+        if (themed)
+            M3Draw.WindowBackdrop(Rounding, _textLines / M3.Scale);
+        using var textColor = ImRaii.PushColor(ImGuiCol.Text, M3.Scheme.OnSurface, themed);
         ImGui.SetCursorPosX(_textMargin);
         ImGui.TextUnformatted(bait);
         Interface.CreateContextMenu(_recorder.Record.Bait);

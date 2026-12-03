@@ -6,7 +6,9 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 using GatherBuddy.Classes;
 using GatherBuddy.Config;
 using GatherBuddy.Enums;
+using GatherBuddy.RebornUI;
 using GatherBuddy.SeFunctions;
+using RebornMaterial;
 using System.Numerics;
 using ImRaii = Dalamud.Interface.Utility.Raii.ImRaii;
 
@@ -71,13 +73,19 @@ public partial class SpearfishingHelper : Window
         }
 
         ImGui.SetCursorPos(_uiSize * Vector2.UnitX);
-        using var color = ImRaii.PushColor(ImGuiCol.ChildBg, ColorId.SpearfishHelperBackgroundList.Value());
-        using var style = ImRaii.PushStyle(ImGuiStyleVar.ChildRounding, 5 * ImGuiHelpers.GlobalScale);
+        var themed = MaterialUI.UsesDefaultWindowBackground(ColorId.SpearfishHelperBackgroundList);
+        var rounding = themed ? M3.ShapeSmall : 5 * ImGuiHelpers.GlobalScale;
+        using var color = ImRaii.PushColor(ImGuiCol.ChildBg, MaterialUI.WindowBackground(ColorId.SpearfishHelperBackgroundList))
+            .Push(ImGuiCol.Text, M3.Scheme.OnSurface, themed);
+        using var style = ImRaii.PushStyle(ImGuiStyleVar.ChildRounding, rounding);
         using var child = ImRaii.Child("##ListChild", ListSize, true, ImGuiWindowFlags.NoScrollbar);
         if (!child)
         {
             return;
         }
+
+        if (themed)
+            M3Draw.WindowBackdrop(rounding);
 
         var iconSize = ImGuiHelpers.ScaledVector2(_iconSize, _iconSize);
         foreach (var fish in _currentSpot.Items)

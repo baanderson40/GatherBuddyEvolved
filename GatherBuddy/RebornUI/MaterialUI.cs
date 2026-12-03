@@ -1,5 +1,7 @@
+using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Plugin;
+using GatherBuddy.Config;
 using RebornMaterial;
 using System;
 using System.Numerics;
@@ -28,6 +30,14 @@ internal static class MaterialUI
     ];
 
     private static bool _frameFailed;
+
+    public static bool UsesDefaultWindowBackground(ColorId color)
+        => color.Value() == color.Data().DefaultColor;
+
+    public static uint WindowBackground(ColorId color)
+        => UsesDefaultWindowBackground(color)
+            ? ImGui.ColorConvertFloat4ToU32(M3.Alpha(M3.Scheme.Surface, 0.97f))
+            : color.Value();
 
     public static void Initialize(IDalamudPluginInterface pluginInterface, IM3Settings settings)
     {

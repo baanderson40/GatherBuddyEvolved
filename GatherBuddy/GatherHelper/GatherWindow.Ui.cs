@@ -494,7 +494,7 @@ public class GatherWindow : Window
             _restoreExpandedSize = false;
         }
 
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, OverlayColor(ColorId.GatherWindowBackground, M3.Scheme.SurfaceContainer));
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, MaterialUI.WindowBackground(ColorId.GatherWindowBackground));
         ImGui.PushStyleColor(ImGuiCol.Border, M3.U32(M3.Scheme.OutlineVariant));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(M3.Space3, M3.Space2));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, M3.ShapeSmall);
@@ -633,6 +633,9 @@ public class GatherWindow : Window
 
     public override void Draw()
     {
+        if (MaterialUI.UsesDefaultWindowBackground(ColorId.GatherWindowBackground))
+            M3Draw.WindowBackdrop(M3.ShapeSmall);
+
         var actionsLocked = CraftingGatherBridge.LocksGatherWindowActions;
         using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemSpacing with { Y = M3.Space1 / 2f }))
             DrawHeader(actionsLocked);
