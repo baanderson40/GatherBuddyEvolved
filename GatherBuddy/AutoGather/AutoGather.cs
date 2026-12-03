@@ -603,6 +603,7 @@ namespace GatherBuddy.AutoGather
             {
                 ResetFishingApproachState();
                 _failedGatherSpawnCooldown.Clear();
+                _timedNodeSearchState.Reset();
                 ResetNodeApproachRecovery();
                 _lastTerritory = currentTerritory;
                 _diademPathIndex = -1;
@@ -2107,44 +2108,6 @@ namespace GatherBuddy.AutoGather
                     return true;
                 }
 
-                // Check if the node hasn't spawned due to a game bug.
-                var flag = TimedNodePosition;
-                var nodeId = FirstNodeId(next.Node.WorldPositions);
-                if (flag.HasValue && Vector2.Distance(flag.Value, player.ToVector2()) < NodeVisibilityDistance
-                    && FindGameObject(o => o.ObjectKind == ObjectKind.GatheringPoint && o.IsTargetable && nodeId == o.BaseId) == null)
-                {
-                    GatherBuddy.Log.Warning("Looks like the Clouded node hasn't spawned due to a game bug. Trying to move away.");
-
-                    // Pick a random node far away and move there.
-                    var pos = Vector3.Zero;
-                    var farPositions = 0;
-                    foreach (var diademNode in GatherBuddy.GameData.GatheringNodes.Values)
-                    {
-                        if (diademNode.Territory != Diadem.Territory)
-                        {
-                            continue;
-                        }
-
-                        foreach (var positions in diademNode.WorldPositions.Values)
-                        {
-                            foreach (var position in positions)
-                            {
-                                if (Vector2.DistanceSquared(position.ToVector2(), flag.Value) > 200f * 200f && Random.Shared.Next(++farPositions) == 0)
-                                {
-                                    pos = position;
-                                }
-                            }
-                        }
-                    }
-
-                    Navigate(pos, true, direct: true);
-                    TaskManager.Enqueue(() => !IsPathGenerating);
-                    TaskManager.Enqueue(() => FindGameObject(o => o.ObjectKind == ObjectKind.GatheringPoint && nodeId == o.BaseId) == null || !IsPathing, 10000);
-                    TaskManager.Enqueue(StopNavigation);
-
-                    AutoStatus = "Trying to reset the bugged Clouded node";
-                    return true;
-                }
                 return false;
             }
 
@@ -2321,11 +2284,26 @@ namespace GatherBuddy.AutoGather
                 _diademPathIndex = -1;
             }
 
+            var isSpearfishing = next.Fish?.IsSpearFish == true;
+            var isTimedNode = !isSpearfishing
+                && next.Node?.NodeType is NodeType.Unspoiled or NodeType.Legendary or NodeType.Clouded;
+            if (isTimedNode && next.Node is { } timedNode)
+            {
+                var weather = timedNode.NodeType == NodeType.Clouded ? EnhancedCurrentWeather.GetCurrentWeatherId() : 0;
+                _timedNodeSearchState.SetWindow(Dalamud.ClientState.TerritoryType, timedNode.Id,
+                    next.Time.Start.Time, next.Time.End.Time, weather);
+            }
+            else
+            {
+                _timedNodeSearchState.Reset();
+            }
+
+            var now = DateTime.UtcNow;
             var allPositions = new List<(uint Id, Vector3 Position)>();
             var cooldownExcluded = 0;
             foreach (var (worldNodeId, worldPositions) in next.Location.WorldPositions)
             {
-                if (VisitedNodes.Contains(worldNodeId))
+                if (!isTimedNode && VisitedNodes.Contains(worldNodeId))
                 {
                     continue;
                 }
@@ -2333,7 +2311,7 @@ namespace GatherBuddy.AutoGather
                 foreach (var worldPosition in worldPositions)
                 {
                     if (_failedGatherSpawnCooldown.Contains(Dalamud.ClientState.TerritoryType,
-                            worldNodeId, worldPosition, DateTime.UtcNow))
+                             worldNodeId, worldPosition, now))
                     {
                         cooldownExcluded++;
                     }
@@ -2346,19 +2324,12 @@ namespace GatherBuddy.AutoGather
 
             if (allPositions.Count == 0 && cooldownExcluded > 0)
             {
+                _timedNodeSearchState.ClearObservations();
                 StopNavigation();
                 AutoStatus = "Waiting for failed node approaches to retry...";
                 return;
             }
 
-            var isSpearfishing = next.Fish?.IsSpearFish == true;
-            var isTimedNode = !isSpearfishing
-                && next.Node?.NodeType is NodeType.Unspoiled or NodeType.Legendary or NodeType.Clouded;
-            if (isTimedNode && next.Node != null)
-            {
-                _timedNodeSearchState.SetWindow(Dalamud.ClientState.TerritoryType, next.Node.Id,
-                    next.Time.Start.Time, next.Time.End.Time);
-            }
             var visibleNodes = new List<IGameObject>();
             if (isSpearfishing && next.FishingSpot is { } spearfishingSpot)
             {
@@ -2385,6 +2356,8 @@ namespace GatherBuddy.AutoGather
             }
 
             var closestTargetableNode = FindClosestObject(visibleNodes, true);
+            if (isTimedNode && closestTargetableNode != null)
+                _timedNodeSearchState.ObserveActivePosition(closestTargetableNode.Position);
 
             if (!isSpearfishing)
             {
@@ -2441,7 +2414,7 @@ namespace GatherBuddy.AutoGather
 
             AutoStatus = "Moving to far node...";
 
-            if (CurrentDestination != default && IsPathing)
+            if (!isTimedNode && CurrentDestination != default && IsPathing)
             {
                 //It takes some time (roundtrip to the server) before a node becomes targetable after it becomes visible,
                 //so we need to delay excluding it. But instead of measuring time, we use distance, since character is traveling at a constant speed.
@@ -2449,12 +2422,7 @@ namespace GatherBuddy.AutoGather
                 foreach (var node in allPositions)
                 {
                     if (node.Position.DistanceToPlayer() < NodeVisibilityDistance)
-                    {
-                        if (isTimedNode)
-                            _timedNodeSearchState.ExcludedPositions.Add(node.Position);
-                        else
-                            FarNodesSeenSoFar.Add(node.Position);
-                    }
+                        FarNodesSeenSoFar.Add(node.Position);
                 }
 
                 if (CurrentDestination.DistanceToPlayer() >= NodeVisibilityDistance)
@@ -2464,22 +2432,27 @@ namespace GatherBuddy.AutoGather
             (uint? Id, Vector3 Position) selectedFarNode;
 
             // Only Legendary, Unspoiled, and Clouded nodes show a map marker.
-            var mapMarkerAvailable = next.Node?.NodeType is NodeType.Legendary or NodeType.Unspoiled or NodeType.Clouded;
             // Wait an additional 8 seconds because it takes a few seconds for the previous flag to disappear.
             var gracePeriod = next.Time == TimeInterval.Always ? 0 : next.Time.Start - GatherBuddy.Time.ServerTime.AddSeconds(-8);
-            var mapMarker = mapMarkerAvailable && gracePeriod <= 0 ? TimedNodePosition : null;
+            var mapMarker = isTimedNode && gracePeriod <= 0 ? TimedNodePosition : null;
             var excludedPositions = isTimedNode
                 ? _timedNodeSearchState.ExcludedPositions
                 : FarNodesSeenSoFar;
 
-            if (mapMarkerAvailable && ShouldUseFlag)
+            if (isTimedNode && gracePeriod > 0)
             {
-                if (mapMarker == null)
-                {
-                    AutoStatus = "Waiting for map marker to show up" + (gracePeriod > 0 ? $" (grace period: {gracePeriod / RealTime.MillisecondsPerSecond}s)" : "");
-                    return;
-                }
+                _timedNodeSearchState.ClearObservations();
+                AutoStatus = "Waiting for timed-node spawn grace period...";
+                return;
+            }
+            if (isTimedNode && ObserveTimedNodeWindow(next, allPositions, cooldownExcluded, mapMarker, now))
+                return;
+            if (isTimedNode && CurrentDestination != default && IsPathing
+                && CurrentDestination.DistanceToPlayer() > TimedNodeSearchState.ObservationDistance)
+                return;
 
+            if (mapMarker.HasValue && ShouldUseFlag)
+            {
                 selectedFarNode = FindClosestPosition(allPositions, mapMarker.Value, excludedPositions);
 
                 if (isTimedNode && selectedFarNode.Position == default && allPositions.Count > 0
@@ -2490,8 +2463,14 @@ namespace GatherBuddy.AutoGather
                     selectedFarNode = FindClosestPosition(allPositions, mapMarker.Value, excludedPositions);
                 }
 
-                if (selectedFarNode.Position == default || Vector2.DistanceSquared(mapMarker.Value, selectedFarNode.Position.ToVector2()) > 10 * 10)
+                if (selectedFarNode.Position == default)
                 {
+                    if (cooldownExcluded > 0 || IsAtTimedMarker(Player.Position, mapMarker.Value))
+                    {
+                        WaitForTimedNodeRescan();
+                        return;
+                    }
+
                     var point = new Vector3(mapMarker.Value.X, 0, mapMarker.Value.Y);
                     selectedFarNode = (null, VNavmesh.Query.Mesh.NearestPoint(point, 10, 10000).GetValueOrDefault(point));
                 }
@@ -2525,12 +2504,54 @@ namespace GatherBuddy.AutoGather
             Navigate(selectedFarNode.Position, ShouldFly(selectedFarNode.Position), direct: jump, nodeId: jump ? null : selectedFarNode.Id);
         }
 
+        private bool ObserveTimedNodeWindow(GatherTarget target, List<(uint Id, Vector3 Position)> positions,
+            int cooldownExcluded, Vector2? marker, DateTime now)
+        {
+            var settling = false;
+            foreach (var (_, position) in positions)
+            {
+                var nearby = position.DistanceToPlayer() <= TimedNodeSearchState.ObservationDistance;
+                settling |= _timedNodeSearchState.ObservePosition(position, nearby, now);
+            }
+
+            // A missing marker proves nothing; a marker outside known spawn positions is unresolved.
+            var markerUnresolved = marker is { } flag && !positions.Exists(position => IsAtTimedMarker(position.Position, flag));
+            if (_timedNodeSearchState.CanSkipWindow(positions, markerUnresolved, cooldownExcluded > 0)
+                && _activeItemList.SkipExhaustedTimedWindow(target))
+            {
+                StopNavigation();
+                _currentRequestedTarget = null;
+                _timedNodeSearchState.Reset();
+                AutoStatus = "Timed node exhausted; checking next item...";
+                GatherBuddy.Log.Information($"[AutoGather] Skipping exhausted timed-node window: node={target.Node?.Id}; positions={positions.Count}; window={target.Time}");
+                return true;
+            }
+
+            if (!settling)
+                return false;
+
+            if (CurrentDestination != default || IsPathGenerating)
+                StopNavigation();
+            AutoStatus = "Checking nearby timed-node positions...";
+            return true;
+        }
+
+        private static bool IsAtTimedMarker(Vector3 position, Vector2 marker)
+            => Vector2.DistanceSquared(position.ToVector2(), marker) <= 10 * 10;
+
         private bool WaitForTimedNodeRescan()
         {
             var wasWaiting = _timedNodeSearchState.IsWaitingForRescan;
             if (_timedNodeSearchState.WaitOrBeginRescan(DateTime.UtcNow))
             {
-                StopNavigation();
+                if (CurrentDestination != default || IsPathGenerating)
+                    StopNavigation();
+                if (_timedNodeSearchState.RescanAttempted)
+                {
+                    AutoStatus = "Waiting for an active timed node...";
+                    return true;
+                }
+
                 AutoStatus = $"No active timed node found; rechecking in {(int)Math.Ceiling(TimedNodeSearchState.RescanInterval.TotalSeconds)}s";
                 if (!wasWaiting)
                     GatherBuddy.Log.Information("[AutoGather] Timed-node positions exhausted; stopping movement and waiting before rescan");
@@ -2606,16 +2627,6 @@ namespace GatherBuddy.AutoGather
             }
 
             return closest;
-        }
-
-        private static uint FirstNodeId(Dictionary<uint, List<Vector3>> worldPositions)
-        {
-            foreach (var nodeId in worldPositions.Keys)
-            {
-                return nodeId;
-            }
-
-            throw new InvalidOperationException("The node has no world positions.");
         }
 
         private unsafe void LeaveTheDiadem()

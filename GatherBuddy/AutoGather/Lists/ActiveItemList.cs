@@ -30,6 +30,7 @@ namespace GatherBuddy.AutoGather.Lists
         private IReadOnlyDictionary<uint, int>                   _teleportationCosts = new Dictionary<uint, int>();
         private readonly TimedNodeDeferralSnapshot               _timedPriority = new();
         private readonly Dictionary<GatheringNode, TimeInterval> _visitedTimedNodes  = [];
+        private readonly HashSet<GatheringNode> _exhaustedCloudedNodes = [];
         private          TimeStamp                               _lastUpdateTime     = TimeStamp.MinValue;
         private          uint                                    _lastTerritoryId;
         private          int                                     _lastWeatherId;
@@ -177,6 +178,27 @@ namespace GatherBuddy.AutoGather.Lists
             {
                 _consumedCloudedNode = EnhancedCurrentWeather.GetCurrentWeatherId() == x.Node.UmbralWeather.Id;
             }
+        }
+
+        internal bool SkipExhaustedTimedWindow(GatherTarget target)
+        {
+            if (target.Node is { NodeType: NodeType.Clouded } clouded
+                && _lastWeatherId == clouded.UmbralWeather.Id)
+            {
+                _exhaustedCloudedNodes.Add(clouded);
+            }
+            else if (target.Node is { NodeType: NodeType.Legendary or NodeType.Unspoiled } timed
+                && target.Time != TimeInterval.Always && target.Time.InRange(AutoGather.AdjustedServerTime))
+            {
+                _visitedTimedNodes[timed] = target.Time;
+            }
+            else
+            {
+                return false;
+            }
+
+            ForceRefresh();
+            return true;
         }
 
         private bool NeedsGathering((IGatherable item, uint quantity) value)
@@ -392,6 +414,7 @@ namespace GatherBuddy.AutoGather.Lists
         internal void DebugClearVisited()
         {
             _visitedTimedNodes.Clear();
+            _exhaustedCloudedNodes.Clear();
             _forceUpdateUnconditionally = true;
         }
 
@@ -472,7 +495,8 @@ namespace GatherBuddy.AutoGather.Lists
                     location = CorrectForPredatorLocation(item, location);
                     time = IntersectPredatorUptime(item, location, time, adjustedServerTime);
                     // Remove uptime for nodes that have already been gathered.
-                    if (location is GatheringNode visitedNode && _visitedTimedNodes.ContainsKey(visitedNode))
+                    if (location is GatheringNode visitedNode
+                        && (_visitedTimedNodes.ContainsKey(visitedNode) || _exhaustedCloudedNodes.Contains(visitedNode)))
                     {
                         time = TimeInterval.Invalid;
                     }
@@ -896,6 +920,7 @@ namespace GatherBuddy.AutoGather.Lists
             if (lastWeatherId != weatherId)
             {
                 _consumedCloudedNode = false;
+                _exhaustedCloudedNodes.Clear();
             }
 
             if (eorzeaHour != lastEorzeaHour)
@@ -923,6 +948,7 @@ namespace GatherBuddy.AutoGather.Lists
 
         internal void Reset()
         {
+            _exhaustedCloudedNodes.Clear();
             _lastTerritoryId = 0;
             _lastWeatherId = 0;
             _lastUpdateTime = TimeStamp.MinValue;
