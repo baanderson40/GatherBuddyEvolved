@@ -131,9 +131,6 @@ internal static class VendorPurchasePolicyUi
         if (!commonCurrencies.Any(currency => IsAllowed(policy, currency)) && policy.AllowedCurrencyItemIds.Count == 0)
             ImGui.TextWrapped("No supported purchase currency allowed; materials will fall back to gathering or shortage reporting.");
 
-        ImGui.TextDisabled("Actual balances used. Reserves protected; travel gil is additional.");
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Run caps limit purchase spending only; teleport fees are additional. The materials window's selected currency and temporary Debug controls do not affect purchasing. Unaffordable gatherable materials fall back to gathering; other shortages remain reported. Changes apply to the next run.");
         return changed;
     }
 
