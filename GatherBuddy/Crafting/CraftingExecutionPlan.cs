@@ -32,6 +32,8 @@ public sealed class CraftingExecutionPlan
     internal Dictionary<uint, int> RetainerConsumedCraftables { get; private set; } = [];
     internal Dictionary<uint, IngredientQualityDemand> IngredientDemands { get; private set; } = [];
     internal CraftingListDefinition PlanningSnapshot => _planningSnapshot;
+    internal CraftingFolderInventory? FolderInventory { get; }
+    internal Dictionary<uint, int> PendingDeliverables { get; } = [];
 
     public IReadOnlyList<CraftingListItem> QueueView => Queue;
     public IReadOnlyList<CraftingListItem> OriginalRecipesView => OriginalRecipes;
@@ -44,10 +46,21 @@ public sealed class CraftingExecutionPlan
         CraftingListDefinition planningSnapshot,
         bool useRetainerCraftableAvailability,
         bool inventoryOnly,
-        CraftingListPlan resolvedPlan)
+        CraftingListPlan resolvedPlan, CraftingFolderInventory? folderInventory)
     {
         _planningSnapshot = planningSnapshot;
         _useRetainerCraftableAvailability = useRetainerCraftableAvailability;
+        FolderInventory = folderInventory;
+        if (folderInventory != null)
+        {
+            foreach (var item in planningSnapshot.Recipes.Where(item => !item.Options.Skipping && item.Quantity > 0))
+            {
+                var recipe = RecipeManager.GetRecipe(item.RecipeId)
+                    ?? throw new InvalidOperationException($"Requested recipe {item.RecipeId} is unavailable.");
+                var id = recipe.ItemResult.RowId;
+                PendingDeliverables[id] = checked(PendingDeliverables.GetValueOrDefault(id) + item.Quantity * recipe.AmountResult);
+            }
+        }
         ListId = planningSnapshot.ID;
         ListName = planningSnapshot.Name;
         SkipIfEnough = planningSnapshot.SkipIfEnough;
@@ -61,14 +74,24 @@ public sealed class CraftingExecutionPlan
     }
 
     public static CraftingExecutionPlan Create(CraftingListDefinition list, bool inventoryOnly = false)
+        => Create(list, inventoryOnly, null);
+
+    internal static CraftingExecutionPlan CreateForFolder(CraftingListDefinition list, CraftingFolderInventory inventory)
+        => Create(list, false, inventory);
+
+    private static CraftingExecutionPlan Create(CraftingListDefinition list, bool inventoryOnly, CraftingFolderInventory? folderInventory)
     {
         var planningSnapshot = list.CreateRetainerPlanningSnapshot();
+        if (folderInventory != null) planningSnapshot.SkipFinalIfEnough = false;
         var useRetainerCraftableAvailability = planningSnapshot.SkipIfEnough
             && planningSnapshot.RetainerRestock
             && AllaganTools.Enabled;
-        var resolvedPlan = planningSnapshot.CreatePlan(useRetainerCraftableAvailability);
-        return new CraftingExecutionPlan(planningSnapshot, useRetainerCraftableAvailability, inventoryOnly, resolvedPlan);
+        var resolvedPlan = BuildPlan(planningSnapshot, useRetainerCraftableAvailability, folderInventory);
+        return new CraftingExecutionPlan(planningSnapshot, useRetainerCraftableAvailability, inventoryOnly, resolvedPlan, folderInventory);
     }
+
+    private static CraftingListPlan BuildPlan(CraftingListDefinition snapshot, bool useRetainers, CraftingFolderInventory? folderInventory)
+        => CraftingListPlanner.Build(snapshot, new CraftingListPlannerOptions(useRetainers) { FolderInventory = folderInventory });
 
     public bool MatchesList(int listId)
         => ListId == listId;
@@ -81,11 +104,11 @@ public sealed class CraftingExecutionPlan
             return;
         }
 
-        ApplyResolvedPlan(_planningSnapshot.CreatePlan(true));
+        ApplyResolvedPlan(BuildPlan(_planningSnapshot, true, FolderInventory));
     }
 
     public void RefreshFromCurrentInventory()
-        => ApplyResolvedPlan(_planningSnapshot.CreatePlan(false));
+        => ApplyResolvedPlan(BuildPlan(_planningSnapshot, false, FolderInventory));
 
     public Dictionary<uint, IngredientQualityDemand> BuildQualityTargetsForItems(IReadOnlyDictionary<uint, int> requestedItems)
     {

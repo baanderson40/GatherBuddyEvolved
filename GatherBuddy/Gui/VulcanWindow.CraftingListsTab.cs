@@ -6,6 +6,7 @@ using GatherBuddy.RebornUI;
 using RebornMaterial;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using ImRaii = Dalamud.Interface.Utility.Raii.ImRaii;
 
@@ -15,11 +16,15 @@ public partial class VulcanWindow
 {
     private const string CraftingListDragDropPayload = "GatherBuddyCraftingListDragDrop";
     private const string DeleteListDialogId = "Delete crafting list###gbr_delete_crafting_list";
+    private const string QueueFolderDialogId = "Queue crafting folder###gbr_queue_crafting_folder";
     private const string ArtisanLoadedTooltip = "Artisan plugin is loaded. Please unload Artisan to use Vulcan's crafting system.";
     private const float CraftingListHoldSeconds = 0.6f;
     private int? _draggedCraftingListId = null;
     private int? _pendingDeleteListId;
     private bool _openDeleteListDialog;
+    private string? _folderToQueue;
+    private bool _openQueueFolderDialog;
+    private bool _queueFolderIncludeSubfolders;
 
     private void DrawCraftingListsPage()
         => DrawCraftingListsTabContent();
@@ -45,6 +50,12 @@ public partial class VulcanWindow
             _openDeleteListDialog = false;
         }
 
+        if (_openQueueFolderDialog)
+        {
+            M3Dialog.Open(QueueFolderDialogId);
+            _openQueueFolderDialog = false;
+        }
+
         if (_editingList != null && _listEditor != null)
         {
             DrawOpenCraftingList();
@@ -58,6 +69,7 @@ public partial class VulcanWindow
         DrawCreateFolderPopup();
         DrawImportListPopup();
         DrawDeleteListDialog();
+        DrawQueueFolderDialog();
     }
 
     private void DrawOpenCraftingList()
@@ -285,6 +297,10 @@ public partial class VulcanWindow
         {
             QueueCreateFolderPopup(folderPath);
         }
+
+        if (M3Menu.Item("##folder_queue", "Queue Folder", FontAwesomeIcon.Play,
+                !CraftingGatherBridge.HasFolderRun && GatherBuddy.CraftingListManager.CountListsInFolderTree(folderPath) > 0))
+            OpenQueueFolderDialog(folderPath);
 
         M3Menu.Divider();
         var canDelete = GatherBuddy.CraftingListManager.CanDeleteFolder(folderPath);
@@ -665,7 +681,13 @@ public partial class VulcanWindow
 
         const string newListLabel = "New list here";
         const string newFolderLabel = "New subfolder";
+        const string queueLabel = "Queue Folder";
         var flow = new M3Flow();
+        flow.Next(M3Widgets.ButtonWidth(FontAwesomeIcon.Play, queueLabel));
+        if (M3Widgets.Button("##folder_preview_queue", queueLabel, M3ButtonStyle.Filled, FontAwesomeIcon.Play,
+                enabled: entries.Count > 0 && !CraftingGatherBridge.HasFolderRun))
+            OpenQueueFolderDialog(folderPath);
+
         flow.Next(M3Widgets.ButtonWidth(FontAwesomeIcon.Plus, newListLabel));
         if (M3Widgets.Button("##folder_preview_new_list", newListLabel, M3ButtonStyle.Tonal, FontAwesomeIcon.Plus))
         {
@@ -678,6 +700,17 @@ public partial class VulcanWindow
         {
             QueueCreateFolderPopup(folderPath);
         }
+
+        var folderRunning = CraftingGatherBridge.HasFolderRun;
+        var firstList = folderRunning ? null : GatherBuddy.CraftingListManager.GetListsInFolder(folderPath)
+            .FirstOrDefault(CraftingGatherBridge.HasFolderWork);
+        var materialsWindow = GatherBuddy.CraftingMaterialsWindow;
+        var materialsTooltip = folderRunning ? "Show materials for the active folder list."
+            : firstList != null ? $"Preview materials for {firstList.Name}, the first runnable list in this folder."
+            : "This folder has no runnable lists. Select a subfolder to preview its materials.";
+        if (M3Widgets.Button("##folder_preview_materials", "Materials", M3ButtonStyle.Outlined, FontAwesomeIcon.Boxes,
+                enabled: materialsWindow != null && (folderRunning || firstList != null), tooltip: materialsTooltip))
+            materialsWindow?.OpenFolderMaterials(firstList);
 
         ImGui.Dummy(new Vector2(0f, M3.Space1));
         M3Widgets.SectionLabel("Lists");
@@ -703,6 +736,56 @@ public partial class VulcanWindow
                 OpenCraftingList(list);
             }
         }
+    }
+
+    private void OpenQueueFolderDialog(string folderPath)
+    {
+        _folderToQueue = folderPath;
+        _queueFolderIncludeSubfolders = false;
+        _openQueueFolderDialog = true;
+    }
+
+    private void DrawQueueFolderDialog()
+    {
+        if (_folderToQueue is not { } path || !ImGui.IsPopupOpen(QueueFolderDialogId)) return;
+        var name = CraftingListManager.FormatFolderPath(path);
+        using var dialog = M3Dialog.Begin(QueueFolderDialogId, $"Queue {name}?",
+            "Gather and craft one list at a time. Requested outputs are crafted fresh and kept for turn-in.", FontAwesomeIcon.Play);
+        if (!dialog.IsOpen) return;
+
+        M3Widgets.LabeledCheckbox("Include subfolders", ref _queueFolderIncludeSubfolders);
+        var entries = _queueFolderIncludeSubfolders
+            ? GetFolderPreviewEntries(path)
+            : GatherBuddy.CraftingListManager.GetListsInFolder(path).Select(list => (Label: list.Name, List: list)).ToList();
+        var runnable = entries.Where(entry => CraftingGatherBridge.HasFolderWork(entry.List)).ToArray();
+        if (entries.Count == 0)
+            M3Text.Draw("No lists selected.", M3TextStyle.Muted);
+        using (var child = ImRaii.Child("##folderRunOrder", new Vector2(0, Math.Min(entries.Count, 8) * ImGui.GetTextLineHeightWithSpacing()
+                     + M3.Space1), false))
+        {
+            if (child)
+            {
+                var number = 0;
+                foreach (var (label, list) in entries)
+                {
+                    if (CraftingGatherBridge.HasFolderWork(list))
+                        M3Text.Draw($"{++number}. {label}");
+                    else
+                        M3Text.Draw($"{label} — skipped (no enabled recipes)", M3TextStyle.Muted);
+                }
+            }
+        }
+        var artisanLoaded = IPCSubscriber.IsReady("Artisan");
+        if (artisanLoaded) M3Text.Draw(ArtisanLoadedTooltip, M3TextStyle.Warning, true);
+        var pressed = M3Dialog.Actions(
+        [
+            new M3DialogAction("Cancel"),
+            new M3DialogAction("Start", M3ButtonStyle.Filled, FontAwesomeIcon.Play,
+                runnable.Length > 0 && !artisanLoaded && !CraftingGatherBridge.HasFolderRun),
+        ]);
+        if (pressed == 1)
+            CraftingGatherBridge.StartFolder(name, runnable.Select(entry => entry.List));
+        if (pressed >= 0) _folderToQueue = null;
     }
 
     private static List<(string Label, CraftingListDefinition List)> GetFolderPreviewEntries(string folderPath, string? labelPrefix = null)

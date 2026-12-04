@@ -19,7 +19,10 @@ public sealed class CraftingListPlan
 public readonly record struct CraftingListPlannerOptions(
     bool UseRetainerCraftableAvailability = false,
     bool ConsumeIntermediateAvailability = true,
-    bool ConsumeFinalAvailability = true);
+    bool ConsumeFinalAvailability = true)
+{
+    internal CraftingFolderInventory? FolderInventory { get; init; }
+}
 
 public static class CraftingListPlanner
 {
@@ -34,6 +37,7 @@ public static class CraftingListPlanner
         private readonly bool _useRetainers;
         private readonly bool _consumeIntermediateAvailability;
         private readonly bool _consumeFinalAvailability;
+        private readonly bool _requireNewDeliverables;
         private readonly Dictionary<uint, CraftingListItem> _originalRecipeLookup;
 
         public Planner(CraftingListDefinition list, CraftingListPlannerOptions options)
@@ -42,7 +46,8 @@ public static class CraftingListPlanner
             _useRetainers = options.UseRetainerCraftableAvailability;
             _consumeIntermediateAvailability = options.ConsumeIntermediateAvailability;
             _consumeFinalAvailability = options.ConsumeFinalAvailability;
-            _availability = new AvailabilityLedger(_useRetainers);
+            _requireNewDeliverables = options.FolderInventory != null;
+            _availability = new AvailabilityLedger(_useRetainers, options.FolderInventory);
             _originalRecipeLookup = list.Recipes
                 .GroupBy(item => item.RecipeId)
                 .ToDictionary(group => group.Key, group => group.First());
@@ -129,7 +134,8 @@ public static class CraftingListPlanner
             var requestedItemCount = item.Quantity * (int)recipe.AmountResult;
             var remainingItemCount = requestedItemCount;
 
-            remainingItemCount -= _availability.ConsumePlanned(resultItemId, remainingItemCount);
+            if (!_requireNewDeliverables)
+                remainingItemCount -= _availability.ConsumePlanned(resultItemId, remainingItemCount);
 
             if (_list.SkipIfEnough && _list.SkipFinalIfEnough && _consumeFinalAvailability)
             {
@@ -289,13 +295,15 @@ public static class CraftingListPlanner
     private sealed class AvailabilityLedger
     {
         private readonly bool _useRetainers;
+        private readonly CraftingFolderInventory? _folderInventory;
         private readonly Dictionary<uint, PlannedAvailability> _plannedAvailable = [];
         private readonly Dictionary<uint, (int NQ, int HQ)> _inventoryAvailable = [];
         private readonly Dictionary<uint, (int NQ, int HQ)> _retainerAvailable = [];
 
-        public AvailabilityLedger(bool useRetainers)
+        public AvailabilityLedger(bool useRetainers, CraftingFolderInventory? folderInventory)
         {
             _useRetainers = useRetainers;
+            _folderInventory = folderInventory;
         }
 
         public int ConsumePlanned(uint itemId, int requested)
@@ -444,7 +452,7 @@ public static class CraftingListPlanner
             return remaining;
         }
 
-        private static unsafe (int NQ, int HQ) GetInventorySplitCounts(uint itemId)
+        private unsafe (int NQ, int HQ) GetInventorySplitCounts(uint itemId)
         {
             try
             {
@@ -454,9 +462,11 @@ public static class CraftingListPlanner
                     return (0, 0);
                 }
 
-                return (
+                var owned = new AcquisitionInventory(
                     (int)inventory->GetInventoryItemCount(itemId, false, false, false),
                     (int)inventory->GetInventoryItemCount(itemId, true, false, false));
+                var available = _folderInventory?.Available(itemId, owned) ?? owned;
+                return (available.NQ, available.HQ);
             }
             catch
             {

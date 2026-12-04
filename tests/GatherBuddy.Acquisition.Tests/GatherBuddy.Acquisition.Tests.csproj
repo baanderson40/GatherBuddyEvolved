@@ -35,6 +35,7 @@
     <Compile Include="../../GatherBuddy/Crafting/RetainerPathQuery.cs" Link="Production/RetainerPathQuery.cs" />
     <Compile Include="../../GatherBuddy/Automation/TeleportReadiness.cs" Link="Production/TeleportReadiness.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CraftReadiness.cs" Link="Production/CraftReadiness.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/CraftingFolderInventory.cs" Link="Production/CraftingFolderInventory.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CollectableCraftOutputCounter.cs" Link="Production/CollectableCraftOutputCounter.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CollectablesQueueInterruptionPolicy.cs" Link="Production/CollectablesQueueInterruptionPolicy.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CraftingAcquisitionRun.cs" Link="Production/CraftingAcquisitionRun.cs" />

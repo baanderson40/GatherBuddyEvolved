@@ -72,6 +72,7 @@ internal unsafe class RetainerTaskExecutor
     private readonly Dictionary<uint, int> _materials;
     private readonly Dictionary<uint, IngredientQualityDemand> _qualityTargets;
     private readonly HashSet<uint> _precraftItemIds;
+    private readonly CraftingFolderInventory? _folderInventory;
     private bool _withdrawalPlanBuilt;
 
     public bool IsComplete => _phase == Phase.Complete;
@@ -81,11 +82,13 @@ internal unsafe class RetainerTaskExecutor
     public RetainerTaskExecutor(
         Dictionary<uint, int> materials,
         Dictionary<uint, IngredientQualityDemand> qualityTargets,
-        HashSet<uint>? precraftItemIds = null)
+        HashSet<uint>? precraftItemIds = null,
+        CraftingFolderInventory? folderInventory = null)
     {
         _materials = materials;
         _qualityTargets = qualityTargets;
         _precraftItemIds = precraftItemIds ?? [];
+        _folderInventory = folderInventory;
     }
 
     private bool BuildWithdrawalPlan()
@@ -125,7 +128,9 @@ internal unsafe class RetainerTaskExecutor
                     inBagHQ = (int)inventoryMgr->GetInventoryItemCount(itemId, true, false, false);
                     inBagNQ = (int)inventoryMgr->GetInventoryItemCount(itemId, false, false, false);
                 }
-                remainingDemand = demand.ConsumeSplit(inBagNQ, inBagHQ, out _, out _);
+                var owned = new AcquisitionInventory(inBagNQ, inBagHQ);
+                var available = _folderInventory?.Available(itemId, owned) ?? owned;
+                remainingDemand = demand.ConsumeSplit(available.NQ, available.HQ, out _, out _);
             }
 
             if (remainingDemand.Total <= 0)

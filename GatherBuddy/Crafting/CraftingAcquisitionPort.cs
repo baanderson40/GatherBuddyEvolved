@@ -121,8 +121,9 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         var demands = new List<AcquisitionMaterialDemand>();
         foreach (var (itemId, demand) in requirements)
         {
-            inventory[itemId] = new(checked((int)manager->GetInventoryItemCount(itemId, false, false, false)),
+            var owned = new AcquisitionInventory(checked((int)manager->GetInventoryItemCount(itemId, false, false, false)),
                 checked((int)manager->GetInventoryItemCount(itemId, true, false, false)));
+            inventory[itemId] = executionPlan.FolderInventory?.Available(itemId, owned) ?? owned;
             var rawItemId = AutoGather.Helpers.Diadem.ApprovedToRawItemIds.GetValueOrDefault(itemId, itemId);
             var canGather = GatherBuddy.GameData.Gatherables.ContainsKey(rawItemId) || GatherBuddy.GameData.Fishes.ContainsKey(rawItemId);
             demands.Add(new(itemId, demand, CanGatherNQ: canGather, CanGatherHQ: false, AllowPurchasing: allowPurchasing)
@@ -137,6 +138,9 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             if (VendorShopResolver.IsInitialized) VendorNpcLocationCache.InitializeAsync(VendorShopResolver.AllVendorNpcIds);
             // Do not reserve currency for offers the transient executor cannot actually execute.
             snapshot = IntegratedMaterialOfferAdapter.Capture(requirements.Keys);
+            if (executionPlan.FolderInventory is { } folder)
+                snapshot = snapshot with { Offers = snapshot.Offers.Where(offer =>
+                    !offer.Costs.Any(cost => folder.Protects(cost.CurrencyItemId))).ToArray() };
         }
         var balances = new Dictionary<uint, ulong>();
         var currentSeals = VendorShopResolver.GetCurrentGrandCompanySealCurrencyItemId();
@@ -153,7 +157,28 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
 
     public TransientVendorStartResult StartPurchases(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan,
         Dictionary<uint, uint> inventoryTargets)
-        => Service.StartForCrafting(input.SessionId, input.Policy, plan.Allocations, inventoryTargets);
+    {
+        if (executionPlan.FolderInventory is { } folder)
+        {
+            foreach (var itemId in inventoryTargets.Keys.ToArray())
+            {
+                var reserved = folder.Reserved(itemId);
+                inventoryTargets[itemId] = checked(inventoryTargets[itemId] + (uint)(reserved.NQ + reserved.HQ));
+            }
+        }
+        return Service.StartForCrafting(input.SessionId, input.Policy, plan.Allocations, inventoryTargets);
+    }
+
+    public Dictionary<uint, int> BuildGatherTargets(CraftingAcquisitionCoordinator acquisition)
+    {
+        var targets = acquisition.BuildGatherTargets();
+        if (executionPlan.FolderInventory is { } folder)
+        {
+            foreach (var itemId in targets.Keys.ToArray())
+                targets[itemId] = checked(targets[itemId] + folder.Reserved(itemId).NQ);
+        }
+        return targets;
+    }
 
     public bool CanContinue(out string reason)
     {

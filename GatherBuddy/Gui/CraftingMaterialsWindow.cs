@@ -38,6 +38,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
         new("##materials_tree", FontAwesomeIcon.Sitemap, "Show the crafting tree for this list"),
         new("##materials_vulcan", FontAwesomeIcon.Hammer, "Open Vulcan's crafting lists"),
     ];
+    private static readonly M3WindowAction[] FolderMaterialsWindowActions = [MaterialsWindowActions[1]];
 
     private static readonly Vector4 HueGather = new(0.45f, 1.00f, 0.45f, 1f);
     private static readonly Vector4 HueDrop = new(1.00f, 0.45f, 0.45f, 1f);
@@ -102,6 +103,9 @@ public class CraftingMaterialsWindow : M3PanelWindow
     private readonly record struct CurrencyPill(CurrencyTotal Total, string Label, Vector2 Offset, Vector2 Size);
 
     private CraftingListEditor? _editor;
+    private CraftingListEditor? _selectedEditor;
+    private CraftingListEditor? _folderPreviewEditor;
+    private CraftingExecutionPlan? _folderPlan;
     private bool _matsOvercapPercent;
     private bool _matsShowPrecrafts;
     private bool _matsKeepFulfilled;
@@ -114,6 +118,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
     private int _cachedTotalReady;
     private CraftingListEditor? _cachedMaterialViewEditor;
     private long _cachedMaterialViewVersion = -1;
+    private int _cachedFolderPlanVersion = -1;
     private bool _cachedMaterialViewShowPrecrafts;
     private string _cachedPurchaseContextKey = string.Empty;
     private int _cachedVendorLocationRevision = -1;
@@ -137,6 +142,35 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
     public void SetEditor(CraftingListEditor? editor)
     {
+        ClearFolderPreview();
+        _selectedEditor = editor;
+        if (!CraftingGatherBridge.HasFolderRun)
+            SetDisplayEditor(editor);
+    }
+
+    internal void OpenFolderMaterials(CraftingListDefinition? firstList)
+    {
+        if (!CraftingGatherBridge.HasFolderRun)
+        {
+            if (firstList == null) return;
+            ClearFolderPreview();
+            _folderPreviewEditor = new CraftingListEditor(firstList);
+            SetDisplayEditor(_folderPreviewEditor);
+        }
+        OpenAndRestore();
+    }
+
+    private void ClearFolderPreview()
+    {
+        if (_folderPreviewEditor == null) return;
+        if (ReferenceEquals(_editor, _folderPreviewEditor))
+            SetDisplayEditor(null);
+        _folderPreviewEditor.Dispose();
+        _folderPreviewEditor = null;
+    }
+
+    private void SetDisplayEditor(CraftingListEditor? editor)
+    {
         if (!ReferenceEquals(_editor, editor))
         {
             _displayResultQueue = null;
@@ -147,6 +181,48 @@ public class CraftingMaterialsWindow : M3PanelWindow
         _editor = editor;
     }
 
+    private void FollowFolderList()
+    {
+        if (!CraftingGatherBridge.HasFolderRun)
+        {
+            ReleaseFolderList();
+            return;
+        }
+
+        ClearFolderPreview();
+        var plan = CraftingGatherBridge.GetActiveExecutionPlan();
+        if (ReferenceEquals(_folderPlan, plan))
+        {
+            if (plan == null) SetDisplayEditor(null);
+            return;
+        }
+
+        ReleaseFolderList();
+        if (plan == null)
+        {
+            SetDisplayEditor(null);
+            return;
+        }
+
+        SetDisplayEditor(new CraftingListEditor(plan.PlanningSnapshot, plan.FolderInventory));
+        _folderPlan = plan;
+    }
+
+    internal void ReleaseFolderList()
+    {
+        if (_folderPlan != null)
+            _editor?.Dispose();
+        _folderPlan = null;
+        SetDisplayEditor(_folderPreviewEditor ?? _selectedEditor);
+    }
+
+    public override void OnClose()
+    {
+        ClearFolderPreview();
+        ReleaseFolderList();
+        base.OnClose();
+    }
+
     internal void OnRetainerWithdrawalComplete()
     {
         _editor?.InvalidateRetainerSnapshot();
@@ -154,10 +230,15 @@ public class CraftingMaterialsWindow : M3PanelWindow
     }
 
     protected override M3WindowAction[] WindowActions
-        => MaterialsWindowActions;
+        => CraftingGatherBridge.HasFolderRun || _folderPreviewEditor != null ? FolderMaterialsWindowActions : MaterialsWindowActions;
 
     protected override void OnWindowAction(int index)
     {
+        if (CraftingGatherBridge.HasFolderRun || _folderPreviewEditor != null)
+        {
+            GatherBuddy.VulcanWindow?.OpenToCraftingLists();
+            return;
+        }
         switch (index)
         {
             case 0:
@@ -183,6 +264,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
         {
             if (_editor == null)
             {
+                if (CraftingGatherBridge.FolderHeader is { } folder)
+                    return (folder, null);
                 return ("No list open", null);
             }
 
@@ -205,7 +288,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
     protected override void PreDrawFold()
     {
-        var listName = _editor?.ListName;
+        FollowFolderList();
+        var listName = _editor?.ListName ?? CraftingGatherBridge.FolderHeader;
         if (listName == _windowNameListName)
         {
             return;
@@ -219,6 +303,12 @@ public class CraftingMaterialsWindow : M3PanelWindow
     {
         if (_editor == null)
         {
+            if (CraftingGatherBridge.HasFolderRun)
+            {
+                M3Text.Draw(CraftingGatherBridge.FolderBlockedReason ?? "Waiting for the next list's materials.",
+                    M3TextStyle.Muted, true);
+                return;
+            }
             if (M3Widgets.EmptyState("##materials_no_list", "No list open", "Open a crafting list in Vulcan to see the materials it needs.",
                     FontAwesomeIcon.ClipboardList, "Open Vulcan"))
             {
@@ -254,7 +344,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
             _displayResultRevision = revision;
         }
 
-        if (!_editor.HasCachedDisplayMaterials && !_editor.IsGeneratingMaterials)
+        _editor.ProcessPendingInventoryChanges();
+        if (_folderPlan == null && !_editor.HasCachedDisplayMaterials && !_editor.IsGeneratingMaterials)
         {
             _editor.TriggerMaterialsRegeneration();
         }
@@ -425,7 +516,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
             return true;
         }
 
-        if (_cachedMaterialViewVersion != _editor.MaterialCacheVersion)
+        if (_cachedMaterialViewVersion != _editor.MaterialCacheVersion
+            || _cachedFolderPlanVersion != (_folderPlan?.Version ?? -1))
         {
             return true;
         }
@@ -477,9 +569,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 ? _displayResultQueue?.CaptureRemainingMaterialDisplayDemands()
                 : null;
             var materials = settledDemands?.ToDictionary(p => p.Key, p => p.Value.Total)
+                ?? _folderPlan?.Materials
                 ?? _editor.GetDisplayMaterials();
             var craftMaterials = _matsShowPrecrafts
-                ? _editor.GetDisplayPrecraftMaterials()
+                ? _folderPlan == null ? _editor.GetDisplayPrecraftMaterials()
+                    : _displayResultQueue?.CaptureRemainingPrecraftDisplayCounts()
                 : null;
             _cachedHasMaterials = materials.Count > 0 || craftMaterials is { Count: > 0 };
             _cachedPanels = [];
@@ -500,7 +594,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 return;
             }
 
-            var countRetainersTowardNeed = showRetainer && _editor.RetainerRestockEnabled;
+            var countRetainersTowardNeed = _folderPlan == null && showRetainer && _editor.RetainerRestockEnabled;
             var hideSatisfiedRows = !_matsKeepFulfilled;
             var snapshotItemIds = materials.Keys.Concat(craftMaterials != null ? craftMaterials.Keys : Enumerable.Empty<uint>());
             VendorShopResolver.InitializeAsync();
@@ -509,11 +603,14 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 ? IntegratedMaterialOfferAdapter.Capture(materials.Keys)
                 : new VendorAcquisitionOfferSnapshot(VendorOfferDataStatus.Unavailable,
                     Array.Empty<AcquisitionVendorOffer>());
+            if (_folderPlan?.FolderInventory is { } folderInventory)
+                offerSnapshot = offerSnapshot with { Offers = offerSnapshot.Offers.Where(offer =>
+                    !offer.Costs.Any(cost => folderInventory.Protects(cost.CurrencyItemId))).ToArray() };
             _cachedPurchaseDataPending = offerSnapshot.Status != VendorOfferDataStatus.Ready;
             var offersByItem = offerSnapshot.Offers.ToLookup(o => o.ItemId);
-            var acquisitionItems = _editor.GetCachedMaterials();
+            var acquisitionItems = _folderPlan != null ? materials : _editor.GetCachedMaterials();
             IReadOnlyDictionary<uint, IngredientQualityDemand> qualityDemands =
-                settledDemands ?? _editor.GetDisplayIngredientDemands();
+                settledDemands ?? _folderPlan?.IngredientDemands ?? _editor.GetDisplayIngredientDemands();
             var currentSeals = GetDisplaySealCurrency();
             var retainerSnapshot = showRetainer
                 ? _editor.GetRetainerSnapshot(snapshotItemIds)
@@ -595,6 +692,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
                     case MaterialSource.GilVendor:
                         vendorList.Add(entry);
                         break;
+                    case MaterialSource.Craftable when _folderPlan != null:
                     case MaterialSource.Other:
                         otherList.Add(entry);
                         break;
@@ -604,7 +702,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
             foreach (var (itemId, needed) in materials)
             {
                 if (TryCreateMaterialEntry(itemSheet, itemId, needed, false, retainerSnapshot, countRetainersTowardNeed,
-                        out var entry, settledDemands?.GetValueOrDefault(itemId)))
+                         out var entry, _folderPlan != null || settledDemands != null ? qualityDemands.GetValueOrDefault(itemId) : null))
                 {
                     AddEntry(entry);
                 }
@@ -614,7 +712,9 @@ public class CraftingMaterialsWindow : M3PanelWindow
             {
                 foreach (var (itemId, needed) in craftMaterials)
                 {
-                    if (TryCreateMaterialEntry(itemSheet, itemId, needed, true, retainerSnapshot, countRetainersTowardNeed, out var entry))
+                    if ((_folderPlan == null || !materials.ContainsKey(itemId))
+                        && TryCreateMaterialEntry(itemSheet, itemId, needed, true, retainerSnapshot, countRetainersTowardNeed,
+                            out var entry, _folderPlan != null ? IngredientQualityDemand.FromPreferNQ(needed) : null))
                     {
                         AddEntry(entry);
                     }
@@ -700,6 +800,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
         _cachedMaterialViewValid = true;
         _cachedMaterialViewEditor = _editor;
         _cachedMaterialViewVersion = _editor?.MaterialCacheVersion ?? -1;
+        _cachedFolderPlanVersion = _folderPlan?.Version ?? -1;
         _cachedMaterialViewShowPrecrafts = _matsShowPrecrafts;
         _cachedPurchaseContextKey = context.CacheKey;
         _cachedVendorLocationRevision = locationRevision;
@@ -1498,7 +1599,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
             && (!purchasePolicy.Enabled || !purchasePolicy.Allows(entry.CurrencyOptions[0].Group, entry.CurrencyOptions[0].CurrencyItemId)))
             label += " !";
 
-        if (!needsPicker)
+        if (!needsPicker || _folderPlan != null || _folderPreviewEditor != null)
         {
             var textWidth = ImGui.CalcTextSize(label).X;
             ImGui.SetCursorPosX(ImGui.GetCursorPosX()

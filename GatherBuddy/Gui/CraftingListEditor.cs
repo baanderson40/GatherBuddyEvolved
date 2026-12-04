@@ -39,6 +39,7 @@ public class CraftingListEditor
         public Dictionary<uint, IngredientQualityDemand> DisplayCraftMaterialDemands { get; init; } = [];
     }
     private readonly CraftingListDefinition _list;
+    private readonly CraftingFolderInventory? _folderInventory;
     private int _searchQuantity = 1;
     private uint _activeSearchQuantityInputId;
     private uint _activeRecipeQuantityInputId;
@@ -167,7 +168,7 @@ public class CraftingListEditor
         TriggerMaterialsRegeneration();
     }
 
-    internal long MaterialCacheVersion  => Interlocked.Read(ref _materialCacheVersion);
+    internal long MaterialCacheVersion => Interlocked.Read(ref _materialCacheVersion);
 
     internal MaterialPurchaseDisplayContext GetMaterialPurchaseDisplayContext()
     {
@@ -184,8 +185,14 @@ public class CraftingListEditor
     public Action<CraftingListDefinition>? OnStartCrafting { get; set; }
 
     public CraftingListEditor(CraftingListDefinition list)
+        : this(list, null)
+    {
+    }
+
+    internal CraftingListEditor(CraftingListDefinition list, CraftingFolderInventory? folderInventory)
     {
         _list = list;
+        _folderInventory = folderInventory;
         _editingName = list.Name;
         _editingDescription = list.Description;
         _craftSettingsPopup.OnSaved = HandleEditorSettingsSaved;
@@ -529,7 +536,7 @@ public class CraftingListEditor
         }
     }
 
-    private void ProcessPendingInventoryChanges()
+    internal void ProcessPendingInventoryChanges()
     {
         bool refreshQueue;
         bool refreshMaterials;
@@ -2670,7 +2677,7 @@ public class CraftingListEditor
             if ((now - lastRefresh).TotalSeconds < InventoryRefreshIntervalSeconds
              && _cachedInventorySplitCounts.TryGetValue(itemId, out var cachedCounts))
             {
-                return cachedCounts;
+                return DisplayInventoryCounts(itemId, cachedCounts);
             }
         }
 
@@ -2687,12 +2694,19 @@ public class CraftingListEditor
                 (int)inventory->GetInventoryItemCount(itemId, true, false, false));
             _cachedInventorySplitCounts[itemId] = counts;
             _inventoryRefreshTimes[itemId] = now;
-            return counts;
+            return DisplayInventoryCounts(itemId, counts);
         }
         catch
         {
             return (0, 0);
         }
+    }
+
+    private (int NQ, int HQ) DisplayInventoryCounts(uint itemId, (int NQ, int HQ) counts)
+    {
+        if (_folderInventory == null) return counts;
+        var available = _folderInventory.Available(itemId, new(counts.NQ, counts.HQ));
+        return (available.NQ, available.HQ);
     }
 
     internal static int GetRetainerCount(uint itemId)

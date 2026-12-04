@@ -83,6 +83,11 @@ public unsafe class CollectableManager : IDisposable
 
     public bool Start(CollectableRunSource source = CollectableRunSource.Manual, bool returnHomeAfterCompletion = false)
     {
+        if (global::GatherBuddy.Crafting.CraftingGatherBridge.FolderInventory is { Collectables.Count: > 0 })
+        {
+            StatusText = "Complete or stop the crafting folder before turning in reserved collectables.";
+            return false;
+        }
         if (!global::GatherBuddy.Marketboard.MarketboardTravelIntegration.CanStartAutomation()) return false;
         if (GatherBuddy.AutoRetainerIntegration?.Coordinator.YieldRequested == true) return false;
         if (GatherBuddy.VendorPurchaseManager?.AutomationLease.Owner.HasValue == true

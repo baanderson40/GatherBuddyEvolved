@@ -18,6 +18,7 @@ public partial class CraftingQueueProcessor
     private bool _resultCollectable;
     private int _resultOutputQuantity;
     private int _resultBefore;
+    private AcquisitionInventory _resultBeforeByQuality;
     private int _resultRequested;
     private int _resultReported;
     private bool _resultCancelled;
@@ -32,6 +33,11 @@ public partial class CraftingQueueProcessor
 
     internal Dictionary<uint, IngredientQualityDemand> CaptureRemainingMaterialDisplayDemands()
         => BuildRemainingRequirements();
+
+    internal Dictionary<uint, int> CaptureRemainingPrecraftDisplayCounts()
+        => CapturePendingCrafts().Where(craft => craft.IsPrecraft && !craft.Skipped)
+            .GroupBy(craft => craft.OutputItemId)
+            .ToDictionary(group => group.Key, group => group.Sum(craft => craft.OutputQuantity));
 
     private List<PendingCraft> CapturePendingCrafts()
     {
@@ -60,6 +66,52 @@ public partial class CraftingQueueProcessor
             checked((int)manager->GetInventoryItemCount(id, false, false, false)),
             checked((int)manager->GetInventoryItemCount(id, true, false, false))));
         return true;
+    }
+
+    private bool TryCaptureUsableInventory(IEnumerable<uint> items, out Dictionary<uint, AcquisitionInventory> inventory)
+    {
+        if (!TryCaptureCraftInventory(items, out inventory)) return false;
+        if (_executionPlan?.FolderInventory is { } folder)
+        {
+            foreach (var id in inventory.Keys.ToArray())
+                inventory[id] = folder.Available(id, inventory[id]);
+        }
+        return true;
+    }
+
+    internal static bool ValidateFolderInventory(CraftingFolderInventory folder, out string reason)
+    {
+        reason = "Waiting for inventory to verify reserved folder deliverables.";
+        if (!TryCaptureCraftInventory(folder.ItemIds, out var inventory)) return false;
+        foreach (var (id, owned) in inventory)
+        {
+            var reserved = folder.Reserved(id);
+            if (owned.NQ >= reserved.NQ && owned.HQ >= reserved.HQ) continue;
+            reason = $"Reserved deliverable {FolderItemName(id)} is missing. Restore {Math.Max(0, reserved.NQ - owned.NQ)} NQ"
+                + $" and {Math.Max(0, reserved.HQ - owned.HQ)} HQ to inventory before continuing.";
+            return false;
+        }
+        foreach (var (id, reserved) in folder.Collectables)
+        {
+            if (!TryCaptureCraftOutputCount(id, true, out var owned)) return false;
+            if (owned >= reserved) continue;
+            reason = $"Reserved deliverable {FolderItemName(id)} is missing. Restore {reserved - owned} collectable(s) before continuing.";
+            return false;
+        }
+        reason = string.Empty;
+        return true;
+    }
+
+    private static string FolderItemName(uint id)
+        => Dalamud.GameData.GetExcelSheet<Item>()?.TryGetRow(id, out var item) == true
+            ? item.Name.ExtractText() : $"item {id}";
+
+    private bool CheckFolderDeliverables()
+    {
+        if (_executionPlan?.FolderInventory is not { } folder || ValidateFolderInventory(folder, out var reason))
+            return true;
+        Pause(reason);
+        return false;
     }
 
     internal static unsafe bool TryCaptureCraftOutputCount(uint itemId, bool collectable, out int count)
@@ -95,6 +147,7 @@ public partial class CraftingQueueProcessor
     private bool SelectReadyCraft()
     {
         if (DeferForInventory(QueueState.WaitingForJobSwitch)) return false;
+        if (!CheckFolderDeliverables()) return false;
         if (_currentQueueIndex >= QueueItems.Count) return true;
         try
         {
@@ -103,7 +156,7 @@ public partial class CraftingQueueProcessor
                 _currentQueueIndex++;
             if (_currentQueueIndex >= QueueItems.Count) return true;
             var pending = CapturePendingCrafts();
-            if (!TryCaptureCraftInventory(pending.SelectMany(c => c.Ingredients.Keys), out var inventory))
+            if (!TryCaptureUsableInventory(pending.SelectMany(c => c.Ingredients.Keys), out var inventory))
             {
                 WaitForInventory(QueueState.WaitingForJobSwitch);
                 return false;
@@ -149,6 +202,7 @@ public partial class CraftingQueueProcessor
     private bool RevalidateCurrentCraft(CraftingListItem item, Recipe recipe)
     {
         if (DeferForInventory(QueueState.WaitingForJobSwitch)) return false;
+        if (!CheckFolderDeliverables()) return false;
         try
         {
             if (Dalamud.Objects.LocalPlayer?.ClassJob.RowId != recipe.CraftType.RowId + 8)
@@ -159,7 +213,7 @@ public partial class CraftingQueueProcessor
                 return false;
             }
             var policy = CraftingContextResolver.ResolveExecutionContext(item, recipe, _listConsumables).QualityPolicy;
-            if (!TryCaptureCraftInventory(policy.IngredientDemands.Keys, out var inventory))
+            if (!TryCaptureUsableInventory(policy.IngredientDemands.Keys, out var inventory))
             {
                 WaitForInventory(QueueState.WaitingForJobSwitch);
                 return false;
@@ -176,9 +230,17 @@ public partial class CraftingQueueProcessor
 
     private bool BeginResultTracking(Recipe recipe, int requested)
     {
+        var id = recipe.ItemResult.RowId;
         var collectable = recipe.ItemResult.Value.AlwaysCollectable;
-        if (!TryCaptureCraftOutputCount(recipe.ItemResult.RowId, collectable, out var owned)) return false;
-        _resultItemId = recipe.ItemResult.RowId;
+        int owned;
+        if (_executionPlan?.FolderInventory != null && !collectable)
+        {
+            if (!TryCaptureCraftInventory([id], out var inventory)) return false;
+            _resultBeforeByQuality = inventory[id];
+            owned = checked(_resultBeforeByQuality.NQ + _resultBeforeByQuality.HQ);
+        }
+        else if (!TryCaptureCraftOutputCount(id, collectable, out owned)) return false;
+        _resultItemId = id;
         _resultCollectable = collectable;
         _resultOutputQuantity = recipe.AmountResult;
         _resultBefore = owned;
@@ -188,13 +250,29 @@ public partial class CraftingQueueProcessor
         return true;
     }
 
+    internal bool CaptureFolderSubmission(uint recipeId)
+        => _executionPlan?.FolderInventory != null && !_paused && _currentState == QueueState.Crafting
+            && CurrentRecipeItem?.RecipeId == recipeId && RecipeManager.GetRecipe(recipeId) is { } recipe
+            && BeginResultTracking(recipe, _resultRequested);
+
     private void UpdateCraftResult()
     {
         int confirmed;
         int observedOutputCount;
+        AcquisitionInventory afterByQuality = default;
         try
         {
-            if (!TryCaptureCraftOutputCount(_resultItemId, _resultCollectable, out observedOutputCount))
+            if (_executionPlan?.FolderInventory != null && !_resultCollectable)
+            {
+                if (!TryCaptureCraftInventory([_resultItemId], out var inventory))
+                {
+                    WaitForInventory(QueueState.WaitingForCraftResult);
+                    return;
+                }
+                afterByQuality = inventory[_resultItemId];
+                observedOutputCount = checked(afterByQuality.NQ + afterByQuality.HQ);
+            }
+            else if (!TryCaptureCraftOutputCount(_resultItemId, _resultCollectable, out observedOutputCount))
             {
                 WaitForInventory(QueueState.WaitingForCraftResult);
                 return;
@@ -212,7 +290,8 @@ public partial class CraftingQueueProcessor
         CraftTimings.Record(_craftTimingAttempt,
             confirmed == 1 && _timingStartMatched && !_resultCancelled && !_lastCraftWasQuickSynth);
         _craftTimingAttempt = null;
-        var recipeId = CurrentRecipeItem?.RecipeId ?? 0;
+        var entry = CurrentRecipeItem;
+        var recipeId = entry?.RecipeId ?? 0;
         var previousIndex = _currentQueueIndex;
         _currentQueueIndex += confirmed;
         // Publish even on failed or partial results: ingredients may have been spent.
@@ -224,6 +303,23 @@ public partial class CraftingQueueProcessor
         if (confirmed > 0) _missingIngredientFailures.Clear();
         var intentionalArStop = _arQuickSynthStop && _lastCraftWasQuickSynth && confirmed == attempted;
         _arQuickSynthStop = false;
+        if (confirmed > 0 && entry?.IsOriginalRecipe == true && _executionPlan is { FolderInventory: { } folder } plan)
+        {
+            var confirmedOutput = checked(confirmed * _resultOutputQuantity);
+            var quantity = Math.Min(plan.PendingDeliverables.GetValueOrDefault(_resultItemId), confirmedOutput);
+            if (quantity > 0)
+            {
+                if (_resultCollectable) folder.ReserveCollectables(_resultItemId, quantity);
+                else if (!folder.TryReserve(_resultItemId, quantity, confirmedOutput, _resultBeforeByQuality, afterByQuality))
+                {
+                    BlockAcquisition($"Could not verify NQ/HQ output of {FolderItemName(_resultItemId)}. Folder stopped at this list.", QueueState.AcquisitionFailed);
+                    return;
+                }
+                var remaining = plan.PendingDeliverables[_resultItemId] - quantity;
+                if (remaining == 0) plan.PendingDeliverables.Remove(_resultItemId);
+                else plan.PendingDeliverables[_resultItemId] = remaining;
+            }
+        }
         if (confirmed < attempted || _resultCancelled && !intentionalArStop)
         {
             _currentState = QueueState.WaitingForJobSwitch;

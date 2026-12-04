@@ -50,7 +50,7 @@ public partial class CraftingQueueProcessor
 
         _nextTimedFallbackCheck = _runClock.Elapsed + TimeSpan.FromSeconds(2);
         if (GatherBuddy.AutoGather.TaskManager.IsBusy || !port.CanSwitchFromGathering()
-            || !port.TryBeginTimedFallback(acquisition.BuildGatherTargets()))
+            || !port.TryBeginTimedFallback(port.BuildGatherTargets(acquisition)))
             return;
 
         _currentState = QueueState.PlanningMarketboard;
@@ -92,7 +92,7 @@ public partial class CraftingQueueProcessor
         {
             _acquisitionPort?.EndTimedFallback();
             ReportAcquisitionShortages(_acquisition.FinalPlan!, onlyUnresolved: true);
-            CraftingGatherBridge.CreateGatherListForMissingIngredients(_acquisition.BuildGatherTargets());
+            CraftingGatherBridge.CreateGatherListForMissingIngredients(_acquisitionPort!.BuildGatherTargets(_acquisition));
             if (_currentState == QueueState.WaitingForGather && !GatherBuddy.AutoGather.Enabled && !CraftingGatherBridge.IsGatheringComplete())
                 BlockAcquisition("Gathering could not start. Check gathering dependencies and remaining materials.", QueueState.AcquisitionFailed);
         }

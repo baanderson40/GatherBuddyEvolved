@@ -11,6 +11,18 @@ public static class ConsumableChecker
         => hq ? itemId + 1_000_000u : itemId;
     public static unsafe bool UseItem(uint itemId)
     {
+        var isHq = itemId >= 1_000_000;
+        var baseId = isHq ? itemId - 1_000_000 : itemId;
+        if (CraftingGatherBridge.FolderInventory is { } folder && folder.Protects(baseId))
+        {
+            if (!CraftingQueueProcessor.TryCaptureCraftInventory([baseId], out var inventory)) return false;
+            var usable = folder.Available(baseId, inventory[baseId]);
+            if ((isHq ? usable.HQ : usable.NQ) == 0)
+            {
+                CraftingGatherBridge.PauseQueue("The configured consumable is reserved as a folder deliverable. Restock it before resuming.");
+                return false;
+            }
+        }
         var actionManager = ActionManager.Instance();
         if (actionManager == null)
         {

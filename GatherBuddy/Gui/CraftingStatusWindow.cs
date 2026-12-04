@@ -54,7 +54,7 @@ public class CraftingStatusWindow : M3PanelWindow
     {
         _queueProcessor = processor;
         ResetRemainingEstimateCache();
-        if (processor == null)
+        if (processor == null && !CraftingGatherBridge.HasFolderRun)
         {
             IsOpen = false;
             _pendingCollapseState = null;
@@ -66,11 +66,11 @@ public class CraftingStatusWindow : M3PanelWindow
     }
 
     public bool HasActiveQueue
-        => _queueProcessor != null;
+        => _queueProcessor != null || CraftingGatherBridge.HasFolderRun;
 
     public void OpenOrRestore()
     {
-        if (_queueProcessor == null)
+        if (!HasActiveQueue)
         {
             return;
         }
@@ -115,6 +115,26 @@ public class CraftingStatusWindow : M3PanelWindow
 
     protected override void DrawContents()
     {
+        if (CraftingGatherBridge.FolderHeader is { } folderHeader)
+        {
+            M3Text.Draw(folderHeader, M3TextStyle.Body, true);
+            if (ImGui.CollapsingHeader("Folder lists"))
+            {
+                foreach (var status in CraftingGatherBridge.FolderListStatus())
+                    M3Text.Draw(status, M3TextStyle.Muted, true);
+            }
+        }
+        if (CraftingGatherBridge.FolderBlockedReason is { } reason)
+        {
+            ReportFocus();
+            M3Text.Draw(reason, M3TextStyle.Warning, true);
+            if (M3Widgets.Button("##resume_folder", "Resume", M3ButtonStyle.Filled, FontAwesomeIcon.Play))
+                CraftingGatherBridge.ResumeFolder();
+            ImGui.SameLine(0, M3.Space1);
+            if (M3Widgets.Button("##stop_folder", "Stop folder", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
+                CraftingGatherBridge.StopQueue();
+            return;
+        }
         if (_queueProcessor == null)
         {
             return;
@@ -198,7 +218,7 @@ public class CraftingStatusWindow : M3PanelWindow
         }
 
         ImGui.Dummy(new Vector2(width, M3.Space1));
-        if (complete)
+        if (complete && !CraftingGatherBridge.HasFolderRun)
         {
             M3Text.Draw($"All {totalCount} crafts done", M3TextStyle.Success);
             if (M3Widgets.Button("##craft_close", "Close", M3ButtonStyle.Filled, FontAwesomeIcon.Check))
@@ -231,7 +251,7 @@ public class CraftingStatusWindow : M3PanelWindow
             ImGui.SameLine(0, M3.Space1);
         }
 
-        if (M3Widgets.Button("##craft_stop", "Stop queue", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
+        if (M3Widgets.Button("##craft_stop", CraftingGatherBridge.HasFolderRun ? "Stop folder" : "Stop queue", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
         {
             CraftingGatherBridge.StopQueue();
             return;

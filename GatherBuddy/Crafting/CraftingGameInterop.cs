@@ -24,6 +24,7 @@ public static class CraftingGameInterop
     {
         MissingIngredientsUnableToSelect,
         MissingMaterialsUnableToQuickSynth,
+        FolderReservation,
     }
 
     private static string GetItemName(uint itemId)
@@ -538,6 +539,7 @@ public static class CraftingGameInterop
             }
 
             var ingredients = RecipeNoteExt.GetIngredientsSpan(selectedRecipe);
+            var folder = CraftingGatherBridge.FolderInventory;
             for (var i = 0; i < ingredients.Length; i++)
             {
                 var ingredient = ingredients[i];
@@ -552,6 +554,15 @@ public static class CraftingGameInterop
                 }
 
                 var availableCounts = GetInventoryAvailableCounts(ingredient.ItemId);
+                var selectableNQ = (int)ingredient.NumAvailableNQ;
+                var selectableHQ = (int)ingredient.NumAvailableHQ;
+                if (folder?.Protects(ingredient.ItemId) == true)
+                {
+                    var available = folder.Available(ingredient.ItemId, new(availableCounts.NQ, availableCounts.HQ));
+                    availableCounts = (available.NQ, available.HQ);
+                    selectableNQ = Math.Min(selectableNQ, available.NQ);
+                    selectableHQ = Math.Min(selectableHQ, available.HQ);
+                }
                 if (availableCounts.NQ + availableCounts.HQ < ingredient.NumTotal)
                 {
                     SetMissingIngredientFailure(ingredient.ItemId, ingredient.NumTotal, availableCounts.NQ, availableCounts.HQ);
@@ -559,13 +570,13 @@ public static class CraftingGameInterop
                 }
                 if (!qualityPolicy.TryResolveIngredientSelection(
                         ingredient.ItemId,
-                        ingredient.NumAvailableNQ,
-                        ingredient.NumAvailableHQ,
+                        selectableNQ,
+                        selectableHQ,
                         out var desiredNQ,
                         out var desiredHQ,
                         out var failureDetails))
                 {
-                    SetMissingIngredientFailure(ingredient.ItemId, ingredient.NumTotal, ingredient.NumAvailableNQ, ingredient.NumAvailableHQ, failureDetails);
+                    SetMissingIngredientFailure(ingredient.ItemId, ingredient.NumTotal, selectableNQ, selectableHQ, failureDetails);
                     return IngredientAssignmentResult.Fatal;
                 }
                 if (ingredient.NumAssignedNQ == desiredNQ && ingredient.NumAssignedHQ == desiredHQ)
@@ -972,6 +983,8 @@ public static class CraftingGameInterop
                 return false;
             }
 
+            if (CraftingGatherBridge.FolderInventory is { } folder
+                && (!ValidateFolderIngredientAssignment(folder) || !CaptureFolderOutputBaseline())) return true;
             Callback.Fire(atkUnit, true, 8);
             GatherBuddy.Log.Information($"[Crafting] Craft started");
             return true;
@@ -982,6 +995,59 @@ public static class CraftingGameInterop
             return false;
         }
     }
+
+    internal static int LimitFolderQuickSynth(CraftingFolderInventory folder, CraftingQualityPolicy policy, int quantity)
+    {
+        foreach (var (id, demand) in policy.IngredientDemands)
+        {
+            if (!folder.Protects(id)) continue;
+            var owned = GetInventoryAvailableCounts(id);
+            quantity = folder.LimitQuickSynth(id, new(owned.NQ, owned.HQ), demand.Total, quantity,
+                policy.AllowHQMaterialsInQuickSynthesis);
+        }
+        return quantity;
+    }
+
+    private static unsafe bool ValidateFolderIngredientAssignment(CraftingFolderInventory folder)
+    {
+        if (!CraftingQueueProcessor.ValidateFolderInventory(folder, out var reason))
+            return RefuseFolderCraft(reason);
+        var note = FFXIVClientStructs.FFXIV.Client.Game.UI.RecipeNote.Instance();
+        if (note == null || note->RecipeList == null || note->RecipeList->SelectedRecipe == null
+            || note->RecipeList->SelectedRecipe->RecipeId != _currentRecipeId || !AreIngredientsAssigned())
+            return RefuseFolderCraft("Recipe or ingredient selection changed before synthesis.");
+        var assigned = new Dictionary<uint, AcquisitionInventory>();
+        foreach (var ingredient in RecipeNoteExt.GetIngredientsSpan(note->RecipeList->SelectedRecipe))
+        {
+            if (ingredient.ItemId == 0) break;
+            if (!folder.Protects(ingredient.ItemId)) continue;
+            var used = assigned.GetValueOrDefault(ingredient.ItemId);
+            assigned[ingredient.ItemId] = new(used.NQ + ingredient.NumAssignedNQ, used.HQ + ingredient.NumAssignedHQ);
+        }
+        if (GetActiveQualityPolicy() is not { } policy)
+            return RefuseFolderCraft("Ingredient quality policy is unavailable.");
+        foreach (var (id, demand) in policy.IngredientDemands)
+        {
+            if (!folder.Protects(id)) continue;
+            var owned = GetInventoryAvailableCounts(id);
+            var available = folder.Available(id, new(owned.NQ, owned.HQ));
+            var used = assigned.GetValueOrDefault(id);
+            if (used.NQ > available.NQ || used.HQ > available.HQ
+                || demand.ConsumeSplit(available.NQ, available.HQ, out _, out _).Total > 0)
+                return RefuseFolderCraft($"Ingredient selection for {GetItemName(id)} would use reserved folder stock. Adjust the RecipeNote selection or restock before resuming.");
+        }
+        return true;
+    }
+
+    private static bool RefuseFolderCraft(string reason)
+    {
+        SetPreparationFailure(CraftPreparationFailureReason.FolderReservation, 0, 0, 0, 0, reason);
+        return false;
+    }
+
+    private static bool CaptureFolderOutputBaseline()
+        => (_currentRecipeId is { } id && CraftingGatherBridge.CaptureFolderSubmission(id))
+            || RefuseFolderCraft("Could not verify the active folder recipe and capture its output inventory before synthesis.");
 
     public static unsafe void ExecuteQuickSynthesis(int quantity)
     {
@@ -1185,6 +1251,29 @@ public static class CraftingGameInterop
             var qualityPolicy = _currentQualityPolicy;
             var allowHQMaterials = qualityPolicy?.AllowHQMaterialsInQuickSynthesis ?? true;
             var synthesizeNQOnly = qualityPolicy?.OverrideMode == CraftingQualityOverrideMode.RequireNQOnly;
+            if (CraftingGatherBridge.FolderInventory is { } folder)
+            {
+                var valid = CraftingQueueProcessor.ValidateFolderInventory(folder, out var reason);
+                if (!valid || qualityPolicy == null || LimitFolderQuickSynth(folder, qualityPolicy, clampedQuantity) != clampedQuantity)
+                {
+                    RefuseFolderCraft(valid ? "Quick Synthesis can no longer start without risking reserved folder stock." : reason);
+                    dialogUnit->Close(true);
+                    return true;
+                }
+                var note = FFXIVClientStructs.FFXIV.Client.Game.UI.RecipeNote.Instance();
+                if (note == null || note->RecipeList == null || note->RecipeList->SelectedRecipe == null
+                    || note->RecipeList->SelectedRecipe->RecipeId != _currentRecipeId)
+                {
+                    RefuseFolderCraft("Selected recipe changed before Quick Synthesis.");
+                    dialogUnit->Close(true);
+                    return true;
+                }
+                if (!CaptureFolderOutputBaseline())
+                {
+                    dialogUnit->Close(true);
+                    return true;
+                }
+            }
             GatherBuddy.Log.Debug(
                 $"[Crafting] Quick synthesis flags: allowHQMaterials={allowHQMaterials}, synthesizeNQOnly={synthesizeNQOnly}");
 

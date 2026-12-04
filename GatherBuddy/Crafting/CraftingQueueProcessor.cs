@@ -126,6 +126,13 @@ public partial class CraftingQueueProcessor
         CraftingGameInterop.QuickSynthProgress += OnQuickSynthProgress;
     }
 
+    internal void DetachCraftEvents()
+    {
+        CraftingGameInterop.CraftStarted -= ValidateTimingStart;
+        CraftingGameInterop.CraftFinished -= OnCraftFinished;
+        CraftingGameInterop.QuickSynthProgress -= OnQuickSynthProgress;
+    }
+
     public void StartQueue(CraftingExecutionPlan executionPlan, CraftingListConsumableSettings? listConsumables = null, RaphaelSolveCoordinator? raphaelCoordinator = null)
     {
         if (GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true)
@@ -476,7 +483,7 @@ public partial class CraftingQueueProcessor
             var currentRecipe = RecipeManager.GetRecipe(currentItem.RecipeId);
             if (currentRecipe != null)
             {
-                var executionContext = CraftingContextResolver.ResolveExecutionContext(currentItem, currentRecipe.Value, _listConsumables);
+                var executionContext = ResolveLiveCraftContext(currentItem, currentRecipe.Value);
                 if (_raphaelCoordinator == null || !CraftingContextResolver.UsesRaphaelSolver(executionContext)
                     || (executionContext.EffectiveSolverMode == VulcanSolverMode.Adaptive && !executionContext.UseQuickSynthesis))
                 {
@@ -554,7 +561,8 @@ public partial class CraftingQueueProcessor
 
         var recipeItem = QueueItems[_currentQueueIndex];
 
-        if (UsesAdaptiveSeedPreparation(recipeItem))
+        if (RecipeManager.GetRecipe(recipeItem.RecipeId) is { } recipe
+            && !CraftingContextResolver.UsesRaphaelSolver(ResolveLiveCraftContext(recipeItem, recipe)))
         {
             _currentState = QueueState.ReadyForCraft;
             StateChanged?.Invoke(_currentState);
@@ -657,14 +665,6 @@ public partial class CraftingQueueProcessor
         return false;
     }
 
-    private bool UsesAdaptiveSeedPreparation(CraftingListItem item)
-    {
-        var recipe = RecipeManager.GetRecipe(item.RecipeId);
-        if (!recipe.HasValue) return false;
-        var context = CraftingContextResolver.ResolveExecutionContext(item, recipe.Value, _listConsumables);
-        return context.EffectiveSolverMode == VulcanSolverMode.Adaptive && !context.UseQuickSynthesis;
-    }
-
     private unsafe void StartNextCraft()
     {
         if (!EnsureCraftPreparationReady()) return;
@@ -724,7 +724,8 @@ public partial class CraftingQueueProcessor
             return;
         }
 
-        var executionContext = CraftingContextResolver.ResolveExecutionContext(recipeItem, recipe.Value, _listConsumables);
+        var executionContext = ResolveLiveCraftContext(recipeItem, recipe.Value);
+        var folder = _executionPlan?.FolderInventory;
         if (!CraftingGameInterop.CanStartSolver(executionContext.EffectiveSolverMode, recipe.Value.RowId,
                 executionContext.SelectedMacroId, executionContext.UseQuickSynthesis, out var solverReason))
         {
@@ -779,12 +780,14 @@ public partial class CraftingQueueProcessor
                 maxBatchSize++;
             }
 
-            if (!TryCaptureCraftInventory(qualityPolicy.IngredientDemands.Keys, out var available))
+            if (!TryCaptureUsableInventory(qualityPolicy.IngredientDemands.Keys, out var available))
             {
                 WaitForInventory(QueueState.WaitingForJobSwitch);
                 return;
             }
             maxBatchSize = CraftReadiness.MaximumReadyBatch(qualityPolicy.IngredientDemands, available, maxBatchSize);
+            if (folder != null)
+                maxBatchSize = CraftingGameInterop.LimitFolderQuickSynth(folder, qualityPolicy, maxBatchSize);
             if (maxBatchSize == 0)
             {
                 _readinessSelected = false;
@@ -887,6 +890,23 @@ public partial class CraftingQueueProcessor
         }
 
         return AreQualityPoliciesEquivalent(currentQualityPolicy, nextExecutionContext.QualityPolicy);
+    }
+
+    private CraftingExecutionContext ResolveLiveCraftContext(CraftingListItem item, Recipe recipe)
+    {
+        var context = CraftingContextResolver.ResolveExecutionContext(item, recipe, _listConsumables);
+        if (_executionPlan?.FolderInventory is not { } folder || !context.UseQuickSynthesis
+            || CraftingGameInterop.LimitFolderQuickSynth(folder, context.QualityPolicy, 1) > 0)
+            return context;
+        if (context.QualityPolicy.OverrideMode == CraftingQualityOverrideMode.RequireNQOnly)
+            return context with
+            {
+                UseQuickSynthesis = false,
+                EffectiveSolverMode = VulcanSolverMode.ProgressOnly,
+                ForceProgressOnlyUnlockCraft = true,
+                SelectedMacroId = null,
+            };
+        return context with { UseQuickSynthesis = false };
     }
 
     private static bool AreConsumableSettingsEquivalent(RecipeCraftSettings? left, RecipeCraftSettings? right)
@@ -999,6 +1019,13 @@ public partial class CraftingQueueProcessor
         }
 
         _craftHangSince = DateTime.MinValue;
+        if (failure.Reason == CraftingGameInterop.CraftPreparationFailureReason.FolderReservation)
+        {
+            _currentState = QueueState.WaitingForJobSwitch;
+            StateChanged?.Invoke(_currentState);
+            Pause(failure.Details);
+            return true;
+        }
         var recipe = RecipeManager.GetRecipe(failure.RecipeId);
         _craftTimingAttempt = null;
         var itemName = recipe != null ? recipe.Value.ItemResult.Value.Name.ExtractText() : $"Recipe {failure.RecipeId}";
@@ -1052,7 +1079,7 @@ public partial class CraftingQueueProcessor
             return null;
         }
 
-        var executionContext = CraftingContextResolver.ResolveExecutionContext(recipeItem, recipe.Value, _listConsumables);
+        var executionContext = ResolveLiveCraftContext(recipeItem, recipe.Value);
         if (!CraftingContextResolver.UsesRaphaelSolver(executionContext))
         {
             return null;
@@ -1084,6 +1111,17 @@ public partial class CraftingQueueProcessor
         if (_currentQueueIndex < QueueItems.Count)
         {
             BlockAcquisition("Queue stopped before all requested crafts completed. Remaining intent retained.", QueueState.AcquisitionFailed);
+            return;
+        }
+        if (_executionPlan?.PendingDeliverables.Count > 0)
+        {
+            BlockAcquisition("Not all requested folder deliverables were confirmed. The next list will not start.", QueueState.AcquisitionFailed);
+            return;
+        }
+        if (!CheckFolderDeliverables())
+        {
+            _currentState = QueueState.WaitingForJobSwitch;
+            StateChanged?.Invoke(_currentState);
             return;
         }
         GatherBuddy.Log.Information($"[CraftingQueueProcessor] Queue complete!");
@@ -1454,7 +1492,7 @@ public partial class CraftingQueueProcessor
         }
 
         var qualityTargets = _executionPlan?.BuildQualityTargetsForItems(combinedItems) ?? [];
-        _retainerExecutor = new RetainerTaskExecutor(combinedItems, qualityTargets, [.. RetainerPrecraftTargets.Keys]);
+        _retainerExecutor = new RetainerTaskExecutor(combinedItems, qualityTargets, [.. RetainerPrecraftTargets.Keys], _executionPlan?.FolderInventory);
 
         QueueRetainerWithdrawalExecutionTasks();
     }
