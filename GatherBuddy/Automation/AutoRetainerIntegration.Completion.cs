@@ -30,7 +30,7 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCompletionPor
                 || GatherBuddy.CollectableManager.IsRunning || GatherBuddy.VendorBuyListManager.IsBusy
                 || GatherBuddy.VendorPurchaseManager.IsRunning || GatherBuddy.VendorNavigator.IsActive
                 || GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || GatherBuddy.TransientVendorPurchases.Execution.IsBusy
-                || GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true
+                || MarketboardBlocksHandoff
                 || !Vulcan.Vendors.VendorInteractionHelper.IsReadyToLeaveVendor()) return false;
             if (Lifestream.Enabled && Lifestream.IsBusy()) return false;
             if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress())) return false;

@@ -41,10 +41,14 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
         ?? (GatherBuddy.AutoGather.Enabled ? $"AutoGather:{GatherBuddy.AutoGather.AutomationRunId}" : null);
     public bool OwnerPaused => CraftingGatherBridge.AutoRetainerOwner != null
         && CraftingGatherBridge.AutoRetainerQueue?.Paused == true;
-    public bool CanRequestHandoff => GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation != true
+    // Travel can finish while Vulcan still owns the board or is replanning.
+    // Admitting a handoff then pauses the queue that must close the board.
+    public bool CanRequestHandoff => !MarketboardBlocksHandoff
         && !RetainerBellNavigator.CleanupPending
         && CraftingGatherBridge.AutoRetainerQueue?.Paused != true
         && Withdrawal.Owner == null && SeFunctions.TeleportData.IsReady && !IsSuppressedForHandoff();
+    private static bool MarketboardBlocksHandoff => CraftingGatherBridge.AutoRetainerQueue?.IsAcquiringMarketboard == true
+        || GatherBuddy.MarketboardTravel?.BlocksAutoRetainerHandoff == true;
     public bool DeferForTimedNode => GatherBuddy.AutoGather.Enabled && GatherBuddy.AutoGather.DeferAutoRetainerForTimedNode;
     public AutoRetainerCharacter? Character => Dalamud.Objects.LocalPlayer is { } player && Dalamud.PlayerState.ContentId != 0
         ? new(Dalamud.PlayerState.ContentId, $"{player.Name}@{player.HomeWorld.Value.Name}") : null;

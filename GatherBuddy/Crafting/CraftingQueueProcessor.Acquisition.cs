@@ -20,10 +20,11 @@ public partial class CraftingQueueProcessor
     public string AcquisitionPolicyDescription => _executionPlan?.PurchasePolicy.Enabled == true
         ? $"Purchase policy: {_executionPlan.PurchasePolicy.Origin}; gil cap={_executionPlan.PurchasePolicy.MaximumGilSpendPerRun?.ToString() ?? "unlimited"}; GC seal reserve={_executionPlan.PurchasePolicy.GrandCompanySealReserve}; reserves: {string.Join(", ", _executionPlan.PurchasePolicy.CurrencyReservesByItemId.Select(p => $"{p.Key}={p.Value}"))}"
         : string.Empty;
-    public bool IsAcquiringMaterials => _currentState is QueueState.PlanningAcquisition or QueueState.WaitingForVendorData
-        or QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup or QueueState.PlanningMarketboard
+    internal bool IsAcquiringMarketboard => _currentState is QueueState.PlanningMarketboard
         or QueueState.AwaitingMarketboardApproval or QueueState.MarketboardTravel or QueueState.MarketboardPurchasing
         or QueueState.MarketboardCleanup;
+    public bool IsAcquiringMaterials => IsAcquiringMarketboard || _currentState is QueueState.PlanningAcquisition
+        or QueueState.WaitingForVendorData or QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup;
 
     private void BeginMaterialAcquisition()
     {

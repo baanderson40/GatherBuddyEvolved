@@ -53,6 +53,9 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     public bool IsCraftingOwnedTravel => _craftingPurchaseOwner != Guid.Empty
         && _craftingTravelRequestId != Guid.Empty && _craftingTravelRequestId == Coordinator.RequestId
         && Coordinator.BlocksAutomation;
+    internal bool BlocksAutoRetainerHandoff => Coordinator.BlocksAutomation
+        || _craftingCleanupSession != Guid.Empty && CraftingPurchaseCleanupState == MarketboardPurchaseCleanupState.Waiting
+        || IsAddonVisible("ItemSearch") || IsAddonVisible("ItemSearchResult");
     public MarketboardTravelCoordinator Coordinator { get; }
     public MarketboardTravelIntegration() => Coordinator = new(this);
 
