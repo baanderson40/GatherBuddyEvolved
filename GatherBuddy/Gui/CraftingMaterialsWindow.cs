@@ -269,20 +269,22 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 return ("No list open", null);
             }
 
+            var label = CraftingGatherBridge.IsRepeatingList
+                ? CraftingGatherBridge.FolderHeader ?? _editor.ListName : _editor.ListName;
             if (_editor.IsGeneratingMaterials && (!_cachedMaterialViewValid
                 || _editor.GetMaterialDisplayQueue()?.HasUnsettledMaterialConsumption != true))
             {
-                return ($"{_editor.ListName} · calculating materials...", M3.Scheme.Primary);
+                return ($"{label} · calculating materials...", M3.Scheme.Primary);
             }
 
             if (!_cachedMaterialViewValid || !_cachedHasMaterials)
             {
-                return (_editor.ListName, null);
+                return (label, null);
             }
 
             return _cachedTotalMissing == 0
-                ? ($"{_editor.ListName} · all {_cachedTotalReady} ready", M3.Scheme.Success)
-                : ($"{_editor.ListName} · {_cachedTotalMissing} missing · {_cachedTotalReady} ready", null);
+                ? ($"{label} · all {_cachedTotalReady} ready", M3.Scheme.Success)
+                : ($"{label} · {_cachedTotalMissing} missing · {_cachedTotalReady} ready", null);
         }
     }
 

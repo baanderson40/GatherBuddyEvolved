@@ -333,7 +333,7 @@ public static partial class CraftingGatherBridge
                     GatherBuddy.CraftingListManager.DeleteList(_ephemeralListId.Value);
                     _ephemeralListId = null;
                 }
-                if (_folderRun is { } run && run.Index + 1 < run.Lists.Length)
+                if (_folderRun is { } run && run.Index + 1 < run.Count)
                 {
                     run.Index++;
                     if (!TryStartFolderList())
@@ -341,7 +341,8 @@ public static partial class CraftingGatherBridge
                 }
                 else
                 {
-                    if (_folderRun != null) GatherBuddy.Log.Information($"[Vulcan Folder] Completed {_folderRun.Name}");
+                    if (_folderRun is { } finished)
+                        GatherBuddy.Log.Information($"[Vulcan {(finished.RepeatsList ? "Repeat" : "Folder")}] Completed {finished.Name}");
                     _folderRun = null;
                     GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
                     GatherBuddy.AutoRetainerIntegration?.RequestCompletion(completion);

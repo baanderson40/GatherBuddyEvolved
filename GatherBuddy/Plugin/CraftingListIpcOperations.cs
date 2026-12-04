@@ -87,8 +87,7 @@ internal sealed class CraftingListIpcOperations : IDisposable
                 return;
             }
 
-            var plan = CraftingExecutionPlan.Create(list);
-            if (!CraftingGatherBridge.StartQueueCraftAndGather(plan, list.Consumables, list.Ephemeral ? list.ID : null))
+            if (!CraftingGatherBridge.StartSavedList(list))
             {
                 Finish(operation, "Rejected", "Gather + Craft could not start; another automation may be active or prerequisites are unavailable.");
                 return;

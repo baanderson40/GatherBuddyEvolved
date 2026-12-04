@@ -118,7 +118,7 @@ public class CraftingStatusWindow : M3PanelWindow
         if (CraftingGatherBridge.FolderHeader is { } folderHeader)
         {
             M3Text.Draw(folderHeader, M3TextStyle.Body, true);
-            if (ImGui.CollapsingHeader("Folder lists"))
+            if (!CraftingGatherBridge.IsRepeatingList && ImGui.CollapsingHeader("Folder lists"))
             {
                 foreach (var status in CraftingGatherBridge.FolderListStatus())
                     M3Text.Draw(status, M3TextStyle.Muted, true);
@@ -131,7 +131,8 @@ public class CraftingStatusWindow : M3PanelWindow
             if (M3Widgets.Button("##resume_folder", "Resume", M3ButtonStyle.Filled, FontAwesomeIcon.Play))
                 CraftingGatherBridge.ResumeFolder();
             ImGui.SameLine(0, M3.Space1);
-            if (M3Widgets.Button("##stop_folder", "Stop folder", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
+            if (M3Widgets.Button("##stop_folder", CraftingGatherBridge.IsRepeatingList ? "Stop repeats" : "Stop folder",
+                    M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
                 CraftingGatherBridge.StopQueue();
             return;
         }
@@ -251,7 +252,9 @@ public class CraftingStatusWindow : M3PanelWindow
             ImGui.SameLine(0, M3.Space1);
         }
 
-        if (M3Widgets.Button("##craft_stop", CraftingGatherBridge.HasFolderRun ? "Stop folder" : "Stop queue", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
+        var stopLabel = CraftingGatherBridge.IsRepeatingList ? "Stop repeats"
+            : CraftingGatherBridge.HasFolderRun ? "Stop folder" : "Stop queue";
+        if (M3Widgets.Button("##craft_stop", stopLabel, M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
         {
             CraftingGatherBridge.StopQueue();
             return;

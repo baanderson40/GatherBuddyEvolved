@@ -26,6 +26,13 @@ public class CraftingListDefinition
     public Dictionary<uint, uint> PrecraftRecipeOverrides { get; set; } = [];
     public bool SkipIfEnough { get; set; } = false;
     public bool SkipFinalIfEnough { get; set; } = false;
+    internal const int MaxRepeatCount = 999;
+    private int _repeatCount = 1;
+    public int RepeatCount
+    {
+        get => _repeatCount;
+        set => _repeatCount = System.Math.Clamp(value, 1, MaxRepeatCount);
+    }
     public bool QuickSynthAll { get; set; } = false;
     public bool QuickSynthAllPreferNQ { get; set; } = false;
     public bool QuickSynthAllPrecraftsOnly { get; set; } = false;
@@ -96,6 +103,7 @@ public class CraftingListDefinition
             DefaultFinalSolverOverride = DefaultFinalSolverOverride,
             SkipIfEnough = SkipIfEnough,
             SkipFinalIfEnough = SkipFinalIfEnough,
+            RepeatCount = RepeatCount,
             QuickSynthAll = QuickSynthAll,
             QuickSynthAllPreferNQ = QuickSynthAllPreferNQ,
             QuickSynthAllPrecraftsOnly = QuickSynthAllPrecraftsOnly,

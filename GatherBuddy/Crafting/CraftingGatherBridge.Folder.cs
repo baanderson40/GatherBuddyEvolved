@@ -7,22 +7,29 @@ namespace GatherBuddy.Crafting;
 
 public static partial class CraftingGatherBridge
 {
-    private sealed class FolderRun(string name, CraftingListDefinition[] lists, ulong characterId)
+    private sealed class SequentialRun(string name, CraftingListDefinition[] lists, ulong characterId, int? repeatCount = null)
     {
         public string Name { get; } = name;
         public CraftingListDefinition[] Lists { get; } = lists;
         public ulong CharacterId { get; } = characterId;
+        public bool RepeatsList => repeatCount.HasValue;
+        public int Count => repeatCount ?? Lists.Length;
+        public CraftingListDefinition CurrentList => Lists[RepeatsList ? 0 : Index];
         public CraftingFolderInventory Inventory { get; } = new();
         public int Index { get; set; }
         public string? BlockedReason { get; set; }
         public DateTime? RetryAt { get; set; }
     }
 
-    private static FolderRun? _folderRun;
+    private static SequentialRun? _folderRun;
     internal static bool HasFolderRun => _folderRun != null;
+    internal static bool IsRepeatingList => _folderRun?.RepeatsList == true;
     internal static CraftingFolderInventory? FolderInventory => _folderRun?.Inventory;
     internal static string? FolderHeader => _folderRun is { } run
-        ? $"{run.Name} · List {run.Index + 1} of {run.Lists.Length} · {run.Lists[run.Index].Name}" : null;
+        ? run.RepeatsList
+            ? $"{run.Name} · Run {run.Index + 1} of {run.Count}"
+            : $"{run.Name} · List {run.Index + 1} of {run.Count} · {run.CurrentList.Name}"
+        : null;
     internal static string? FolderBlockedReason => _folderRun?.BlockedReason;
     internal static bool CaptureFolderSubmission(uint recipeId)
         => _folderRun is { } run && Dalamud.PlayerState.ContentId == run.CharacterId
@@ -42,16 +49,29 @@ public static partial class CraftingGatherBridge
         => list.Recipes.Any(recipe => recipe.Quantity > 0 && !recipe.Options.Skipping);
 
     internal static bool StartFolder(string name, IEnumerable<CraftingListDefinition> lists)
+        => StartSequentialRun(name, lists, repeatCount: null);
+
+    internal static bool StartSavedList(CraftingListDefinition list)
+        => list.RepeatCount > 1
+            ? StartSequentialRun(list.Name, [list], list.RepeatCount)
+            : StartQueueCraftAndGather(CraftingExecutionPlan.Create(list), list.Consumables, list.Ephemeral ? list.ID : null);
+
+    private static bool StartSequentialRun(string name, IEnumerable<CraftingListDefinition> lists, int? repeatCount)
     {
         if (_folderRun != null || _queueProcessor != null || _waitingForGatherComplete || _recipeIdToCraft != 0)
         {
-            Communicator.PrintError("[Vulcan] Stop the active crafting run before queueing a folder.");
+            Communicator.PrintError("[Vulcan] Stop the active crafting run before starting another queue.");
             return false;
         }
         var snapshots = lists.Where(HasFolderWork).Select(list => list.CreateRetainerPlanningSnapshot()).ToArray();
-        if (snapshots.Length == 0 || Dalamud.PlayerState.ContentId == 0) return false;
+        if (snapshots.Length == 0)
+        {
+            Communicator.PrintError("[Vulcan] No enabled recipes to queue.");
+            return false;
+        }
+        if (Dalamud.PlayerState.ContentId == 0) return false;
 
-        _folderRun = new(name, snapshots, Dalamud.PlayerState.ContentId);
+        _folderRun = new(name, snapshots, Dalamud.PlayerState.ContentId, repeatCount);
         if (TryStartFolderList()) return true;
         Communicator.PrintError($"[Vulcan] {_folderRun.BlockedReason}");
         _folderRun = null;
@@ -67,11 +87,11 @@ public static partial class CraftingGatherBridge
             CheckFolderHandoff(run);
     }
 
-    private static bool CheckFolderHandoff(FolderRun run)
+    private static bool CheckFolderHandoff(SequentialRun run)
     {
         if (Dalamud.PlayerState.ContentId != run.CharacterId)
         {
-            run.BlockedReason = "Return to the character that started this folder.";
+            run.BlockedReason = "Return to the character that started this queue.";
             return false;
         }
         var ready = CraftingQueueProcessor.ValidateFolderInventory(run.Inventory, out var reason);
@@ -86,28 +106,30 @@ public static partial class CraftingGatherBridge
         if (run.Index > 0 && (GatherBuddy.AutoGather.TaskManager.IsBusy
                 || CraftingQueueProcessor.GetPlayerInventoryAvailability() != PlayerInventoryAvailability.Ready))
         {
-            run.BlockedReason = "Waiting for the previous list's game interactions to settle.";
+            run.BlockedReason = "Waiting for the previous run's game interactions to settle.";
             run.RetryAt = DateTime.UtcNow.AddSeconds(1);
             return false;
         }
         if (!CheckFolderHandoff(run)) return false;
         try
         {
-            var list = run.Lists[run.Index];
+            var list = run.CurrentList;
             var plan = CraftingExecutionPlan.CreateForFolder(list, run.Inventory);
-            if (!StartQueueCraftAndGather(plan, list.Consumables))
+            var ephemeralListId = run.RepeatsList && list.Ephemeral && run.Index + 1 == run.Count
+                ? (int?)list.ID : null;
+            if (!StartQueueCraftAndGather(plan, list.Consumables, ephemeralListId))
             {
-                run.BlockedReason = "Waiting for crafting, travel or other automation to settle. Resume the folder when ready.";
+                run.BlockedReason = "Waiting for crafting, travel or other automation to settle. Resume when ready.";
                 return false;
             }
             run.BlockedReason = null;
-            GatherBuddy.Log.Information($"[Vulcan Folder] {FolderHeader}");
+            GatherBuddy.Log.Information($"[Vulcan {(run.RepeatsList ? "Repeat" : "Folder")}] {FolderHeader}");
             return true;
         }
         catch (Exception ex)
         {
-            run.BlockedReason = $"Could not start {run.Lists[run.Index].Name}: {ex.Message}";
-            GatherBuddy.Log.Warning($"[Vulcan Folder] {run.BlockedReason}");
+            run.BlockedReason = $"Could not start {run.CurrentList.Name}: {ex.Message}";
+            GatherBuddy.Log.Warning($"[Vulcan] {run.BlockedReason}");
             return false;
         }
     }

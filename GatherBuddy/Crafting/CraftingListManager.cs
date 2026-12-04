@@ -739,6 +739,7 @@ public class CraftingListManager
             newList.DefaultPrecraftSolverOverride = source.DefaultPrecraftSolverOverride;
             newList.DefaultFinalSolverOverride = source.DefaultFinalSolverOverride;
             newList.SkipIfEnough = source.SkipIfEnough;
+            newList.RepeatCount = source.RepeatCount;
             newList.QuickSynthAll = source.QuickSynthAll;
             newList.QuickSynthAllPreferNQ = source.QuickSynthAllPreferNQ;
             newList.QuickSynthAllPrecraftsOnly = source.QuickSynthAllPrecraftsOnly;

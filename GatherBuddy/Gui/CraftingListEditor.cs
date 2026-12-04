@@ -1013,6 +1013,14 @@ public class CraftingListEditor
     private void DrawQueueOptionsCard()
     {
         using var card = M3Card.Begin("##queue_options_card", "Queue options", FontAwesomeIcon.SlidersH, M3.AccentFor(1));
+        var repeatCount = _list.RepeatCount;
+        if (M3Widgets.RowNumber("Repeat list", ref repeatCount, 1, 1, CraftingListDefinition.MaxRepeatCount,
+                supporting: "Total runs when starting this list directly. Each run gathers and crafts separately and keeps its own final outputs."))
+        {
+            _list.RepeatCount = repeatCount;
+            GatherBuddy.CraftingListManager.SaveList(_list);
+        }
+
         var skipIfEnough = _list.SkipIfEnough;
         if (M3Widgets.RowSwitch("Skip if already have enough##sie", ref skipIfEnough, "Leave out precrafts you already have enough of."))
         {
@@ -1030,7 +1038,7 @@ public class CraftingListEditor
             using var skipOptions = M3SubGroup.Begin();
             var skipFinalIfEnough = _list.SkipFinalIfEnough;
             if (M3Widgets.RowSwitch("Include final crafts##sife", ref skipFinalIfEnough,
-                    "Also reduce final crafts based on how many you already have. Useful for resuming an interrupted list."))
+                    "Also reduce final crafts based on how many you already have. Folder and repeat runs always craft fresh final outputs."))
             {
                 _list.SkipFinalIfEnough = skipFinalIfEnough;
                 InvalidateQueueCache();

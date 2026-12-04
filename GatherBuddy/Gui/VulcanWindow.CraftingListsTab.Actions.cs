@@ -20,14 +20,7 @@ public partial class VulcanWindow
             GatherBuddy.Log.Debug($"[VulcanWindow] Quick Synth All active (PreferNQ={list.QuickSynthAllPreferNQ}, PrecraftsOnly={list.QuickSynthAllPrecraftsOnly})");
         }
 
-        var executionPlan = CraftingExecutionPlan.Create(list);
-
-        if (!CraftingGatherBridge.StartQueueCraftAndGather(
-                executionPlan, list.Consumables, list.Ephemeral ? (int?)list.ID : null))
-            return false;
-
-        GatherBuddy.Log.Information($"[VulcanWindow] Starting crafting list '{list.Name}' with {executionPlan.QueueView.Count} crafts from {executionPlan.ResolvedPlan.Recipes.Count} planned recipes");
-        return true;
+        return CraftingGatherBridge.StartSavedList(list);
     }
 
     private static RecipeCraftSettings? BuildEffectiveQueueCraftSettings(
