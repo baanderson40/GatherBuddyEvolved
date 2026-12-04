@@ -99,6 +99,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
     private readonly record struct CurrencyOption(uint CurrencyItemId, uint CostPerItem, string Name, ushort IconId, VendorCurrencyGroup Group);
     private readonly record struct CurrencyTotal(uint CurrencyItemId, long Amount, string Name, ushort IconId);
+    private readonly record struct CurrencyPill(CurrencyTotal Total, string Label, Vector2 Offset, Vector2 Size);
 
     private CraftingListEditor? _editor;
     private bool _matsOvercapPercent;
@@ -365,17 +366,37 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var columns = avail.X >= MinPanelWidth * 2f + spacing.X ? 2 : 1;
         var panelWidth = columns == 1 ? avail.X : MathF.Floor((avail.X - spacing.X) / 2f);
         var rows = (_cachedPanels.Count + columns - 1) / columns;
-        var panelHeight = MathF.Max(MinPanelHeight, MathF.Floor((avail.Y - spacing.Y * (rows - 1)) / rows));
-
+        var layouts = new (float Width, List<CurrencyPill> Pills, float CurrencyHeight)[_cachedPanels.Count];
+        var currencySpace = 0f;
+        var rowCurrencyHeight = 0f;
         for (var i = 0; i < _cachedPanels.Count; i++)
         {
             var isLast = i == _cachedPanels.Count - 1;
             var spanFull = columns == 1 || isLast && _cachedPanels.Count % 2 == 1;
-            DrawMaterialPanel(_cachedPanels[i], spanFull ? avail.X : panelWidth, panelHeight);
-            if (columns == 2 && !spanFull && i % 2 == 0)
+            var width = spanFull ? avail.X : panelWidth;
+            var panel = _cachedPanels[i];
+            var totals = panel.ShowCurrencyTotals
+                ? ComputeCurrencyTotals(panel.Entries, panel.PreferBicolorDefault, ignoreOwned: false)
+                : [];
+            var innerWidth = MathF.Max(1f, width - M3Card.ContentInset - M3Card.RightInset);
+            var pills = LayoutCurrencyPills(totals, innerWidth, out var currencyHeight);
+            layouts[i] = (width, pills, currencyHeight);
+            rowCurrencyHeight = MathF.Max(rowCurrencyHeight, currencyHeight);
+            if (isLast || (i + 1) % columns == 0)
             {
-                ImGui.SameLine();
+                currencySpace += rowCurrencyHeight;
+                rowCurrencyHeight = 0f;
             }
+        }
+
+        // Reserve space for currency chips separately so every table receives the same responsive height.
+        var baseHeight = MathF.Max(MinPanelHeight, MathF.Floor((avail.Y - currencySpace - spacing.Y * (rows - 1)) / rows));
+        for (var i = 0; i < _cachedPanels.Count; i++)
+        {
+            var (width, pills, currencyHeight) = layouts[i];
+            DrawMaterialPanel(_cachedPanels[i], width, baseHeight, pills, currencyHeight);
+            if (columns == 2 && i % 2 == 0 && i + 1 < _cachedPanels.Count)
+                ImGui.SameLine();
         }
     }
 
@@ -886,7 +907,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
     private static Vector4 SourceColor(Vector4 hue)
         => M3.CustomColor(hue).Color;
 
-    private void DrawMaterialPanel(MaterialPanel panel, float width, float height)
+    private void DrawMaterialPanel(MaterialPanel panel, float width, float baseHeight,
+        IReadOnlyList<CurrencyPill> pills, float currencyHeight)
     {
         var s = M3.Scheme;
         var scale = M3.Scale;
@@ -894,9 +916,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
         ImGui.BeginGroup();
         var min = ImGui.GetCursorScreenPos();
-        var max = min + new Vector2(width, height);
         var drawList = ImGui.GetWindowDrawList();
-        M3Card.Paint(drawList, min, max, accent, M3CardStyle.Filled, M3Draw.MouseOver(min, max, true));
 
         var innerWidth = MathF.Max(1f, width - M3Card.ContentInset - M3Card.RightInset);
         var x = min.X + M3Card.ContentInset;
@@ -907,6 +927,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
         {
             titleHeight = ImGui.CalcTextSize(panel.Label).Y;
         }
+
+        var tableHeight = MathF.Max(1f, baseHeight - M3Card.TopPadding - titleHeight - 2f * M3.Space2);
+        var height = baseHeight + currencyHeight;
+        var max = min + new Vector2(width, height);
+        M3Card.Paint(drawList, min, max, accent, M3CardStyle.Filled, M3Draw.MouseOver(min, max, true));
 
         var iconSize = M3Draw.MeasureIcon(panel.Icon);
         M3Draw.Icon(drawList, panel.Icon, new Vector2(x, y + (titleHeight - iconSize.Y) * 0.5f), accent);
@@ -927,21 +952,14 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
         y += titleHeight + M3.Space2;
 
-        if (panel.ShowCurrencyTotals)
+        foreach (var pill in pills)
         {
-            var totals = ComputeCurrencyTotals(panel.Entries, panel.PreferBicolorDefault, ignoreOwned: false);
-            if (totals.Count > 0)
-            {
-                ImGui.SetCursorScreenPos(new Vector2(x, y));
-                ImGui.BeginGroup();
-                DrawCurrencyTotals(totals, innerWidth);
-                ImGui.EndGroup();
-                y = ImGui.GetItemRectMax().Y + M3.Space2;
-            }
+            ImGui.SetCursorScreenPos(new Vector2(x, y) + pill.Offset);
+            DrawCurrencyPill(pill.Total, pill.Label, pill.Size);
         }
 
-        ImGui.SetCursorScreenPos(new Vector2(x, y));
-        DrawMaterialTable(panel, new Vector2(innerWidth, MathF.Max(1f, max.Y - M3.Space2 - y)));
+        ImGui.SetCursorScreenPos(new Vector2(x, y + currencyHeight));
+        DrawMaterialTable(panel, new Vector2(innerWidth, tableHeight));
 
         ImGui.SetCursorScreenPos(min);
         ImGui.Dummy(new Vector2(width, height));
@@ -1358,34 +1376,36 @@ public class CraftingMaterialsWindow : M3PanelWindow
         return 0;
     }
 
-    private static void DrawCurrencyTotals(IReadOnlyList<CurrencyTotal> totals, float width)
+    private static List<CurrencyPill> LayoutCurrencyPills(
+        IReadOnlyList<CurrencyTotal> totals, float width, out float height)
     {
-        var origin = ImGui.GetCursorScreenPos();
-        var x = origin.X;
-        var y = origin.Y;
+        height = 0f;
+        if (totals.Count == 0) return [];
+
+        var pills = new List<CurrencyPill>(totals.Count);
+        var x = 0f;
+        var y = 0f;
         var rowHeight = 0f;
         var spacing = M3.Space1;
-        for (var i = 0; i < totals.Count; i++)
+        foreach (var total in totals)
         {
-            var total = totals[i];
             var label = total.Amount.ToString("N0");
             var size = CurrencyPillSize(label, total.IconId != 0);
 
-            if (x > origin.X && x + size.X > origin.X + width)
+            if (x > 0f && x + size.X > width)
             {
-                x = origin.X;
+                x = 0f;
                 y += rowHeight + spacing;
                 rowHeight = 0f;
             }
 
-            ImGui.SetCursorScreenPos(new Vector2(x, y));
-            DrawCurrencyPill(total, label, size);
+            pills.Add(new CurrencyPill(total, label, new Vector2(x, y), size));
             x += size.X + spacing;
             rowHeight = MathF.Max(rowHeight, size.Y);
         }
 
-        ImGui.SetCursorScreenPos(new Vector2(origin.X, y + rowHeight));
-        ImGui.Dummy(new Vector2(0, M3.Scale));
+        height = y + rowHeight + M3.Scale + M3.Space2;
+        return pills;
     }
 
     private static Vector2 CurrencyPillSize(string label, bool hasIcon)
