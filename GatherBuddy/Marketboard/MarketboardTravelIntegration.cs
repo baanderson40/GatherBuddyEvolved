@@ -42,8 +42,10 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     private bool _startingCraftingRequest;
     private Guid _startingCraftingSession;
     private Guid _craftingCleanupSession;
+    private Guid _craftingCleanupRequestId;
     private TimeSpan _craftingCleanupDeadline;
-    private string? _craftingCleanupPendingAddon;
+    private TimeSpan _craftingCleanupNextPoll;
+    private MarketboardCleanupWindow[] _craftingCleanupWindows = [];
     private bool _keepCraftingBoardOpen;
     private bool _reuseSellerResults;
     private int _sellerScrollRow = -1;
@@ -55,7 +57,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         && Coordinator.BlocksAutomation;
     internal bool BlocksAutoRetainerHandoff => Coordinator.BlocksAutomation
         || _craftingCleanupSession != Guid.Empty && CraftingPurchaseCleanupState == MarketboardPurchaseCleanupState.Waiting
-        || IsAddonVisible("ItemSearch") || IsAddonVisible("ItemSearchResult");
+        || IsAddonVisible("ItemSearch") || IsAddonVisible("ItemSearchResult")
+        || CraftingPurchaseCleanupState == MarketboardPurchaseCleanupState.Failed && IsAddonVisible("ItemDetail");
     public MarketboardTravelCoordinator Coordinator { get; }
     public MarketboardTravelIntegration() => Coordinator = new(this);
 
@@ -317,7 +320,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             && (CraftingPurchaseCleanupState is MarketboardPurchaseCleanupState.Complete or MarketboardPurchaseCleanupState.Failed))
         {
             _craftingCleanupSession = Guid.Empty;
-            _craftingCleanupPendingAddon = null;
+            _craftingCleanupRequestId = Guid.Empty;
+            _craftingCleanupWindows = [];
         }
     }
 
@@ -330,9 +334,25 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             return false;
         }
 
+        if (_craftingCleanupSession == session && _craftingCleanupRequestId == _craftingTravelRequestId
+            && CraftingPurchaseCleanupState is MarketboardPurchaseCleanupState.Waiting or MarketboardPurchaseCleanupState.Failed)
+        {
+            if (!keepBoardOpen && _keepCraftingBoardOpen && CraftingPurchaseCleanupState == MarketboardPurchaseCleanupState.Waiting)
+            {
+                _keepCraftingBoardOpen = false;
+                _craftingCleanupWindows = [.. _craftingCleanupWindows, new MarketboardCleanupWindow("ItemSearch")];
+            }
+            reason = string.Empty;
+            return true;
+        }
+
         _craftingCleanupSession = session;
+        _craftingCleanupRequestId = _craftingTravelRequestId;
         _craftingCleanupDeadline = _clock.Elapsed + TimeSpan.FromSeconds(10);
-        _craftingCleanupPendingAddon = null;
+        _craftingCleanupNextPoll = _clock.Elapsed;
+        _craftingCleanupWindows = keepBoardOpen
+            ? [new("ItemDetail"), new("ItemSearchResult")]
+            : [new("ItemDetail"), new("ItemSearchResult"), new("ItemSearch")];
         _keepCraftingBoardOpen = keepBoardOpen;
         CraftingPurchaseCleanupState = MarketboardPurchaseCleanupState.Waiting;
         CraftingPurchaseCleanupStatus = "Closing crafting-owned Market Board windows.";
@@ -340,7 +360,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         return true;
     }
 
-    public MarketboardPurchaseCleanupState TickCraftingPurchaseCleanup(Guid session, out string status)
+    public unsafe MarketboardPurchaseCleanupState TickCraftingPurchaseCleanup(Guid session, out string status)
     {
         if (_craftingCleanupSession != session || session == Guid.Empty)
         {
@@ -349,45 +369,54 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             return CraftingPurchaseCleanupState;
         }
 
-        if (_clock.Elapsed >= _craftingCleanupDeadline)
-        {
-            var blocker = GetCraftingPurchaseCleanupBlocker() ?? "closure was not verified before the deadline";
-            status = $"Market Board cleanup timed out: {blocker}.";
-            CraftingPurchaseCleanupStatus = status;
-            CraftingPurchaseCleanupState = MarketboardPurchaseCleanupState.Failed;
+        var now = _clock.Elapsed;
+        status = CraftingPurchaseCleanupStatus;
+        if (CraftingPurchaseCleanupState != MarketboardPurchaseCleanupState.Waiting || now < _craftingCleanupNextPoll)
             return CraftingPurchaseCleanupState;
+        _craftingCleanupNextPoll = now + MarketboardCleanupWindow.PollInterval;
+
+        MarketboardCleanupWindow? nextWindow = null;
+        foreach (var window in _craftingCleanupWindows)
+        {
+            var addon = (AtkUnitBase*)Dalamud.GameGui.GetAddonByName(window.Name).Address;
+            var visible = addon != null && addon->IsVisible;
+            window.Observe(now, visible ? (nint)addon : 0, visible && GenericHelpers.IsAddonReady(addon));
+            if (nextWindow == null && !window.IsStablyClosed(now))
+                nextWindow = window;
         }
 
-        unsafe
+        var confirmationOpen = IsAddonVisible("SelectYesno");
+        var blocker = confirmationOpen ? "confirmation still open"
+            : nextWindow != null ? $"{nextWindow.Name} closure not verified ({nextWindow.Attempts} close attempts)"
+            : _keepCraftingBoardOpen && IsAddonVisible("ItemSearch") ? null
+            : VendorInteractionHelper.GetVendorExitBlocker();
+        if (now >= _craftingCleanupDeadline)
+            return FailCraftingCleanup($"Market Board cleanup timed out: {blocker ?? "closure was not verified before the deadline"}.", out status);
+
+        if (!confirmationOpen && nextWindow != null)
         {
-            if (_craftingCleanupPendingAddon != null)
+            if (nextWindow.Exhausted(now))
+                return FailCraftingCleanup($"Market Board cleanup failed: {nextWindow.Name} still visible after {nextWindow.Attempts} close attempts.", out status);
+
+            if (nextWindow.CanClose(now))
             {
-                if (IsAddonVisible(_craftingCleanupPendingAddon))
-                {
-                    status = $"Waiting for {_craftingCleanupPendingAddon} to close.";
-                    CraftingPurchaseCleanupStatus = status;
+                if (!GenericHelpers.TryGetAddonByName<AtkUnitBase>(nextWindow.Name, out var addon)
+                    || addon == null || !addon->IsVisible || !nextWindow.Matches((nint)addon))
                     return MarketboardPurchaseCleanupState.Waiting;
-                }
-                _craftingCleanupPendingAddon = null;
-            }
-
-            foreach (var addonName in CraftingCleanupAddons())
-            {
-                if (!GenericHelpers.TryGetAddonByName<AtkUnitBase>(addonName, out var addon)
-                    || addon == null || !addon->IsVisible) continue;
-
-                _craftingCleanupPendingAddon = addonName;
-                status = $"Closing {addonName}.";
+                nextWindow.RecordAttempt(now);
+                var nativeClose = nextWindow.Name == "ItemDetail";
+                status = $"Closing {nextWindow.Name} (attempt {nextWindow.Attempts}/{MarketboardCleanupWindow.MaxAttempts}).";
                 CraftingPurchaseCleanupStatus = status;
-                Callback.Fire(addon, true, -1);
+                GatherBuddy.Log.Information($"[Marketboard cleanup][{session}] {status} Action: {(nativeClose ? "native close" : "callback -1")}.");
+                if (nativeClose) addon->Close(true);
+                else Callback.Fire(addon, true, -1);
                 return MarketboardPurchaseCleanupState.Waiting;
             }
         }
 
-        var remaining = GetCraftingPurchaseCleanupBlocker();
-        if (remaining != null)
+        if (blocker != null)
         {
-            status = $"Waiting for Market Board cleanup: {remaining}.";
+            status = $"Waiting for Market Board cleanup: {blocker}.";
             CraftingPurchaseCleanupStatus = status;
             return MarketboardPurchaseCleanupState.Waiting;
         }
@@ -400,24 +429,18 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         return CraftingPurchaseCleanupState;
     }
 
-    private unsafe string? GetCraftingPurchaseCleanupBlocker()
+    private MarketboardPurchaseCleanupState FailCraftingCleanup(string reason, out string status)
     {
-        foreach (var addonName in CraftingCleanupAddons())
-            if (IsAddonVisible(addonName)) return $"{addonName} still open";
-        if (_keepCraftingBoardOpen && IsAddonVisible("ItemSearch"))
-            return IsAddonVisible("SelectYesno") ? "confirmation still open" : null;
-        return VendorInteractionHelper.GetVendorExitBlocker();
-    }
-
-    private IEnumerable<string> CraftingCleanupAddons()
-    {
-        yield return "ItemDetail";
-        yield return "ItemSearchResult";
-        if (!_keepCraftingBoardOpen) yield return "ItemSearch";
+        status = CraftingPurchaseCleanupStatus = reason;
+        GatherBuddy.Log.Warning($"[Marketboard cleanup][{_craftingCleanupSession}] {reason}");
+        return CraftingPurchaseCleanupState = MarketboardPurchaseCleanupState.Failed;
     }
 
     private static unsafe bool IsAddonVisible(string addonName)
-        => GenericHelpers.TryGetAddonByName<AtkUnitBase>(addonName, out var addon) && addon != null && addon->IsVisible;
+    {
+        var addon = (AtkUnitBase*)Dalamud.GameGui.GetAddonByName(addonName).Address;
+        return addon != null && addon->IsVisible;
+    }
 
     public bool TryTakePurchaseReview(out MarketTravelDestination destination)
     {
