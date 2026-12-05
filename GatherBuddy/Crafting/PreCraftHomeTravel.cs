@@ -17,6 +17,7 @@ public sealed class PreCraftHomeTravel(ulong character)
     public string? Error { get; private set; }
     public bool Submitted => _submittedAt.HasValue;
     public bool Consumed => _consumed;
+    internal bool Cancelled => _cancelled;
     public bool SkippedIndoorFastPath { get; private set; }
     public bool Suspended => _handoff.HasValue;
 

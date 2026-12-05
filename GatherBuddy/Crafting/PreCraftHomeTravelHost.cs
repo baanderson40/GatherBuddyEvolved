@@ -16,7 +16,9 @@ internal sealed class PreCraftHomeTravelHost
     private readonly HomeTravelArrivalReadiness _arrival = new();
     private TimeSpan _nextExitAt;
     public PreCraftHomeTravelHost() => _receipt = new(_character);
-    public string Status => _receipt.Error ?? "Waiting for Lifestream idle and player readiness (2 seconds outdoors; housing/workshop fast path).";
+    public string Status => _receipt.Error ?? (_receipt.Cancelled
+        ? "Pre-craft home travel was cancelled. Queue progress is retained."
+        : "Waiting for Lifestream idle and player readiness (2 seconds outdoors; housing/workshop fast path).");
     public bool Submitted => _receipt.Submitted;
     public void Consume() => _receipt.Consume();
     public void Cancel() => _receipt.Cancel();

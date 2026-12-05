@@ -387,6 +387,44 @@ public class AutoRetainerCoordinatorTests
     }
 
     [Fact]
+    public void PauseDuringReturnPreservesTravelWithoutAutomaticallyResuming()
+    {
+        var port = new Port();
+        var coordinator = new AutoRetainerCoordinator(port);
+        var home = new PreCraftHomeTravel(42);
+        var now = TimeSpan.Zero;
+        Assert.True(home.RecordSubmission(now, "auto"));
+        port.DuringYield = () => Assert.True(home.SuspendForAutoRetainer(coordinator.HandoffId, now, 42));
+        port.DuringRelease = (resume, preserveTravelReceipt) =>
+        {
+            Assert.False(resume);
+            Assert.True(preserveTravelReceipt);
+            Assert.True(home.ResumeFromAutoRetainer(coordinator.HandoffId, now, port.Character!.ContentId));
+        };
+
+        coordinator.Tick(now);
+        port.Character = new(99, "Other@World");
+        coordinator.OnPassFinished();
+        port.MultiModeEnabled = false;
+        coordinator.Tick(TimeSpan.FromSeconds(1));
+        Assert.Equal(AutoRetainerHandoffState.Returning, coordinator.State);
+
+        coordinator.PreventResume();
+        port.OwnerPaused = true;
+        port.Character = new(42, "Original@World");
+        coordinator.Tick(TimeSpan.FromSeconds(2));
+        Assert.Equal(0, port.Releases);
+        now = TimeSpan.FromSeconds(3);
+        coordinator.Tick(now);
+
+        Assert.Equal(AutoRetainerHandoffState.Monitoring, coordinator.State);
+        Assert.True(port.OwnerPaused);
+        Assert.False(home.Suspended);
+        Assert.True(home.Submitted);
+        Assert.False(home.RecordSubmission(now, "auto"));
+    }
+
+    [Fact]
     public void OwnerChangeCannotResumeNewRun()
     {
         var port = new Port();

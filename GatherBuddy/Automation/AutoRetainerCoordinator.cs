@@ -219,7 +219,7 @@ public sealed class AutoRetainerCoordinator
                 }
                 var readyWork = _port.FindReadyWork(_mode);
                 if (!_resume || !_port.Enabled || readyWork == null)
-                { Finish(now); return; }
+                { Finish(now, preserveTravelReceipt: true); return; }
                 _repeatedWork = readyWork == _lastWork && _mode == _lastMode ? _repeatedWork + 1 : 1;
                 _lastWork = readyWork;
                 _lastMode = _mode;
@@ -279,7 +279,11 @@ public sealed class AutoRetainerCoordinator
                 else
                 {
                     _readySince ??= now;
-                    if (now - _readySince.Value >= TimeSpan.FromMilliseconds(500)) { Finish(now); return; }
+                    if (now - _readySince.Value >= TimeSpan.FromMilliseconds(500))
+                    {
+                        Finish(now, preserveTravelReceipt: true);
+                        return;
+                    }
                 }
             }
             if (State is not (AutoRetainerHandoffState.Yielding or AutoRetainerHandoffState.Monitoring) && now >= _deadline)
@@ -324,7 +328,11 @@ public sealed class AutoRetainerCoordinator
     {
         var stopped = _stopRequested;
         // Keep the gate closed while reconciling/releasing participants.
-        _port.Release(_resume && _port.ActiveOwner == _owner, preserveTravelReceipt);
+        var sameOwner = _owner != null && _port.ActiveOwner == _owner;
+        var resume = !stopped && _resume && sameOwner;
+        // A manual pause suppresses automatic resume without discarding the
+        // original owner's travel state after the handoff has safely settled.
+        _port.Release(resume, preserveTravelReceipt && !stopped && sameOwner && !resume);
         _yielded = false;
         _owner = null;
         _original = null;
