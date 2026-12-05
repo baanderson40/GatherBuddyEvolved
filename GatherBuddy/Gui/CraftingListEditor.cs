@@ -1091,9 +1091,9 @@ public class CraftingListEditor
 
     private void DrawAutomaticVendorPurchasesCard()
     {
-        using var card = M3Card.Begin("##list_vendor_purchases_card", "Automatic Vendor Purchases",
+        using var card = M3Card.Begin("##list_vendor_purchases_card", "Automatic purchases",
             FontAwesomeIcon.ShoppingCart, M3.AccentFor(2));
-        if (M3Widgets.Button("##editVendorPurchases", "Automatic Vendor Purchases", M3ButtonStyle.Tonal,
+        if (M3Widgets.Button("##editVendorPurchases", "Automatic purchases", M3ButtonStyle.Tonal,
                 FontAwesomeIcon.Pen))
         {
             _vendorPurchasePolicyPopup.Open(_list);

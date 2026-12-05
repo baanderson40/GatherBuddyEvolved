@@ -42,6 +42,7 @@ public class CraftingListDefinition
     public int RepairPercent { get; set; } = 50;
     public bool RetainerRestock { get; set; } = false;
     public VendorPurchaseListSettings VendorPurchases { get; set; } = new();
+    public Marketboard.MarketboardPurchaseSettings? CustomMarketboardPurchases { get; set; }
     public Dictionary<uint, MaterialAcquisitionMethod> MaterialAcquisitionMethods { get; set; } = [];
     public bool Ephemeral { get; set; } = false;
 
@@ -113,6 +114,7 @@ public class CraftingListDefinition
             RepairPercent = RepairPercent,
             RetainerRestock = RetainerRestock,
             VendorPurchases = VendorPurchases?.Clone() ?? new(),
+            CustomMarketboardPurchases = CustomMarketboardPurchases?.Clone(),
             MaterialAcquisitionMethods = MaterialAcquisitionMethods == null
                 ? []
                 : MaterialAcquisitionMethods.ToDictionary(pair => pair.Key, pair => pair.Value),

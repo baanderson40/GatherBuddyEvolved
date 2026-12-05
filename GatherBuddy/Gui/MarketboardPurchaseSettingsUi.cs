@@ -10,9 +10,14 @@ internal static class MarketboardPurchaseSettingsUi
 
     public static void DrawGlobal()
     {
-        var settings = GatherBuddy.Config.AutomaticMarketboardPurchases;
+        if (Draw(GatherBuddy.Config.AutomaticMarketboardPurchases, "GlobalMarketboardPurchases"))
+            GatherBuddy.Config.Save();
+    }
+
+    internal static bool Draw(MarketboardPurchaseSettings settings, string id)
+    {
         var changed = settings.Normalize();
-        ImGui.PushID("GlobalMarketboardPurchases");
+        ImGui.PushID(id);
         if (ImGui.CollapsingHeader("Market Board"))
         {
             var enabled = settings.Enabled;
@@ -107,6 +112,6 @@ internal static class MarketboardPurchaseSettingsUi
             ImGui.EndDisabled();
         }
         ImGui.PopID();
-        if (changed) GatherBuddy.Config.Save();
+        return changed;
     }
 }

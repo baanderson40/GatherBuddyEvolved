@@ -11,15 +11,17 @@ public sealed class VendorPurchasePolicyPopup
 {
     private CraftingListDefinition? _list;
     private VendorPurchaseListSettings _workingSettings = new();
+    private Marketboard.MarketboardPurchaseSettings? _workingMarketboard;
 
     internal static RebornUI.HostedPanelWindow CreateWindow()
-        => new("GatherBuddyListVendorPurchases", "Automatic Vendor Purchases", new Vector2(560f, 620f),
+        => new("GatherBuddyListVendorPurchases", "Automatic purchases", new Vector2(560f, 620f),
             new Vector2(460f, 320f), bodyScrolls: false);
 
     public void Open(CraftingListDefinition list)
     {
         _list = list;
         _workingSettings = list.VendorPurchases.Clone();
+        _workingMarketboard = list.CustomMarketboardPurchases?.Clone();
         GatherBuddy.ListVendorPurchaseWindow?.Show(this, DrawContents, () => list.Name);
     }
 
@@ -35,7 +37,7 @@ public sealed class VendorPurchasePolicyPopup
             {
                 using var card = M3Card.Begin("##listVendorPurchaseSettings", "Purchase policy",
                     FontAwesomeIcon.ShoppingCart, M3.AccentFor(0));
-                VendorPurchasePolicyUi.DrawListSettings(_workingSettings);
+                VendorPurchasePolicyUi.DrawListSettings(_workingSettings, ref _workingMarketboard);
             }
         }
 
@@ -45,8 +47,9 @@ public sealed class VendorPurchasePolicyPopup
             if (_list != null)
             {
                 _list.VendorPurchases = _workingSettings.Clone();
+                _list.CustomMarketboardPurchases = _workingMarketboard?.Clone();
                 GatherBuddy.CraftingListManager.SaveList(_list);
-                M3Snackbar.Show($"Saved vendor purchases for {_list.Name}.");
+                M3Snackbar.Show($"Saved automatic purchases for {_list.Name}.");
             }
             Close();
         }

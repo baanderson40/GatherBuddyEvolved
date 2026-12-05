@@ -34,7 +34,7 @@ internal static class VendorPurchasePolicyUi
         ImGui.Separator();
     }
 
-    public static void DrawListSettings(VendorPurchaseListSettings settings)
+    public static void DrawListSettings(VendorPurchaseListSettings settings, ref Marketboard.MarketboardPurchaseSettings? marketboard)
     {
         var mode = (int)settings.Mode;
         ImGui.SetNextItemWidth(VulcanUiScaling.Scaled(220f));
@@ -43,13 +43,21 @@ internal static class VendorPurchasePolicyUi
             settings.Mode = (VendorPurchaseOverrideMode)mode;
         }
         if (settings.Mode == VendorPurchaseOverrideMode.Custom)
+        {
             DrawPolicy(settings.CustomPolicy);
+            ImGui.Spacing();
+            ImGui.Separator();
+            marketboard ??= GatherBuddy.Config.AutomaticMarketboardPurchases.Clone();
+            MarketboardPurchaseSettingsUi.Draw(marketboard, "ListMarketboardPurchases");
+        }
         else if (settings.Mode == VendorPurchaseOverrideMode.Disabled)
             ImGui.TextWrapped("This list will not buy materials, even when global automatic purchases are enabled.");
         else
         {
             var policy = GatherBuddy.Config.AutomaticVendorPurchases;
-            ImGui.TextWrapped($"Global purchases: {(policy.Enabled ? "enabled" : "disabled")}; gil purchase cap: {policy.MaximumGilSpendPerRun?.ToString() ?? "unlimited"}. Edit global defaults under Vulcan > Settings.");
+            var marketboardEnabled = GatherBuddy.Config.AutomaticMarketboardPurchases.Enabled;
+            ImGui.TextWrapped($"Global vendor purchases: {(policy.Enabled ? "enabled" : "disabled")}; gil purchase cap: {policy.MaximumGilSpendPerRun?.ToString() ?? "unlimited"}. "
+                + $"Global Market Board purchases: {(marketboardEnabled ? "enabled" : "disabled")}. Edit global defaults under Vulcan > Settings.");
         }
         ImGui.TextWrapped("Saved changes apply to the next run. An active or paused run keeps its original policy.");
     }

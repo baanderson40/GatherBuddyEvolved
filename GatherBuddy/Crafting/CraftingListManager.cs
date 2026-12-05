@@ -477,6 +477,7 @@ public class CraftingListManager
                 }
                 _lists[i].VendorPurchases.DrainLoadDiagnostics(purchaseTrace, $"List[{_lists[i].ID}].VendorPurchases");
                 needsSave |= _lists[i].VendorPurchases.Normalize(purchaseTrace, $"List[{_lists[i].ID}].VendorPurchases");
+                needsSave |= _lists[i].CustomMarketboardPurchases?.Normalize() == true;
                 var normalizedFolderPath = NormalizeFolderPath(_lists[i].FolderPath);
                 if (_lists[i].FolderPath != normalizedFolderPath)
                 {
@@ -747,6 +748,7 @@ public class CraftingListManager
             var purchaseTrace = new AcquisitionTrace(Guid.NewGuid(), 128);
             source.VendorPurchases?.DrainLoadDiagnostics(purchaseTrace, "ImportedList.VendorPurchases");
             newList.VendorPurchases = source.VendorPurchases?.Clone(purchaseTrace) ?? new();
+            newList.CustomMarketboardPurchases = source.CustomMarketboardPurchases?.Clone();
             newList.MaterialAcquisitionMethods = source.MaterialAcquisitionMethods == null
                 ? []
                 : new(source.MaterialAcquisitionMethods);

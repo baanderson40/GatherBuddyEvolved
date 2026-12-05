@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
 
 namespace GatherBuddy.Crafting;
@@ -22,6 +23,7 @@ public sealed class CraftingExecutionPlan
     public Guid AcquisitionRunId => AcquisitionRun.RunId;
     public Guid AcquisitionSessionId => AcquisitionRun.SessionId;
     public ResolvedVendorPurchasePolicy PurchasePolicy { get; }
+    internal MarketboardPurchaseSettings MarketboardPurchases { get; }
     public IReadOnlyDictionary<uint, MaterialAcquisitionMethod> MaterialAcquisitionMethods { get; }
     public CraftingListPlan ResolvedPlan { get; private set; }
 
@@ -46,7 +48,8 @@ public sealed class CraftingExecutionPlan
         CraftingListDefinition planningSnapshot,
         bool useRetainerCraftableAvailability,
         bool inventoryOnly,
-        CraftingListPlan resolvedPlan, CraftingFolderInventory? folderInventory)
+        CraftingListPlan resolvedPlan, CraftingFolderInventory? folderInventory,
+        MarketboardPurchaseSettings? capturedGlobalMarketboard)
     {
         _planningSnapshot = planningSnapshot;
         _useRetainerCraftableAvailability = useRetainerCraftableAvailability;
@@ -68,18 +71,27 @@ public sealed class CraftingExecutionPlan
         RetainerRestock = planningSnapshot.RetainerRestock;
         InventoryOnly = inventoryOnly;
         PurchasePolicy = ResolvedVendorPurchasePolicy.Resolve(GatherBuddy.Config.AutomaticVendorPurchases, planningSnapshot.VendorPurchases);
+        var globalMarketboard = capturedGlobalMarketboard ?? GatherBuddy.Config.AutomaticMarketboardPurchases;
+        MarketboardPurchases = planningSnapshot.VendorPurchases.Mode switch
+        {
+            VendorPurchaseOverrideMode.Disabled => new(),
+            VendorPurchaseOverrideMode.Custom => (planningSnapshot.CustomMarketboardPurchases ?? globalMarketboard).Clone(),
+            _ => globalMarketboard.Clone(),
+        };
         MaterialAcquisitionMethods = new Dictionary<uint, MaterialAcquisitionMethod>(
             planningSnapshot.MaterialAcquisitionMethods ?? []);
         ApplyResolvedPlan(resolvedPlan);
     }
 
     public static CraftingExecutionPlan Create(CraftingListDefinition list, bool inventoryOnly = false)
-        => Create(list, inventoryOnly, null);
+        => Create(list, inventoryOnly, null, null);
 
-    internal static CraftingExecutionPlan CreateForFolder(CraftingListDefinition list, CraftingFolderInventory inventory)
-        => Create(list, false, inventory);
+    internal static CraftingExecutionPlan CreateForFolder(CraftingListDefinition list, CraftingFolderInventory inventory,
+        MarketboardPurchaseSettings? capturedGlobalMarketboard)
+        => Create(list, false, inventory, capturedGlobalMarketboard);
 
-    private static CraftingExecutionPlan Create(CraftingListDefinition list, bool inventoryOnly, CraftingFolderInventory? folderInventory)
+    private static CraftingExecutionPlan Create(CraftingListDefinition list, bool inventoryOnly, CraftingFolderInventory? folderInventory,
+        MarketboardPurchaseSettings? capturedGlobalMarketboard)
     {
         var planningSnapshot = list.CreateRetainerPlanningSnapshot();
         if (folderInventory != null) planningSnapshot.SkipFinalIfEnough = false;
@@ -87,7 +99,8 @@ public sealed class CraftingExecutionPlan
             && planningSnapshot.RetainerRestock
             && AllaganTools.Enabled;
         var resolvedPlan = BuildPlan(planningSnapshot, useRetainerCraftableAvailability, folderInventory);
-        return new CraftingExecutionPlan(planningSnapshot, useRetainerCraftableAvailability, inventoryOnly, resolvedPlan, folderInventory);
+        return new CraftingExecutionPlan(planningSnapshot, useRetainerCraftableAvailability, inventoryOnly, resolvedPlan, folderInventory,
+            capturedGlobalMarketboard);
     }
 
     private static CraftingListPlan BuildPlan(CraftingListDefinition snapshot, bool useRetainers, CraftingFolderInventory? folderInventory)

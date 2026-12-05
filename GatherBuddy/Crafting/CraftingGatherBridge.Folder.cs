@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
 
 namespace GatherBuddy.Crafting;
@@ -13,6 +14,8 @@ public static partial class CraftingGatherBridge
         public CraftingListDefinition[] Lists { get; } = lists;
         public ulong CharacterId { get; } = characterId;
         public bool RepeatsList => repeatCount.HasValue;
+        public MarketboardPurchaseSettings? CapturedGlobalMarketboard { get; } = repeatCount.HasValue
+            ? GatherBuddy.Config.AutomaticMarketboardPurchases.Clone() : null;
         public int Count => repeatCount ?? Lists.Length;
         public CraftingListDefinition CurrentList => Lists[RepeatsList ? 0 : Index];
         public CraftingFolderInventory Inventory { get; } = new();
@@ -114,7 +117,7 @@ public static partial class CraftingGatherBridge
         try
         {
             var list = run.CurrentList;
-            var plan = CraftingExecutionPlan.CreateForFolder(list, run.Inventory);
+            var plan = CraftingExecutionPlan.CreateForFolder(list, run.Inventory, run.CapturedGlobalMarketboard);
             var ephemeralListId = run.RepeatsList && list.Ephemeral && run.Index + 1 == run.Count
                 ? (int?)list.ID : null;
             if (!StartQueueCraftAndGather(plan, list.Consumables, ephemeralListId))

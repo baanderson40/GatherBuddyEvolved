@@ -9,7 +9,7 @@ public enum MarketboardPurchaseScope
     HomeWorld,
 }
 
-/// <summary>Global settings for Market Board shortage purchases.</summary>
+/// <summary>Settings for automatic Market Board shortage purchases.</summary>
 public sealed class MarketboardPurchaseSettings
 {
     public bool Enabled { get; set; }
@@ -20,6 +20,13 @@ public sealed class MarketboardPurchaseSettings
     public MarketboardPurchaseScope Scope { get; set; } = MarketboardPurchaseScope.CrossDc;
     public int AllowedPriceOveragePercent { get; set; } = 15;
     public ulong? GilCapPerShortage { get; set; }
+
+    public MarketboardPurchaseSettings Clone()
+    {
+        var copy = (MarketboardPurchaseSettings)MemberwiseClone();
+        copy.Normalize();
+        return copy;
+    }
 
     public bool Normalize()
     {

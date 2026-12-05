@@ -16,7 +16,7 @@ namespace GatherBuddy.Crafting;
 /// <summary>Game-thread adapter. Never reads Debug preview settings or creates saved shopping lists.</summary>
 internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPlan) : ICraftingAcquisitionPort
 {
-    private readonly MarketboardPurchaseSettings _marketboardSettings = SnapshotMarketboardSettings();
+    private readonly MarketboardPurchaseSettings _marketboardSettings = executionPlan.MarketboardPurchases;
     private readonly Dictionary<(uint ItemId, bool IsHq, uint WorldId, string World), IReadOnlyList<MarketListing>> _marketboardLiveReplacements = new();
     private readonly Dictionary<uint, ulong> _marketboardSpendByItem = new();
     private readonly HashSet<(uint ItemId, bool IsHq)> _marketboardFinishedTargets = new();
@@ -594,22 +594,6 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         _marketboardProposal = null;
         _marketboardDestination = null;
         _marketboardApproved = false;
-    }
-
-    private static MarketboardPurchaseSettings SnapshotMarketboardSettings()
-    {
-        var settings = GatherBuddy.Config.AutomaticMarketboardPurchases;
-        return new()
-        {
-            Enabled = settings.Enabled,
-            RequireApproval = settings.RequireApproval,
-            AllowNonGilVendorFallback = settings.AllowNonGilVendorFallback,
-            BuyTimedNodeShortages = settings.BuyTimedNodeShortages,
-            TimedNodeWaitMinutes = settings.TimedNodeWaitMinutes,
-            Scope = settings.Scope,
-            AllowedPriceOveragePercent = settings.AllowedPriceOveragePercent,
-            GilCapPerShortage = settings.GilCapPerShortage,
-        };
     }
 
     private static unsafe ulong GetCurrentGil()
