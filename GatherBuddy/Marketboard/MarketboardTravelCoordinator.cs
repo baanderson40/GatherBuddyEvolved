@@ -25,7 +25,10 @@ public sealed record MarketboardPurchaseAuthorization(uint Quantity, uint Maximu
             : unitPrice <= MaximumUnitPrice);
 }
 public sealed record MarketboardPurchaseAttempt(Guid OperationId, bool Purchased, bool Certain, uint ItemId,
-    uint Quantity, ulong TotalGil, string Reason, IReadOnlyList<MarketListing>? ReplacementOffers = null);
+    uint Quantity, ulong TotalGil, string Reason, IReadOnlyList<MarketListing>? ReplacementOffers = null)
+{
+    public MarketListing? PurchasedListing { get; init; }
+}
 public sealed record MarketTravelDestination(uint WorldId, string WorldName, string DataCenter, uint ItemId, string ItemName, bool IsHq,
     MarketboardPurchaseAuthorization? PurchaseAuthorization = null);
 public sealed record MarketTravelObservation(ulong ContentId, uint HomeWorldId, uint WorldId, bool Ready, bool Busy, bool MarketboardOpen);

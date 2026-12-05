@@ -19,6 +19,7 @@ public sealed class MarketboardPurchaseSettings
     public int TimedNodeWaitMinutes { get; set; } = 15;
     public MarketboardPurchaseScope Scope { get; set; } = MarketboardPurchaseScope.CrossDc;
     public int AllowedPriceOveragePercent { get; set; } = 15;
+    public int FewerStopsPremiumPercent { get; set; }
     public ulong? GilCapPerShortage { get; set; }
 
     public MarketboardPurchaseSettings Clone()
@@ -31,6 +32,12 @@ public sealed class MarketboardPurchaseSettings
     public bool Normalize()
     {
         var changed = false;
+        var fewerStopsPremium = Math.Clamp(FewerStopsPremiumPercent, 0, 100);
+        if (fewerStopsPremium != FewerStopsPremiumPercent)
+        {
+            FewerStopsPremiumPercent = fewerStopsPremium;
+            changed = true;
+        }
         var wait = Math.Clamp(TimedNodeWaitMinutes, 1, 1440);
         if (wait != TimedNodeWaitMinutes)
         {

@@ -17,13 +17,14 @@ namespace GatherBuddy.Crafting;
 internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPlan) : ICraftingAcquisitionPort
 {
     private readonly MarketboardPurchaseSettings _marketboardSettings = executionPlan.MarketboardPurchases;
-    private readonly Dictionary<(uint ItemId, bool IsHq, uint WorldId, string World), IReadOnlyList<MarketListing>> _marketboardLiveReplacements = new();
+    private readonly Dictionary<(uint ItemId, bool IsHq, string World), MarketboardOfferHistory> _marketboardOfferHistory = new();
     private readonly Dictionary<uint, ulong> _marketboardSpendByItem = new();
     private readonly HashSet<(uint ItemId, bool IsHq)> _marketboardFinishedTargets = new();
     private readonly HashSet<(uint ItemId, bool IsHq, string World)> _marketboardSkippedWorlds = new();
     private readonly HashSet<uint> _marketboardFreshItems = new();
     private MarketboardPurchaseProposal? _marketboardProposal;
     private MarketTravelDestination? _marketboardDestination;
+    private MarketListing? _marketboardPlannedOffer;
     private Guid _marketboardOperationId;
     private uint _marketboardActiveItemId;
     private bool _marketboardActiveQuality;
@@ -54,6 +55,14 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     public string MarketboardPurchaseStatus => _marketboardStatus;
     public MarketboardPurchaseProposal? MarketboardProposal => _marketboardProposal;
     public bool TimedFallbackEnabled => MarketboardPurchasesEnabled && _marketboardSettings.BuyTimedNodeShortages;
+
+    private MarketboardOfferHistory OfferHistory(uint itemId, bool isHq, string world)
+    {
+        var key = (itemId, isHq, world.ToUpperInvariant());
+        if (!_marketboardOfferHistory.TryGetValue(key, out var history))
+            _marketboardOfferHistory[key] = history = new();
+        return history;
+    }
 
     public bool TryBeginTimedFallback(Dictionary<uint, int> gatherTargets)
     {
@@ -254,27 +263,22 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 {
                     _marketboardSpendByItem[_marketboardActiveItemId] = checked(
                         _marketboardSpendByItem.GetValueOrDefault(_marketboardActiveItemId) + attempt.TotalGil);
-                    _marketboardSkippedWorlds.RemoveWhere(entry =>
-                        entry.ItemId == _marketboardActiveItemId && entry.IsHq == _marketboardActiveQuality);
-                    foreach (var key in _marketboardLiveReplacements.Keys
-                                 .Where(key => key.ItemId == _marketboardActiveItemId && key.IsHq == _marketboardActiveQuality).ToArray())
-                        _marketboardLiveReplacements.Remove(key);
+                    if (_marketboardDestination is { } boughtAt && (attempt.PurchasedListing ?? _marketboardPlannedOffer) is { } bought)
+                        OfferHistory(_marketboardActiveItemId, _marketboardActiveQuality, boughtAt.WorldName).Purchase(bought);
                     _marketboardFreshItems.Remove(_marketboardActiveItemId);
                     _marketboardStatus = $"Bought {attempt.Quantity} × {GetItemName(_marketboardActiveItemId)} for {attempt.TotalGil:N0} gil.";
                 }
                 else if (_marketboardDestination is { } destination)
                 {
-                    if (attempt.ReplacementOffers is { } replacements)
-                        _marketboardLiveReplacements[(_marketboardActiveItemId, _marketboardActiveQuality,
-                            destination.WorldId, destination.WorldName)] = replacements;
-                    else
-                        _marketboardSkippedWorlds.Add((_marketboardActiveItemId, _marketboardActiveQuality,
-                            destination.WorldName.ToUpperInvariant()));
+                    if (_marketboardPlannedOffer is { } rejected)
+                        OfferHistory(_marketboardActiveItemId, _marketboardActiveQuality, destination.WorldName)
+                            .Reject(rejected, attempt.ReplacementOffers);
                     _marketboardStatus = $"No authorized live stack on {destination.WorldName}: {attempt.Reason}";
                 }
 
                 _marketboardSettledDestination = _marketboardDestination;
                 _marketboardDestination = null;
+                _marketboardPlannedOffer = null;
                 _marketboardProposal = null;
                 _marketboardStatus += " Replanning from current inventory.";
                 return MarketboardAcquisitionProgress.NeedsReconciliation;
@@ -426,15 +430,20 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                         ? string.Equals(targetScope.Name, listing.WorldName, StringComparison.OrdinalIgnoreCase)
                         : string.Equals(targetScope.DataCenter, listing.DataCenter, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
-            var currentWorld = Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId;
+            var player = Dalamud.Objects.LocalPlayer;
+            var currentWorld = player?.CurrentWorld.ValueNullable?.Name.ExtractText();
+            var homeWorld = player?.HomeWorld.ValueNullable?.Name.ExtractText();
+            var boardOpen = _marketboardSettledDestination is { } board && board.WorldId == player?.CurrentWorld.RowId;
             string? localReplacementWorld = null;
-            foreach (var (key, replacements) in _marketboardLiveReplacements)
+            foreach (var (key, history) in _marketboardOfferHistory)
             {
                 if (key.ItemId != material.ItemId || key.IsHq != isHq) continue;
+                var cached = offers.Where(listing => listing.IsHq == isHq
+                    && string.Equals(listing.WorldName, key.World, StringComparison.OrdinalIgnoreCase)).ToArray();
                 offers.RemoveAll(listing => listing.IsHq == isHq
                     && string.Equals(listing.WorldName, key.World, StringComparison.OrdinalIgnoreCase));
-                offers.AddRange(replacements);
-                if (replacements.Count > 0 && key.WorldId == currentWorld)
+                offers.AddRange(history.Merge(cached));
+                if (history.HasLiveReplacement && string.Equals(key.World, currentWorld, StringComparison.OrdinalIgnoreCase))
                     localReplacementWorld = key.World;
             }
 
@@ -446,15 +455,19 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 : ulong.MaxValue;
             var budget = Math.Min(gil, remainingCap);
             var reason = string.Empty;
-            if (budget == 0 || !MarketboardShortagePlanner.TryPlan((uint)shortage, isHq, budget, offers,
-                    out var stackPlan, out reason, localReplacementWorld, _marketboardSettings.AllowedPriceOveragePercent))
+            if (budget == 0 || !MarketboardShortagePlanner.TryPlanRoute((uint)shortage, isHq, budget, offers,
+                    currentWorld, homeWorld, boardOpen,
+                    _marketboardSettings.FewerStopsPremiumPercent, localReplacementWorld, _marketboardSettings.AllowedPriceOveragePercent,
+                    out var route, out reason))
             {
                 _marketboardFinishedTargets.Add(target);
                 _marketboardStatus = $"Market Board cannot cover {shortage} × {item.Name}: {(budget == 0 ? "gil balance or cumulative shortage cap exhausted." : reason)}";
                 continue;
             }
 
-            var selected = stackPlan!.Stacks[0];
+            var stackPlan = route!.Plan;
+            var selected = stackPlan.Stacks[0];
+            GatherBuddy.Log.Information($"[Vulcan Acquisition][{input.SessionId}] {item.Name}: {shortage} needed. {reason} Next stack: {selected.Quantity} on {selected.WorldName}.");
             var resolveReason = string.Empty;
             var destination = GatherBuddy.MarketboardTravel?.ResolveDestination(selected, material.ItemId, item.Name, out resolveReason);
             if (destination == null)
@@ -481,6 +494,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             _marketboardActiveItemId = material.ItemId;
             _marketboardActiveQuality = isHq;
             _marketboardDestination = purchaseDestination;
+            _marketboardPlannedOffer = selected;
             _marketboardProposal = new(material.ItemId, item.Name, destination.WorldName, isHq,
                 checked((uint)selected.Quantity), selected.StackTotalWithTax, stackPlan.EstimatedGil, checked((uint)shortage));
             _marketboardApproved = false;

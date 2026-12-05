@@ -97,6 +97,10 @@ public sealed class UniversalisService : IMarketDataSource, IDisposable
                 ? worldName.GetString() : null;
             listings.Add(new MarketListing
             {
+                ListingId = row.TryGetProperty("listingID", out var listingId)
+                    ? listingId.ValueKind == JsonValueKind.Number && listingId.TryGetUInt64(out var numericId) ? numericId
+                    : listingId.ValueKind == JsonValueKind.String && ulong.TryParse(listingId.GetString(), out var stringId) ? stringId : 0
+                    : 0,
                 PricePerUnit = unitPrice, Quantity = count,
                 IsHq = row.TryGetProperty("hq", out var hq) && hq.ValueKind == JsonValueKind.True,
                 WorldName = string.IsNullOrEmpty(world) ? target.IsWorld ? target.Name : "Unknown world" : world,

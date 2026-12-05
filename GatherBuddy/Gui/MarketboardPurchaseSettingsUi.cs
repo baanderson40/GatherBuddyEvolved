@@ -76,6 +76,16 @@ internal static class MarketboardPurchaseSettingsUi
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Cross-DC searches all supported data centers; Cross-World searches your data center; Home World stays on your home world.");
 
+            var fewerStops = settings.FewerStopsPremiumPercent;
+            ImGui.SetNextItemWidth(VulcanUiScaling.Scaled(240f));
+            if (ImGui.SliderInt("Fewer stops premium", ref fewerStops, 0, 100, "%d%%"))
+            {
+                settings.FewerStopsPremiumPercent = fewerStops;
+                changed = true;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("How much more Vulcan may pay for a covering plan with fewer stops, including estimated board travel. Purchase limits still apply.");
+
             var overage = settings.AllowedPriceOveragePercent;
             ImGui.SetNextItemWidth(VulcanUiScaling.Scaled(240f));
             if (ImGui.SliderInt("Stay-on-world premium", ref overage, 0, 100, "%d%%"))

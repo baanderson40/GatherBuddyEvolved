@@ -958,6 +958,7 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
             if (liveOffers != null && candidate.UnitPrice <= int.MaxValue && candidate.Quantity <= int.MaxValue)
                 liveOffers.Add(new()
                 {
+                    ListingId = candidate.ListingId,
                     WorldName = destination.WorldName, DataCenter = destination.DataCenter, IsHq = candidate.IsHqItem,
                     PricePerUnit = (int)candidate.UnitPrice, Quantity = (int)candidate.Quantity, TotalTax = candidate.TotalTax,
                 });
@@ -1334,17 +1335,23 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
             if (settled && _automaticPurchaseAuthorization.MaximumStackTotal.HasValue)
                 _lastSettledCraftingListingId = _selectedListingId;
             RecordGuidedPurchaseAttempt(purchased: true, certain: settled, purchase.CatalogId, purchase.ItemQuantity,
-                _expectedTotal, settled ? "Receipt and gil/inventory reconciliation matched." : "Receipt observed, but request or settlement did not match.");
+                _expectedTotal, settled ? "Receipt and gil/inventory reconciliation matched." : "Receipt observed, but request or settlement did not match.",
+                purchasedListing: settled && _selectedQuantity <= int.MaxValue && _selectedUnitPrice <= int.MaxValue
+                    ? new MarketListing { ListingId = _selectedListingId, Quantity = (int)_selectedQuantity,
+                        PricePerUnit = (int)_selectedUnitPrice, TotalTax = _selectedTax } : null);
             EndCapture();
         }
         else if (_status == "Receipt and inventory/gil changes match") EndCapture();
     }
 
     private void RecordGuidedPurchaseAttempt(bool purchased, bool certain, uint itemId, uint quantity, ulong total, string reason,
-        IReadOnlyList<MarketListing>? replacementOffers = null)
+        IReadOnlyList<MarketListing>? replacementOffers = null, MarketListing? purchasedListing = null)
     {
         if (_guidedPurchaseOperationId == Guid.Empty) return;
-        _lastGuidedPurchaseAttempt = new(_guidedPurchaseOperationId, purchased, certain, itemId, quantity, total, reason, replacementOffers);
+        _lastGuidedPurchaseAttempt = new(_guidedPurchaseOperationId, purchased, certain, itemId, quantity, total, reason, replacementOffers)
+        {
+            PurchasedListing = purchasedListing,
+        };
     }
 
     private void Add(string message)

@@ -6,6 +6,7 @@ namespace GatherBuddy.Marketboard;
 
 public sealed class MarketListing
 {
+    public ulong ListingId { get; init; }
     public int    PricePerUnit { get; init; }
     public int    Quantity     { get; init; }
     public bool   IsHq         { get; init; }
