@@ -513,7 +513,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         {
             FailPurchaseReview(_purchaseReviewActivationSent
                 ? _sellerResultsLifecycleSeen
-                    ? "Seller-results window opened, but live offers did not stabilize before timeout. No purchase was submitted."
+                    ? $"Seller-results review did not finish before timeout: {PurchaseReviewStatus.TrimEnd('.')}. No purchase was submitted."
                     : "Fired the exact Fast Item Search row callback, but seller results did not open before timeout. No purchase was submitted."
                 : "Timed out waiting for the exact item search result/listing window. No purchase was submitted.");
             return;
@@ -730,12 +730,9 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
 
         var listings = (MarketBoardListing*)((byte*)search + 0x30);
         var rows = new List<string>(rowCount);
-        var renderedRows = 0;
-        var bestRow = -1;
-        var bestCost = ulong.MaxValue;
-        var bestRendered = false;
         var excludedListing = destination.PurchaseAuthorization?.MaximumStackTotal != null
             ? GatherBuddy.VulcanWindow?.LastSettledCraftingMarketboardListingId : null;
+        var review = new MarketboardSellerReview(destination, excludedListing);
         for (var row = 0; row < rowCount; row++)
         {
             var listing = listings[row];
@@ -752,23 +749,14 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             var verified = rendered
                 && ParseMarketDigits(ReadText(component->GetTextNodeById(5))) == listing.UnitPrice
                 && ParseMarketDigits(ReadText(component->GetTextNodeById(6))) == listing.Quantity;
-            if (verified) renderedRows++;
-
             rows.Add($"{row}:{listing.ListingId}:{listing.IsHqItem}:{listing.UnitPrice}:{listing.Quantity}:{listing.TotalTax}:{verified}");
-            if (listing.ListingId == excludedListing || listing.IsHqItem != destination.IsHq
-                || destination.PurchaseAuthorization?.Matches(listing.Quantity, listing.UnitPrice, listing.TotalTax) != true)
-                continue;
-            var cost = (ulong)listing.UnitPrice * listing.Quantity + listing.TotalTax;
-            if (cost < bestCost || cost == bestCost && verified && !bestRendered)
-            {
-                bestRow = row;
-                bestCost = cost;
-                bestRendered = verified;
-            }
+            review.ObserveRow(row, listing.ListingId, listing.IsHqItem, listing.Quantity, listing.UnitPrice, listing.TotalTax, verified);
         }
 
-        if (bestRow >= 0 && !bestRendered)
+        var state = review.GetState(rowCount, listingCount);
+        if (state == MarketboardSellerReviewState.ScrollToMatch)
         {
+            var bestRow = review.BestRow;
             if (_sellerScrollRow != bestRow)
             {
                 _sellerScrollRow = bestRow;
@@ -778,9 +766,14 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             reason = $"Waiting for eligible seller row {bestRow} to render and match live data.";
             return false;
         }
-        if (renderedRows == 0)
+        if (state == MarketboardSellerReviewState.WaitingForRenderer)
         {
             reason = "Waiting for rendered seller rows to match live data.";
+            return false;
+        }
+        if (state == MarketboardSellerReviewState.WaitingForRows)
+        {
+            reason = $"Waiting for the rest of the seller list before ruling out the authorized stack ({rowCount}/{listingCount} rows loaded).";
             return false;
         }
 

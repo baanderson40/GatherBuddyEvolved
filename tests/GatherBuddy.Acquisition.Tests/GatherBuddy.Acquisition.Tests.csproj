@@ -26,6 +26,7 @@
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardShortagePlanner.cs" Link="Production/MarketboardShortagePlanner.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardOfferHistory.cs" Link="Production/MarketboardOfferHistory.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardTravelCoordinator.cs" Link="Production/MarketboardTravelCoordinator.cs" />
+    <Compile Include="../../GatherBuddy/Marketboard/MarketboardSellerReview.cs" Link="Production/MarketboardSellerReview.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardCleanupWindow.cs" Link="Production/MarketboardCleanupWindow.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/UniversalisService.cs" Link="Production/UniversalisService.cs" />
     <Compile Include="../../GatherBuddy/Automation/AutoRetainerCoordinator.cs" Link="Production/AutoRetainerCoordinator.cs" />

@@ -270,10 +270,18 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 }
                 else if (_marketboardDestination is { } destination)
                 {
-                    if (_marketboardPlannedOffer is { } rejected)
+                    if (attempt.ReplacementOffers is { } verifiedOffers && _marketboardPlannedOffer is { } rejected)
+                    {
                         OfferHistory(_marketboardActiveItemId, _marketboardActiveQuality, destination.WorldName)
-                            .Reject(rejected, attempt.ReplacementOffers);
-                    _marketboardStatus = $"No authorized live stack on {destination.WorldName}: {attempt.Reason}";
+                            .Reject(rejected, verifiedOffers);
+                        _marketboardStatus = $"No authorized live stack on {destination.WorldName}: {attempt.Reason}";
+                    }
+                    else
+                    {
+                        _marketboardSkippedWorlds.Add((_marketboardActiveItemId, _marketboardActiveQuality,
+                            destination.WorldName.ToUpperInvariant()));
+                        _marketboardStatus = $"Could not verify seller offers on {destination.WorldName}: {attempt.Reason}";
+                    }
                 }
 
                 _marketboardSettledDestination = _marketboardDestination;

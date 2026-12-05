@@ -24,7 +24,7 @@ using NativeCallback = global::GatherBuddy.Automation.Callback;
 namespace GatherBuddy.Gui;
 
 /// <summary>Captures and explicitly approves one Market Board purchase; guided review may open a live offer.</summary>
-internal sealed class MarketboardPurchaseCapture : IDisposable
+internal sealed partial class MarketboardPurchaseCapture : IDisposable
 {
     private static readonly string[] LifecycleEvents =
         ["PostSetup", "PostShow", "PreFinalize", "PostHide", "PostReceiveEvent"];
@@ -111,6 +111,7 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
         if (_requiredItemId != 0)
             ImGui.Text($"Guided target: {_requiredItemName} ({_requiredItemId}) · world {_requiredWorldId} · {(_requiredHq == true ? "HQ" : "NQ")}");
         DrawFastItemSearchSelectTest();
+        DrawSellerListCapture();
         DrawOneShotApproval();
         if (_armed)
         {
@@ -841,7 +842,7 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
     private unsafe void CaptureSelectedListing(string cause, int? preferredRow = null)
     {
         if (!GenericHelpers.TryGetAddonByName<AddonItemSearchResult>("ItemSearchResult", out var addon)
-            || addon == null || addon->Results == null)
+            || addon == null || !addon->AtkUnitBase.IsVisible || addon->Results == null)
         {
             Add($"Listing {cause}; result list unavailable for snapshot.");
             return;
@@ -946,12 +947,17 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
         var bestListing = default(MarketBoardListing);
         var authorization = _automaticPurchaseAuthorization;
         var liveOffers = authorization?.MaximumStackTotal != null ? new List<MarketListing>() : null;
+        var incomplete = rowCount < listingCount;
+        var matchingOfferNotVerified = false;
         for (var row = 0; row < rowCount; row++)
         {
             var candidate = listings[row];
-            if (candidate.ListingId == 0 || candidate.ItemId != _requiredItemId
-                || candidate.IsHqItem != _requiredHq.Value || candidate.Quantity == 0
-                || candidate.UnitPrice == 0
+            if (candidate.ListingId == 0 || candidate.ItemId != _requiredItemId || candidate.Quantity == 0 || candidate.UnitPrice == 0)
+            {
+                incomplete = true;
+                continue;
+            }
+            if (candidate.IsHqItem != _requiredHq.Value
                 || (liveOffers != null && candidate.ListingId == _lastSettledCraftingListingId))
                 continue;
 
@@ -969,12 +975,18 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
             var component = renderer == null || renderer->ComponentNode == null
                 ? null : renderer->ComponentNode->Component;
             if (renderer == null || renderer->ListItemIndex != row || component == null)
+            {
+                matchingOfferNotVerified = true;
                 continue;
+            }
 
             var displayedUnit = ParseDigits(ReadNodeText(component->GetTextNodeById(5)));
             var displayedQuantity = ParseDigits(ReadNodeText(component->GetTextNodeById(6)));
             if (displayedUnit != candidate.UnitPrice || displayedQuantity != candidate.Quantity)
+            {
+                matchingOfferNotVerified = true;
                 continue;
+            }
 
             var candidateTotal = (ulong)candidate.UnitPrice * candidate.Quantity + candidate.TotalTax;
             var bestTotal = (ulong)bestListing.UnitPrice * bestListing.Quantity + bestListing.TotalTax;
@@ -987,6 +999,11 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
 
         if (bestRow < 0)
         {
+            if (incomplete || matchingOfferNotVerified)
+            {
+                reason = "Live seller results were incomplete or changed before the authorized stack could be verified. No purchase was submitted.";
+                return false;
+            }
             replacementOffers = liveOffers;
             reason = authorization == null
                 ? "No live offer matched the requested item and quality in the rendered seller rows."
@@ -1373,6 +1390,7 @@ internal sealed class MarketboardPurchaseCapture : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        StopSellerListCapture();
         Dalamud.MarketBoard.PurchaseRequested -= OnPurchaseRequested;
         Dalamud.MarketBoard.ItemPurchased -= OnItemPurchased;
         if (_armed) Add(_requestSeen ? "Plugin unloaded; submitted outcome unverified." : "Plugin unloaded; capture ended.");
