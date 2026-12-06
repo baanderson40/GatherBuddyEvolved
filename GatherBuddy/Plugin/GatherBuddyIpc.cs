@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Text.Json;
 using GatherBuddy.Marketboard;
 
 namespace GatherBuddy.Plugin;
@@ -104,6 +105,22 @@ public sealed class GatherBuddyIpc : IDisposable
     public uint Identify(string text)
         => _plugin.Executor.Identificator.IdentifyGatherable(text)?.ItemId
          ?? _plugin.Executor.Identificator.IdentifyFish(text)?.ItemId ?? 0;
+
+    [EzIPC("Gather.Start")]
+    public string StartGatheringTrip(uint itemId, string mode)
+    {
+        if (!Dalamud.Framework.IsInFrameworkUpdateThread)
+            return JsonSerializer.Serialize(new { accepted = false, itemId, mode, reason = "Call Gather.Start on the Dalamud framework thread." });
+        try
+        {
+            var accepted = _plugin.Executor.TryStartGatherTrip(itemId, mode, out var reason);
+            return JsonSerializer.Serialize(new { accepted, itemId, mode, reason });
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { accepted = false, itemId, mode, reason = ex.GetBaseException().Message });
+        }
+    }
 
     [EzIPC]
     public bool IsAutoGatherEnabled()

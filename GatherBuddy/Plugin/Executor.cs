@@ -18,7 +18,7 @@ using MapType = FFXIVClientStructs.FFXIV.Client.UI.Agent.MapType;
 
 namespace GatherBuddy.Plugin;
 
-public class Executor
+public partial class Executor
 {
     private enum IdentifyType
     {
@@ -170,21 +170,8 @@ public class Executor
         }
 
         _location = null;
-        if (GatherBuddy.Config.PreferredGatheringType != GatheringType.Multiple
-         && _gatheringType == null
-         && item is Gatherable { GatheringType: GatheringType.Multiple })
-        {
-            _gatheringType = GatherBuddy.Config.PreferredGatheringType;
-        }
-
-        (_location, _uptime) = (_keepVisitedLocations, _gatheringType) switch
-        {
-            (false, null) => GatherBuddy.UptimeManager.BestLocation(item),
-            (false, not null) => GatherBuddy.UptimeManager.NextUptime((Gatherable)item, _gatheringType.Value, GatherBuddy.Time.ServerTime),
-            (true, null) => GatherBuddy.UptimeManager.NextUptime(item, GatherBuddy.Time.ServerTime, _visitedLocations),
-            (true, not null) => GatherBuddy.UptimeManager.NextUptime((Gatherable)item, _gatheringType.Value, GatherBuddy.Time.ServerTime,
-                _visitedLocations),
-        };
+        _gatheringType = PreferredGatheringType(item, _gatheringType);
+        (_location, _uptime) = SelectGatherLocation(item, _gatheringType, _keepVisitedLocations);
 
         if (_location == null)
         {
@@ -193,6 +180,20 @@ public class Executor
 
         return _location;
     }
+
+    private static GatheringType? PreferredGatheringType(IGatherable item, GatheringType? requested)
+        => requested == null && item is Gatherable { GatheringType: GatheringType.Multiple }
+            && GatherBuddy.Config.PreferredGatheringType != GatheringType.Multiple
+            ? GatherBuddy.Config.PreferredGatheringType : requested;
+
+    private (ILocation? Location, TimeInterval Interval) SelectGatherLocation(IGatherable item, GatheringType? type, bool next)
+        => (next, type) switch
+        {
+            (false, null) => GatherBuddy.UptimeManager.BestLocation(item),
+            (false, not null) => GatherBuddy.UptimeManager.NextUptime((Gatherable)item, type.Value, GatherBuddy.Time.ServerTime),
+            (true, null) => GatherBuddy.UptimeManager.NextUptime(item, GatherBuddy.Time.ServerTime, _visitedLocations),
+            (true, not null) => GatherBuddy.UptimeManager.NextUptime((Gatherable)item, type.Value, GatherBuddy.Time.ServerTime, _visitedLocations),
+        };
 
     private void DoTeleport()
     {

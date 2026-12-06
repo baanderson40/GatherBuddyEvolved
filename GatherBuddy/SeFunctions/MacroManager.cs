@@ -52,4 +52,13 @@ public unsafe class MacroManager : IDisposable
 
     public void Execute()
         => Module->ExecuteMacro(_macro);
+
+    internal bool CanStart
+    {
+        get
+        {
+            var shell = Module;
+            return _macro != null && shell != null && shell->MacroCurrentLine < 0 && !shell->MacroLocked;
+        }
+    }
 }
