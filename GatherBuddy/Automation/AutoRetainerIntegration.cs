@@ -44,6 +44,7 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
     // Travel can finish while Vulcan still owns the board or is replanning.
     // Admitting a handoff then pauses the queue that must close the board.
     public bool CanRequestHandoff => !MarketboardBlocksHandoff
+        && !CraftingGatherBridge.TrackedCancellationPending
         && !RetainerBellNavigator.CleanupPending
         && CraftingGatherBridge.AutoRetainerQueue?.Paused != true
         && Withdrawal.Owner == null && SeFunctions.TeleportData.IsReady && !IsSuppressedForHandoff();

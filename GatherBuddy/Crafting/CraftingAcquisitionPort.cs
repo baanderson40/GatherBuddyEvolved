@@ -500,11 +500,12 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                     MaximumStackTotal: selected.StackTotalWithTax)
                 {
                     UnavailableListingIds = OfferHistory(material.ItemId, isHq, destination.WorldName).UnavailableListingIds,
-                    CanSubmit = timedFallback ? () => !_marketboardPaused
-                        && _timedFallbackTargets?.TryGetValue(material.ItemId, out var targetQuantity) == true
+                    CanSubmit = () => !CraftingGatherBridge.TrackedCancellationPending && (!timedFallback
+                        || !_marketboardPaused && _timedFallbackTargets?.TryGetValue(material.ItemId, out var targetQuantity) == true
                         && TimedWindowStillClosed(material.ItemId)
                         && CraftingQueueProcessor.TryCaptureCraftInventory([material.ItemId], out var inventory)
-                        && inventory[material.ItemId].NQ < targetQuantity : null,
+                        && inventory[material.ItemId].NQ < targetQuantity),
+                    SubmissionRefusedReason = timedFallback ? null : "Crafting purchase paused or cancelled.",
                 },
             };
             _marketboardActiveItemId = material.ItemId;
@@ -609,6 +610,52 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     }
 
     public void ResumeMarketboard(Guid session) => _marketboardPaused = false;
+
+    internal bool SettleMarketboardForRunStop(Guid session, out bool certain, out string reason)
+    {
+        certain = true;
+        reason = "Stopping the Vulcan queue.";
+        _marketboardPaused = true;
+        if (GatherBuddy.MarketboardTravel is not { } travel || !travel.OwnsPurchaseBoard(session))
+        {
+            certain = !_marketboardAttemptActive;
+            return true;
+        }
+        travel.StopOwnedPurchaseFollowup(session);
+        if (travel.Coordinator.BlocksAutomation)
+        {
+            reason = travel.Coordinator.Status;
+            return false;
+        }
+        if (_marketboardAttemptActive)
+        {
+            if (GatherBuddy.VulcanWindow?.TryTakeOwnedMarketboardPurchase(_marketboardOperationId, out var attempt) != true)
+            {
+                reason = "Waiting for the submitted Market Board stack to settle.";
+                return false;
+            }
+            certain = attempt.Certain;
+            _marketboardAttemptActive = false;
+        }
+        if (!_marketboardCleanupPending || _keepMarketboardOpenAfterCleanup)
+        {
+            if (!travel.BeginCraftingPurchaseCleanup(session, out reason))
+            {
+                certain = false;
+                return true;
+            }
+            _marketboardCleanupPending = true;
+            _keepMarketboardOpenAfterCleanup = false;
+        }
+        var cleanup = travel.TickCraftingPurchaseCleanup(session, out reason);
+        if (cleanup == MarketboardPurchaseCleanupState.Waiting) return false;
+        certain &= cleanup == MarketboardPurchaseCleanupState.Complete;
+        _marketboardCleanupPending = false;
+        _marketboardSettledDestination = null;
+        _marketboardReturnAttempted = false;
+        travel.ReleaseCraftingPurchaseOwner(session, stopTravel: false);
+        return true;
+    }
 
     public void CancelMarketboard(Guid session)
     {

@@ -295,6 +295,7 @@ public partial class GatherBuddy : IDalamudPlugin
     {
         Config.SaveIfDirty();
         Ipc?.UpdateVendorPurchases();
+        CraftingGatherBridge.UpdateTrackedCraftingRun();
         AdaptiveLiveDiagnostics.Tick();
         AdaptiveShadowDiagnostics.Tick();
         // Read-only travel receipts must see busy/logout even while inventory/teleport data is unavailable.
@@ -401,7 +402,7 @@ public partial class GatherBuddy : IDalamudPlugin
             Dalamud.PluginInterface.UiBuilder.OpenConfigUi -= Interface.OpenSettings;
             Dalamud.PluginInterface.UiBuilder.OpenMainUi -= Interface.Toggle;
         }
-        Crafting.CraftingGatherBridge.StopQueue();
+        Crafting.CraftingGatherBridge.StopQueueImmediately();
         _craftingLogCraftControls?.Dispose();
         _craftingLogCraftControls = null;
         if (_kamiToolKitReady)

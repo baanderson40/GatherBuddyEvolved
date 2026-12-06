@@ -1,5 +1,4 @@
 using GatherBuddy.Crafting;
-using GatherBuddy.Gui;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,31 +13,106 @@ internal sealed class CraftingListIpcOperations : IDisposable
     private readonly object _gate = new();
     private readonly Dictionary<Guid, StartOperation> _operations = [];
     private readonly Queue<Guid> _order = [];
+    private StartOperation? _lastCommand;
     private bool _disposed;
 
-    private sealed class StartOperation(int listId)
+    private sealed class StartOperation(int? listId, uint? recipeId = null, int quantity = 1)
     {
-        public Guid Id { get; } = Guid.NewGuid();
-        public int ListId { get; } = listId;
+        public TrackedCraftingRun Run { get; } = new(Guid.NewGuid());
+        public Guid Id => Run.Id;
+        public int? ListId { get; } = listId;
+        public uint? RecipeId { get; } = recipeId;
+        public int Quantity { get; } = quantity;
         public string State { get; set; } = "Queued";
         public string? Message { get; set; }
     }
 
-    public string Start(int listId)
+    public string Start(int listId) => Enqueue(new(listId), fromCommand: false);
+
+    public string StartRecipe(uint recipeId, int quantity)
+        => recipeId == 0 || quantity <= 0
+            ? Error("InvalidRequest", "Provide a recipe ID and positive quantity.")
+            : Enqueue(new(null, recipeId, quantity), fromCommand: false);
+
+    public bool StartCommandList(int listId, out string reason)
+        => TryEnqueue(new(listId), fromCommand: true, out _, out reason);
+
+    public bool StartCommandRecipe(uint recipeId, int quantity, out string reason)
+        => TryEnqueue(new(null, recipeId, quantity), fromCommand: true, out _, out reason);
+
+    private string Enqueue(StartOperation operation, bool fromCommand)
+    {
+        if (!TryEnqueue(operation, fromCommand, out var code, out var reason)) return Error(code, reason);
+        return operation.RecipeId is { } recipeId
+            ? Serialize(new { accepted = true, operationId = operation.Id, recipeId, quantity = operation.Quantity, state = "Queued" })
+            : Serialize(new { accepted = true, operationId = operation.Id, listId = operation.ListId, state = "Queued" });
+    }
+
+    private bool TryEnqueue(StartOperation operation, bool fromCommand, out string code, out string reason)
     {
         lock (_gate)
         {
+            code = reason = string.Empty;
             if (_disposed)
-                return JsonSerializer.Serialize(new { accepted = false, errorCode = "Unavailable", error = "Crafting-list IPC is shutting down." }, JsonOptions);
+            {
+                code = "Unavailable";
+                reason = "Crafting-list IPC is shutting down.";
+                return false;
+            }
 
             Prune();
-            if (_operations.Values.Any(operation => operation.State == "Queued"))
-                return JsonSerializer.Serialize(new { accepted = false, errorCode = "Busy", error = "A crafting-list start request is already queued." }, JsonOptions);
+            if (_operations.Values.Any(candidate => candidate.State == "Queued") || _operations.Count >= MaximumHistory)
+            {
+                code = "Busy";
+                reason = "A crafting start request is already queued or run history is full.";
+                return false;
+            }
 
-            var operation = new StartOperation(listId);
             _operations.Add(operation.Id, operation);
             _order.Enqueue(operation.Id);
-            return JsonSerializer.Serialize(new { accepted = true, operationId = operation.Id, listId, state = operation.State }, JsonOptions);
+            if (fromCommand) _lastCommand = operation;
+            return true;
+        }
+    }
+
+    public CraftingRunStatus? GetCommandStatus()
+    {
+        lock (_gate) return _lastCommand?.Run.Status;
+    }
+
+    public bool CancelCommand()
+    {
+        lock (_gate)
+        {
+            if (_lastCommand is not { Run.IsTerminal: false } command) return false;
+            command.Run.RequestCancel();
+            return true;
+        }
+    }
+
+    public string GetRun(string operationId, bool result)
+    {
+        if (!Guid.TryParse(operationId, out var id)) return Serialize(new { found = false, errorCode = "InvalidOperationId" });
+        lock (_gate)
+        {
+            if (!_operations.TryGetValue(id, out var operation)) return Serialize(new { found = false, errorCode = "NotFound" });
+            var status = operation.Run.Status;
+            if (!result) return Serialize(new { found = true, cancelRequested = operation.Run.CancelRequested, status });
+            return status.AccountingCertain.HasValue
+                ? Serialize(new { found = true, available = true, operationId = id, result = status })
+                : Serialize(new { found = true, available = false, operationId = id, state = status.State });
+        }
+    }
+
+    public string CancelRun(string operationId)
+    {
+        if (!Guid.TryParse(operationId, out var id)) return Error("InvalidOperationId", "Invalid crafting operation ID.");
+        lock (_gate)
+        {
+            if (!_operations.TryGetValue(id, out var operation)) return Error("NotFound", "Unknown crafting operation.");
+            if (operation.Run.IsTerminal) return Error("AlreadyFinished", "Crafting operation already finished.");
+            operation.Run.RequestCancel();
+            return Serialize(new { accepted = true, operationId = id, cancelRequested = true });
         }
     }
 
@@ -75,10 +149,19 @@ internal sealed class CraftingListIpcOperations : IDisposable
 
         try
         {
-            var list = GatherBuddy.CraftingListManager.GetListByID(operation.ListId);
+            if (operation.Run.CancelRequested)
+            {
+                Finish(operation, "Rejected", "Cancelled before crafting began.", "Cancelled");
+                return;
+            }
+            var list = operation.ListId is { } listId
+                ? GatherBuddy.CraftingListManager.GetListByID(listId)
+                : CreateRecipeList(operation.RecipeId!.Value, operation.Quantity);
             if (list == null)
             {
-                Finish(operation, "Rejected", $"No saved crafting list exists with ID {operation.ListId}.");
+                Finish(operation, "Rejected", operation.ListId.HasValue
+                    ? $"No saved crafting list exists with ID {operation.ListId}."
+                    : $"No recipe found with ID {operation.RecipeId}.");
                 return;
             }
             if (list.Recipes.Count == 0)
@@ -87,7 +170,7 @@ internal sealed class CraftingListIpcOperations : IDisposable
                 return;
             }
 
-            if (!CraftingGatherBridge.StartSavedList(list))
+            if (!CraftingGatherBridge.StartTrackedList(operation.Run, list))
             {
                 Finish(operation, "Rejected", "Gather + Craft could not start; another automation may be active or prerequisites are unavailable.");
                 return;
@@ -101,21 +184,40 @@ internal sealed class CraftingListIpcOperations : IDisposable
         }
     }
 
-    private void Finish(StartOperation operation, string state, string message)
+    private static CraftingListDefinition? CreateRecipeList(uint recipeId, int quantity)
+    {
+        if (quantity <= 0 || RecipeManager.GetRecipe(recipeId) is not { } recipe) return null;
+        return new()
+        {
+            ID = -1,
+            Name = $"Command: {recipe.ItemResult.Value.Name.ExtractText()} x{quantity}",
+            Recipes = [new(recipeId, quantity)],
+        };
+    }
+
+    private void Finish(StartOperation operation, string state, string message, string? resultState = null)
     {
         lock (_gate)
         {
             if (_disposed) return;
             operation.State = state;
             operation.Message = message;
+            if (state == "Rejected") operation.Run.Finish(resultState ?? state, message);
         }
     }
 
     private void Prune()
     {
-        while (_operations.Count >= MaximumHistory && _order.TryDequeue(out var oldest))
+        while (_operations.Count >= MaximumHistory && _order.TryPeek(out var oldest)
+            && _operations[oldest].Run.IsTerminal)
+        {
+            _order.Dequeue();
             _operations.Remove(oldest);
+        }
     }
+
+    private static string Serialize<T>(T result) => JsonSerializer.Serialize(result, JsonOptions);
+    private static string Error(string code, string message) => Serialize(new { accepted = false, errorCode = code, error = message });
 
     public void Dispose()
     {

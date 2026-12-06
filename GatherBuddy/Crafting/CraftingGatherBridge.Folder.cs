@@ -84,6 +84,7 @@ public static partial class CraftingGatherBridge
 
     internal static void ResumeFolder()
     {
+        if (TrackedCancellationPending) return;
         if (_folderRun is not { } run) return;
         if (_queueProcessor == null) TryStartFolderList();
         else if (_queueProcessor.CurrentState == CraftingQueueProcessor.QueueState.Complete)

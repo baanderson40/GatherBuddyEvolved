@@ -1805,6 +1805,7 @@ public partial class CraftingQueueProcessor
 
     public void Resume()
     {
+        if (CraftingGatherBridge.TrackedCancellationPending) return;
         if (GatherBuddy.AutoRetainerIntegration?.CanStartAutomation() == false) return;
         if (!_paused)
         {

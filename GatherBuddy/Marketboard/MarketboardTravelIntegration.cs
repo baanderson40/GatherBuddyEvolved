@@ -269,6 +269,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     internal bool TryClaimStandalonePurchase(Guid session, out string reason)
     {
         if (session == Guid.Empty || _craftingPurchaseOwner != Guid.Empty || HasStandalonePurchase
+            || CraftingGatherBridge.TrackedCancellationPending
             || Coordinator.BlocksAutomation || _purchaseReviewPending || _purchaseReviewReady
             || _refreshingRejectedListing || IsSellerResultsOpen())
         {

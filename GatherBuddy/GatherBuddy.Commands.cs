@@ -94,7 +94,7 @@ public partial class GatherBuddy
 
         _commands["/vulcan"] = new CommandInfo(OnVulcan)
         {
-            HelpMessage = "Open the Vulcan crafting interface. Use a list ID/name to open it, 'craft-list <list ID|exact name>' to start a saved list, or 'craft <recipeId|name> [qty]' to start one recipe.",
+            HelpMessage = "Open Vulcan, start work with craft or craft-list, or manage the latest command run with status and cancel.",
             ShowInHelp = true,
         };
 
@@ -317,6 +317,22 @@ public partial class GatherBuddy
             return;
         }
 
+        if (trimmed.Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Ipc?.CraftingLists.GetCommandStatus() is { } run)
+                Communicator.Print($"Vulcan [{run.State}/{run.Phase}] Batch {run.Batch}/{run.BatchCount}, "
+                    + $"{run.ConfirmedCrafts:N0} crafts confirmed, {run.CurrentBatchRemaining:N0} remaining in this batch. {run.Message}");
+            else Communicator.Print("No crafting run has been started by command.");
+            return;
+        }
+        if (trimmed.Equals("cancel", StringComparison.OrdinalIgnoreCase))
+        {
+            Communicator.Print(Ipc?.CraftingLists.CancelCommand() == true
+                ? "Crafting cancellation requested; waiting for in-flight work."
+                : "No command crafting run to cancel.");
+            return;
+        }
+
         var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts[0].Equals("craft", StringComparison.OrdinalIgnoreCase))
         {
@@ -453,16 +469,10 @@ public partial class GatherBuddy
         }
 
         var itemName = recipe.Value.ItemResult.Value.Name.ExtractText();
-        var tempList = new CraftingListDefinition
-        {
-            ID = -1,
-            Name = $"Command: {itemName} x{quantity}",
-        };
-        tempList.Recipes.Add(new CraftingListItem(recipe.Value.RowId, quantity));
-
-        GatherBuddy.Log.Information($"[Commands] /vulcan craft: {itemName} x{quantity} (recipe {recipe.Value.RowId})");
-        Communicator.Print($"Starting: {itemName} x{quantity}");
-        Gui.VulcanWindow.StartCraftingList(tempList);
+        var reason = "Crafting run service is unavailable.";
+        if (Ipc?.CraftingLists.StartCommandRecipe(recipe.Value.RowId, quantity, out reason) == true)
+            Communicator.Print($"Queued: {itemName} x{quantity}. Use /vulcan status or /vulcan cancel.");
+        else Communicator.PrintError(reason);
     }
 
     private void OnVulcanCraftList(string argument)
@@ -515,8 +525,10 @@ public partial class GatherBuddy
             return;
         }
 
-        if (Gui.VulcanWindow.StartCraftingList(list))
-            Communicator.Print($"Started crafting list '{list.Name}' (ID: {list.ID}).");
+        var reason = "Crafting run service is unavailable.";
+        if (Ipc?.CraftingLists.StartCommandList(list.ID, out reason) == true)
+            Communicator.Print($"Queued crafting list '{list.Name}' (ID: {list.ID}). Use /vulcan status or /vulcan cancel.");
+        else Communicator.PrintError(reason);
     }
 
     private static void OnGatherDebug(string command, string arguments)

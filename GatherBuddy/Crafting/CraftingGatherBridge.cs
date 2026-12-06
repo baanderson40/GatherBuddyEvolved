@@ -294,6 +294,7 @@ public static partial class CraftingGatherBridge
 
     public static void Update()
     {
+        if (TrackedCancellationPending) return;
         if (_queueProcessor == null && _folderRun?.RetryAt is { } retryAt && DateTime.UtcNow >= retryAt)
             TryStartFolderList();
         if (!_isQueueMode && _waitingForGatherComplete && !_waitingForJobSwitch
@@ -322,6 +323,7 @@ public static partial class CraftingGatherBridge
                 RestoreDisabledGatherLists();
                 _queueProcessor.DetachCraftEvents();
                 if (_folderRun != null) GatherBuddy.CraftingMaterialsWindow?.ReleaseFolderList();
+                _trackedCraftingRun?.CompleteBatch(_queueProcessor.Progress);
                 _queueProcessor = null;
                 _activeExecutionPlan = null;
                 _retainedGatherTargets = null;
@@ -345,6 +347,7 @@ public static partial class CraftingGatherBridge
                         GatherBuddy.Log.Information($"[Vulcan {(finished.RepeatsList ? "Repeat" : "Folder")}] Completed {finished.Name}");
                     _folderRun = null;
                     GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
+                    FinishTrackedCraftingRun("Completed", "Crafting and queue cleanup completed.");
                     GatherBuddy.AutoRetainerIntegration?.RequestCompletion(completion);
                 }
             }
@@ -411,7 +414,7 @@ public static partial class CraftingGatherBridge
 
     public static bool StartQueueCraftAndGather(CraftingExecutionPlan executionPlan, CraftingListConsumableSettings? listConsumables = null, int? ephemeralListId = null)
     {
-        if (GatherBuddy.AutoRetainerIntegration?.CanStartAutomation() == false
+        if (TrackedCancellationPending || GatherBuddy.AutoRetainerIntegration?.CanStartAutomation() == false
             || GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true
             || RetainerBellNavigator.HasOutstanding
             || GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true) return false;
@@ -1041,6 +1044,16 @@ public static partial class CraftingGatherBridge
     }
 
     public static void StopQueue()
+    {
+        if (_trackedCraftingRun is { } tracked)
+        {
+            tracked.RequestCancel();
+            return;
+        }
+        StopQueueImmediately();
+    }
+
+    internal static void StopQueueImmediately()
     {
         if (_folderRun != null) GatherBuddy.CraftingMaterialsWindow?.ReleaseFolderList();
         _folderRun = null;

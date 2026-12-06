@@ -10,7 +10,7 @@ public sealed class GatherBuddyIpc : IDisposable
 
     private readonly GatherBuddy _plugin;
     private readonly VendorPurchaseIpcOperations _vendorPurchases;
-    private readonly CraftingListIpcOperations _craftingLists = new();
+    internal CraftingListIpcOperations CraftingLists { get; } = new();
     internal MarketboardOrderOperations MarketboardOrders { get; } = new(() => new MarketboardOrderPort());
 
     public GatherBuddyIpc(GatherBuddy plugin)
@@ -38,11 +38,26 @@ public sealed class GatherBuddyIpc : IDisposable
 
     [EzIPC("CraftingList.Start")]
     public string StartCraftingList(int listId)
-        => _craftingLists.Start(listId);
+        => CraftingLists.Start(listId);
 
     [EzIPC("CraftingList.GetStartStatus")]
     public string GetCraftingListStartStatus(string operationId)
-        => _craftingLists.GetStatus(operationId);
+        => CraftingLists.GetStatus(operationId);
+
+    [EzIPC("CraftingRun.Version")]
+    public int CraftingRunVersion() => 1;
+
+    [EzIPC("CraftingRun.StartRecipe")]
+    public string StartRecipe(uint recipeId, int quantity) => CraftingLists.StartRecipe(recipeId, quantity);
+
+    [EzIPC("CraftingRun.GetStatus")]
+    public string GetCraftingRunStatus(string operationId) => CraftingLists.GetRun(operationId, result: false);
+
+    [EzIPC("CraftingRun.GetResult")]
+    public string GetCraftingRunResult(string operationId) => CraftingLists.GetRun(operationId, result: true);
+
+    [EzIPC("CraftingRun.Cancel")]
+    public string CancelCraftingRun(string operationId) => CraftingLists.CancelRun(operationId);
 
     [EzIPC("VendorPurchase.Start")]
     public string StartVendorPurchase(string requestJson)
@@ -78,7 +93,7 @@ public sealed class GatherBuddyIpc : IDisposable
     public void UpdateVendorPurchases()
     {
         _vendorPurchases.Update();
-        _craftingLists.Update();
+        CraftingLists.Update();
     }
 
     [EzIPC]
@@ -116,7 +131,7 @@ public sealed class GatherBuddyIpc : IDisposable
     public void Dispose()
     {
         _vendorPurchases.Dispose();
-        _craftingLists.Dispose();
+        CraftingLists.Dispose();
         MarketboardOrders.Dispose();
         // EzIPC disposal is handled in GatherBuddy.cs Dispose method
     }
