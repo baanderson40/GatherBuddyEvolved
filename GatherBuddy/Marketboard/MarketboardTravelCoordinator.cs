@@ -6,10 +6,10 @@ namespace GatherBuddy.Marketboard;
 public static class MarketTravelConflictPolicy
 {
     // AutoRetainer.IsBusy includes Lifestream.IsBusy. Once our travel owns movement,
-    // aggregate busy is not evidence of independent AR activity. Multi-mode and the
-    // shared handoff still have their own explicit conflict checks.
-    public static bool AutoRetainerBlocks(bool ownsTravel, bool multiMode, bool aggregateBusy)
-        => multiMode || !ownsTravel && aggregateBusy;
+    // aggregate busy is not evidence of independent AR activity. Only standalone
+    // orders may pass verified suppression for an enabled MultiMode.
+    public static bool AutoRetainerBlocks(bool ownsTravel, bool multiMode, bool aggregateBusy, bool? suppressed = null)
+        => multiMode && suppressed != true || !ownsTravel && aggregateBusy;
 
 }
 

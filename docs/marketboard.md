@@ -118,10 +118,16 @@ use `[Marketboard Travel][request-id][world]` without per-frame logging.
 AR conflict handling distinguishes startup from an owned trip. In checked-out
 AutoRetainer source, `PluginState.IsBusy` forwards `Utils.IsBusy`, which includes
 `Lifestream.IsBusy()` alongside AR tasks/GC hand-in. Aggregate AR busy is therefore
-checked only before ownership; it is not queried/treated as an independent conflict
-during owned travel or recovery. Actual AR Multi-mode and shared handoffs remain
-explicit conflicts. This does not prove AR's internal task queue is idle during a
-trip: public aggregate busy cannot distinguish it from Lifestream activity.
+checked before travel and before a standalone purchase submits a stack. It is not
+queried during owned movement or recovery. Public aggregate busy cannot distinguish
+AR tasks from Lifestream activity in transit.
+
+Standalone `/vmb buy` and IPC orders can start with MultiMode enabled if AutoRetainer
+reports both suppression and idle. The order rechecks suppression while travelling
+and checks suppression and idle before each stack confirmation. A conflict blocks
+new submissions; a submitted stack still settles. The caller owns suppression and
+release, and GatherBuddy does not toggle MultiMode. Manual listing travel,
+Vulcan crafting travel, and GatherBuddy-managed handoffs keep their existing guards.
 
 User logs at 21:10:59 showed Cactuar world travel submitted, followed by the old
 false AR conflict 29 ms later. The ownership-aware policy fixes that conflict;

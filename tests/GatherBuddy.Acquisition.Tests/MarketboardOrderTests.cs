@@ -181,6 +181,34 @@ public sealed class MarketboardOrderTests
     }
 
     [Fact]
+    public void SubmissionConflictKeepsInFlightReceiptAndStopsFurtherPurchases()
+    {
+        var first = Offer(1, 50, 10);
+        var port = new Port(first, Offer(2, 50, 10));
+        var order = Start(port, "Lamia");
+        Assert.True(Assert.Single(port.Started).PurchaseAuthorization!.CanSubmit!());
+
+        const string conflict = "AutoRetainer MultiMode is no longer suppressed.";
+        port.SubmissionConflict = conflict;
+        Tick(order, 1);
+        Assert.Null(order.View.Outcome);
+        Assert.Equal(0, port.CleanupCalls);
+        port.SettleAfterAdmission(first);
+        Tick(order, 2);
+
+        Assert.False(port.Started[1].PurchaseAuthorization!.CanSubmit!());
+        port.Attempt = new(Guid.NewGuid(), false, true, Item.ItemId, 0, 0, "Confirmation refused.");
+        Tick(order, 3);
+        Assert.Equal(2, port.Started.Count);
+        Assert.Equal(MarketboardOrderOutcome.PartiallyFulfilled, order.View.Outcome);
+        Assert.Equal("Busy", order.View.ReasonCode);
+        Assert.Contains(conflict, order.View.Message);
+        Assert.Equal(50u, order.View.ConfirmedQuantity);
+        Assert.Equal(525ul, order.View.ConfirmedGil);
+        Assert.True(order.View.CleanupSucceeded);
+    }
+
+    [Fact]
     public void CancellationBeforeTravelPreventsAuthorization()
     {
         var port = new Port(Offer(1, 99, 10));
@@ -347,6 +375,7 @@ public sealed class MarketboardOrderTests
         public readonly List<MarketTravelDestination> Started = [];
         public MarketboardPurchaseAttempt? Attempt;
         public string? FailedTarget;
+        public string? SubmissionConflict;
         public bool HoldCleanup;
         public bool FailCleanup;
         public bool Travelling;
@@ -388,6 +417,8 @@ public sealed class MarketboardOrderTests
             Attempt = null;
             return new(MarketboardOrderPhase.Settling, "Waiting for receipt", attempt);
         }
+
+        public string? GetSubmissionConflict(Guid id) => SubmissionConflict;
 
         public void Settle(MarketListing offer)
         {

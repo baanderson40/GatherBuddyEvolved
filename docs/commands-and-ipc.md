@@ -190,6 +190,8 @@ Example `requestJson`:
 
 `itemId`, `quantity`, and `maximumGil` are positive `uint` values. `quality` is optional (`nq` or `hq`); `scope` is optional (`dc`, `world`, `home`, or an exact world name). Defaults, whole-stack behavior, and gil caps match `/vmb buy`. A retained request with the same `caller`, `requestId`, and arguments returns its existing operation ID. Changing the arguments under that key returns `RequestConflict`. Commands and IPC share one active Market Board purchase.
 
+When AutoRetainer MultiMode is enabled, standalone orders require AutoRetainer to be suppressed and idle. The caller keeps suppression in place until the order finishes. GatherBuddy does not change AutoRetainer settings.
+
 The `status` and `result` objects have the same shape:
 
 | Fields | JSON value |

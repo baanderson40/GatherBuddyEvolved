@@ -12,11 +12,12 @@ public class MarketboardTravelTests
         public MarketTravelObservation Observation = new(42, 63, 63, true, false, false);
         private string? _conflictReason;
         public bool AutoRetainerAggregateBusy, AutoRetainerMultiMode, MirrorLifestreamBusy;
+        public bool? AutoRetainerSuppressed;
         public Func<bool>? OwnsTravel;
         public string? ConflictReason
         {
             get => _conflictReason ?? (MarketTravelConflictPolicy.AutoRetainerBlocks(OwnsTravel?.Invoke() == true,
-                AutoRetainerMultiMode, AutoRetainerAggregateBusy || MirrorLifestreamBusy && Observation.Busy)
+                 AutoRetainerMultiMode, AutoRetainerAggregateBusy || MirrorLifestreamBusy && Observation.Busy, AutoRetainerSuppressed)
                 ? "AutoRetainer processing" : null);
             set => _conflictReason = value;
         }
@@ -64,6 +65,16 @@ public class MarketboardTravelTests
     public void AutoRetainerAggregateBusyIsOnlyAStartConflict(bool ownsTravel, bool multiMode, bool busy, bool blocks)
         => Assert.Equal(blocks, MarketTravelConflictPolicy.AutoRetainerBlocks(ownsTravel, multiMode, busy));
 
+    [Theory]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, true, true, true)]
+    [InlineData(false, false, null, true)]
+    [InlineData(false, false, false, true)]
+    [InlineData(true, true, true, false)]
+    [InlineData(true, true, false, true)]
+    public void EnabledMultiModeRequiresVerifiedSuppressionAndIdleAtAdmission(
+        bool ownsTravel, bool busy, bool? suppressed, bool blocks)
+        => Assert.Equal(blocks, MarketTravelConflictPolicy.AutoRetainerBlocks(ownsTravel, multiMode: true, busy, suppressed));
 
     [Fact]
     public void ReturningHomeWaitsForOriginalCharacterAndStableReadinessWithoutOpeningBoard()
@@ -139,6 +150,24 @@ public class MarketboardTravelTests
         port.AutoRetainerMultiMode = true;
         port.Observation = port.Observation with { Busy = true };
         coordinator.Tick(At(1));
+        Assert.Equal(MarketTravelState.Failed, coordinator.State);
+        Assert.True(coordinator.BlocksAutomation);
+        Assert.Equal(0, port.Markets);
+    }
+
+    [Fact]
+    public void LosingSuppressionDuringOwnedTravelStopsFollowup()
+    {
+        var port = new Port { AutoRetainerMultiMode = true, AutoRetainerSuppressed = true, MirrorLifestreamBusy = true };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        port.OwnsTravel = () => coordinator.BlocksAutomation;
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Observation = port.Observation with { Busy = true };
+        coordinator.Tick(At(1));
+        Assert.Equal(MarketTravelState.ChangingWorld, coordinator.State);
+
+        port.AutoRetainerSuppressed = false;
+        coordinator.Tick(At(2));
         Assert.Equal(MarketTravelState.Failed, coordinator.State);
         Assert.True(coordinator.BlocksAutomation);
         Assert.Equal(0, port.Markets);

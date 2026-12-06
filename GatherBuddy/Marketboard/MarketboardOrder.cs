@@ -29,6 +29,7 @@ internal interface IMarketboardOrderPort
     MarketboardOrderPosition? Observe();
     bool TryStartStack(Guid id, MarketTravelDestination destination, out string reason);
     MarketboardOrderStackProgress TickStack(Guid id, bool cancel);
+    string? GetSubmissionConflict(Guid id);
     MarketboardPurchaseCleanupState Cleanup(Guid id, out string reason);
     void Release(Guid id);
 }
@@ -46,6 +47,7 @@ internal sealed class MarketboardOrder
     private MarketboardOrderContext? _context;
     private MarketboardOrderView _view;
     private int _submissionGate;
+    private string? _submissionConflict;
     private TimeSpan _lookupDeadline;
     private MarketListing[] _lookupOffers = [];
     private MarketListing? _plannedStack;
@@ -71,7 +73,12 @@ internal sealed class MarketboardOrder
     public MarketboardOrderView View => Volatile.Read(ref _view);
     public bool CancelRequested => (Volatile.Read(ref _submissionGate) & Cancelled) != 0;
     public void Cancel() => Interlocked.Or(ref _submissionGate, Cancelled);
-    private bool AdmitSubmission() => Interlocked.CompareExchange(ref _submissionGate, SubmissionAdmitted, 0) == 0;
+    private bool AdmitSubmission()
+    {
+        if (Volatile.Read(ref _submissionGate) != 0) return false;
+        _submissionConflict ??= _port.GetSubmissionConflict(Id);
+        return _submissionConflict == null && Interlocked.CompareExchange(ref _submissionGate, SubmissionAdmitted, 0) == 0;
+    }
     private uint Remaining => _confirmedQuantity >= Request.Quantity ? 0 : Request.Quantity - _confirmedQuantity;
 
     public void Tick(TimeSpan now)
@@ -223,6 +230,12 @@ internal sealed class MarketboardOrder
         if (!attempt.Certain)
         {
             Stop(MarketboardOrderOutcome.Uncertain, "UncertainPurchase", attempt.Reason);
+            return;
+        }
+
+        if (!attempt.Purchased && !CancelRequested && _submissionConflict is { } conflict)
+        {
+            Stop(FailureOutcome(), "Busy", conflict);
             return;
         }
 

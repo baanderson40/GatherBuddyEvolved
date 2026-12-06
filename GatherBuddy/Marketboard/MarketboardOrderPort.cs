@@ -166,6 +166,11 @@ internal sealed class MarketboardOrderPort : IMarketboardOrderPort
             : new(MarketboardOrderPhase.Reviewing, travel.PurchaseReviewStatus);
     }
 
+    public string? GetSubmissionConflict(Guid id)
+        => GatherBuddy.MarketboardTravel is { } travel
+            ? travel.GetStandaloneSubmissionConflict(id)
+            : "Market Board travel service is unavailable.";
+
     public MarketboardPurchaseCleanupState Cleanup(Guid id, out string reason)
     {
         reason = string.Empty;

@@ -108,48 +108,73 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             throw new InvalidOperationException("Required Lifestream travel IPC is missing; update Lifestream.");
     }
 
-    public string? ConflictReason
+    public string? ConflictReason => GetConflictReason(allowSuppressedMultiMode: HasStandalonePurchase);
+
+    private string? GetConflictReason(bool allowSuppressedMultiMode)
     {
-        get
+        if (Crafting.RetainerBellNavigator.CleanupPending) return "Wait for Vulcan bell movement to settle.";
+        if (GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true)
+            return "Finish Vulcan retainer interaction cleanup before Marketboard travel.";
+        if (GatherBuddy.AutoGather.Enabled || GatherBuddy.AutoGather.TaskManager.IsBusy)
+            return "Stop gathering/fishing and let queued GBR actions settle first.";
+        var ownsCraftingSession = _startingCraftingRequest
+            ? _startingCraftingSession != Guid.Empty
+                && CraftingGatherBridge.IsAcquiringMaterialsFor(_startingCraftingSession)
+            : IsCraftingOwnedTravel
+                && _craftingPurchaseOwner != Guid.Empty
+                && CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner);
+        if (HasStandalonePurchase
+            && !(_startingCraftingRequest && _startingCraftingSession == _standalonePurchaseOwner)
+            && !(IsOwnedTravel && _craftingPurchaseOwner == _standalonePurchaseOwner))
+            return "A standalone Market Board purchase owns the board.";
+        if ((CraftingGatherBridge.AutoRetainerOwner != null && !ownsCraftingSession)
+            || (CraftingGatherBridge.HasAcquisitionOwnership && !ownsCraftingSession)
+            || CraftingGatherBridge.WaitingForGatherComplete || CraftingGatherBridge.RecipeToCraft != 0)
+            return "Stop the Vulcan queue/material acquisition first.";
+        if (CraftingGameInterop.CurrentState is not (CraftingGameInterop.CraftState.IdleNormal or CraftingGameInterop.CraftState.IdleBetween))
+            return "Finish or stop the current crafting operation first.";
+        if (GatherBuddy.VendorNavigator.IsActive || GatherBuddy.VendorPurchaseManager.IsRunning
+            || GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || GatherBuddy.VendorBuyListManager.IsBusy
+            || GatherBuddy.TransientVendorPurchases.Execution.IsBusy || GatherBuddy.CollectableManager.IsRunning)
+            return "Stop vendor/collectable automation and let its interaction settle first.";
+        var ownsTravel = Coordinator.BlocksAutomation
+            && (!allowSuppressedMultiMode || Coordinator.State != MarketTravelState.Validating);
+        return GetAutoRetainerConflict(allowSuppressedMultiMode, ownsTravel);
+    }
+
+    internal string? GetStandaloneSubmissionConflict(Guid session)
+        => !HasStandalonePurchase || _standalonePurchaseOwner != session || !OwnsPurchaseBoard(session)
+            ? "Standalone purchase lost Market Board ownership."
+            : GetAutoRetainerConflict(allowSuppressedMultiMode: true, ownsTravel: false);
+
+    private static string? GetAutoRetainerConflict(bool allowSuppressedMultiMode, bool ownsTravel)
+    {
+        if (GatherBuddy.AutoRetainerIntegration?.Coordinator.YieldRequested == true)
+            return "Finish/recover the AutoRetainer handoff first.";
+        if (!IPCSubscriber.IsReady("AutoRetainer")) return null;
+
+        try
         {
-            if (Crafting.RetainerBellNavigator.CleanupPending) return "Wait for Vulcan bell movement to settle.";
-            if (GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true)
-                return "Finish Vulcan retainer interaction cleanup before Marketboard travel.";
-            if (GatherBuddy.AutoGather.Enabled || GatherBuddy.AutoGather.TaskManager.IsBusy)
-                return "Stop gathering/fishing and let queued GBR actions settle first.";
-            var ownsCraftingSession = _startingCraftingRequest
-                ? _startingCraftingSession != Guid.Empty
-                    && CraftingGatherBridge.IsAcquiringMaterialsFor(_startingCraftingSession)
-                : IsCraftingOwnedTravel
-                    && _craftingPurchaseOwner != Guid.Empty
-                    && CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner);
-            if (HasStandalonePurchase
-                && !(_startingCraftingRequest && _startingCraftingSession == _standalonePurchaseOwner)
-                && !(IsOwnedTravel && _craftingPurchaseOwner == _standalonePurchaseOwner))
-                return "A standalone Market Board purchase owns the board.";
-            if ((CraftingGatherBridge.AutoRetainerOwner != null && !ownsCraftingSession)
-                || (CraftingGatherBridge.HasAcquisitionOwnership && !ownsCraftingSession)
-                || CraftingGatherBridge.WaitingForGatherComplete || CraftingGatherBridge.RecipeToCraft != 0)
-                return "Stop the Vulcan queue/material acquisition first.";
-            if (CraftingGameInterop.CurrentState is not (CraftingGameInterop.CraftState.IdleNormal or CraftingGameInterop.CraftState.IdleBetween))
-                return "Finish or stop the current crafting operation first.";
-            if (GatherBuddy.VendorNavigator.IsActive || GatherBuddy.VendorPurchaseManager.IsRunning
-                || GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || GatherBuddy.VendorBuyListManager.IsBusy
-                || GatherBuddy.TransientVendorPurchases.Execution.IsBusy || GatherBuddy.CollectableManager.IsRunning)
-                return "Stop vendor/collectable automation and let its interaction settle first.";
-            if (GatherBuddy.AutoRetainerIntegration?.Coordinator.YieldRequested == true) return "Finish/recover the AutoRetainer handoff first.";
-            if (IPCSubscriber.IsReady("AutoRetainer"))
+            var busy = Dalamud.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.IsBusy");
+            var multi = Dalamud.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.GetMultiModeStatus");
+            if (!busy.HasFunction || !multi.HasFunction) return "Cannot verify AutoRetainer idle state.";
+            var multiMode = multi.InvokeFunc();
+            bool? suppressed = null;
+            if (multiMode && allowSuppressedMultiMode)
             {
-                var busy = Dalamud.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.IsBusy");
-                var multi = Dalamud.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.GetMultiModeStatus");
-                if (!busy.HasFunction || !multi.HasFunction) return "Cannot verify AutoRetainer idle state.";
-                var ownsTravel = Coordinator.BlocksAutomation;
-                var multiMode = multi.InvokeFunc();
-                var aggregateBusy = !ownsTravel && busy.InvokeFunc();
-                if (MarketTravelConflictPolicy.AutoRetainerBlocks(ownsTravel, multiMode, aggregateBusy))
-                    return "Stop AutoRetainer processing before manual Marketboard travel.";
+                var suppression = Dalamud.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.GetSuppressed");
+                if (suppression.HasFunction) suppressed = suppression.InvokeFunc();
             }
-            return null;
+            if (!MarketTravelConflictPolicy.AutoRetainerBlocks(ownsTravel, multiMode, !ownsTravel && busy.InvokeFunc(), suppressed))
+                return null;
+            if (!allowSuppressedMultiMode) return "Stop AutoRetainer processing before manual Marketboard travel.";
+            return multiMode && suppressed != true
+                ? "AutoRetainer MultiMode must be suppressed for a standalone Market Board order."
+                : "Wait for AutoRetainer processing to settle before the Market Board purchase.";
+        }
+        catch (Exception)
+        {
+            return "Cannot verify AutoRetainer idle or suppression state.";
         }
     }
 
@@ -276,7 +301,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             reason = "Finish the active purchase/travel or close the current seller results first.";
             return false;
         }
-        if (ConflictReason is { } conflict)
+        if (GetConflictReason(allowSuppressedMultiMode: true) is { } conflict)
         {
             reason = conflict;
             return false;
