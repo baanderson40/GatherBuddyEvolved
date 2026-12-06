@@ -7,6 +7,9 @@ using GatherBuddy.Plugin;
 using GatherBuddy.Time;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
 
 namespace GatherBuddy;
 
@@ -100,7 +103,7 @@ public partial class GatherBuddy
 
         _commands["/vvendor"] = new CommandInfo(OnVendor)
         {
-            HelpMessage = "Open the Vulcan Vendors tab. Use 'buylist' to open the Vendor Buy List window.",
+            HelpMessage = "Open Vulcan Vendors or use buylist, buy, status, or cancel.",
             ShowInHelp = true,
         };
 
@@ -350,13 +353,67 @@ public partial class GatherBuddy
 
     private void OnVendor(string command, string arguments)
     {
-        if (arguments.Trim().Equals("buylist", StringComparison.OrdinalIgnoreCase))
+        var input = arguments.Trim();
+        if (input.Equals("buylist", StringComparison.OrdinalIgnoreCase))
         {
             _vendorBuyListWindow?.Open();
             return;
         }
 
-        _vulcanWindow?.OpenToVendors();
+        if (input.Length == 0)
+        {
+            _vulcanWindow?.OpenToVendors();
+            return;
+        }
+        if (Ipc?.VendorPurchases is not { } orders)
+        {
+            Communicator.PrintError("Vendor purchase service is unavailable.");
+            return;
+        }
+        if (input.Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            Communicator.Print(orders.GetCommandStatus() ?? "No NPC vendor purchase has been started by command.");
+            return;
+        }
+        if (input.Equals("cancel", StringComparison.OrdinalIgnoreCase))
+        {
+            Communicator.Print(orders.CancelCommand()
+                ? "Vendor cancellation requested; waiting for any submitted purchase."
+                : "No command vendor purchase to cancel.");
+            return;
+        }
+        if (!MarketboardOrderCommand.TryTokenize(input, out var tokens) || tokens.Count != 4
+            || !tokens[0].Equals("buy", StringComparison.OrdinalIgnoreCase)
+            || !uint.TryParse(tokens[2], NumberStyles.None, CultureInfo.InvariantCulture, out var quantity)
+            || quantity is 0 or > int.MaxValue
+            || !ulong.TryParse(tokens[3], NumberStyles.None, CultureInfo.InvariantCulture, out var maximumGil) || maximumGil == 0)
+        {
+            Communicator.PrintError("/vvendor buy <item ID or \"exact item name\"> <quantity> <max gil>");
+            return;
+        }
+
+        var items = Dalamud.GameData.GetExcelSheet<Lumina.Excel.Sheets.Item>();
+        uint itemId;
+        if (!uint.TryParse(tokens[1], NumberStyles.None, CultureInfo.InvariantCulture, out itemId))
+        {
+            var matches = items?.Where(item => item.Name.ExtractText().Equals(tokens[1], StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray() ?? [];
+            if (matches.Length != 1)
+            {
+                Communicator.PrintError(matches.Length == 0 ? "No exact item name matched." : "Item name is ambiguous; use its ID.");
+                return;
+            }
+            itemId = matches[0].RowId;
+        }
+        if (itemId == 0 || items?.TryGetRow(itemId, out _) != true)
+        {
+            Communicator.PrintError("Item ID was not found.");
+            return;
+        }
+        using var reply = JsonDocument.Parse(orders.StartCommand(itemId, quantity, maximumGil));
+        if (reply.RootElement.GetProperty("accepted").GetBoolean())
+            Communicator.Print($"NPC vendor purchase queued, cap {maximumGil:N0} gil. Use /vvendor status or /vvendor cancel.");
+        else Communicator.PrintError(reply.RootElement.GetProperty("error").GetString() ?? "Vendor purchase rejected.");
     }
 
     private void OnVendorBuyList(string command, string arguments)

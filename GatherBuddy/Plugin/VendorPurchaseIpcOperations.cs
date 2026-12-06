@@ -9,8 +9,6 @@ namespace GatherBuddy.Plugin;
 
 internal sealed class VendorPurchaseIpcOperations : IDisposable
 {
-    private const int RequestVersion = 1;
-    private const int MaximumItemsPerRequest = 50;
     private const int MaximumRecentOperations = 128;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -20,16 +18,15 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
     private readonly Dictionary<RequestKey, Guid> _requests = [];
     private readonly Queue<Guid> _operationOrder = [];
     private Guid? _activeOperationId;
+    private Operation? _lastCommand;
     private bool _disposed;
 
     private readonly record struct RequestKey(string Caller, string RequestId);
-    private sealed record ItemRequest(uint ItemId, uint Quantity);
-    private sealed record ParsedRequest(string Caller, string RequestId, IReadOnlyList<ItemRequest> Items);
-
-    private sealed class Operation(Guid id, ParsedRequest request)
+    private sealed class Operation(Guid id, VendorPurchaseRequest request, bool fromCommand)
     {
         public Guid Id { get; } = id;
-        public ParsedRequest Request { get; } = request;
+        public VendorPurchaseRequest Request { get; } = request;
+        public bool FromCommand { get; } = fromCommand;
         public DateTime CreatedAt { get; } = DateTime.UtcNow;
         public string State { get; set; } = "Queued";
         public string? Message { get; set; }
@@ -51,19 +48,33 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
         _onCompleted = onCompleted;
     }
 
-    public string Start(string requestJson)
+    public string Start(string requestJson) => Start(requestJson, budgeted: false);
+    public string StartWithBudget(string requestJson) => Start(requestJson, budgeted: true);
+
+    private string Start(string requestJson, bool budgeted)
     {
-        if (!TryParseRequest(requestJson, out var request, out var error))
+        if (!VendorPurchaseRequest.TryParse(requestJson, budgeted, out var request, out var error))
             return JsonSerializer.Serialize(new { accepted = false, errorCode = "InvalidRequest", error }, JsonOptions);
 
+        return Enqueue(request!, fromCommand: false);
+    }
+
+    private string Enqueue(VendorPurchaseRequest request, bool fromCommand)
+    {
         lock (_gate)
         {
             if (_disposed)
                 return JsonSerializer.Serialize(new { accepted = false, errorCode = "Unavailable", error = "Vendor purchase IPC is shutting down." }, JsonOptions);
 
-            var key = new RequestKey(request!.Caller, request.RequestId);
+            var key = new RequestKey(request.Caller, request.RequestId);
             if (_requests.TryGetValue(key, out var existingId) && _operations.TryGetValue(existingId, out var existing))
+            {
+                if ((existing.Request.MaximumGil.HasValue || request.MaximumGil.HasValue)
+                    && (request.MaximumGil != existing.Request.MaximumGil || !request.Items.SequenceEqual(existing.Request.Items)))
+                    return JsonSerializer.Serialize(new { accepted = false, errorCode = "RequestConflict",
+                        error = "That request ID already identifies a different vendor purchase." }, JsonOptions);
                 return JsonSerializer.Serialize(new { accepted = true, duplicate = true, operationId = existing.Id, state = existing.State }, JsonOptions);
+            }
 
             PruneHistory();
             if (_operations.Count >= MaximumRecentOperations)
@@ -72,11 +83,36 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
                 return JsonSerializer.Serialize(new { accepted = false, errorCode = "Busy", error = "Another IPC vendor purchase request is active; requests are not queued." }, JsonOptions);
 
             var id = Guid.NewGuid();
-            var operation = new Operation(id, request);
+            var operation = new Operation(id, request, fromCommand);
             _operations.Add(id, operation);
             _requests[key] = id;
             _operationOrder.Enqueue(id);
+            if (fromCommand) _lastCommand = operation;
             return JsonSerializer.Serialize(new { accepted = true, duplicate = false, operationId = id, state = operation.State }, JsonOptions);
+        }
+    }
+
+    public string StartCommand(uint itemId, uint quantity, ulong maximumGil)
+        => Enqueue(new("GatherBuddyReborn:/vvendor", Guid.NewGuid().ToString(), [new(itemId, quantity)], maximumGil), fromCommand: true);
+
+    public string? GetCommandStatus()
+    {
+        lock (_gate)
+        {
+            if (_lastCommand is not { } operation) return null;
+            var count = operation.Acquired.Values.Sum(quantity => (long)quantity);
+            var gil = operation.TotalConfirmedGil?.ToString("N0") ?? (operation.IsTerminal ? "unverified" : "pending");
+            return $"Vendor [{operation.State}] {count:N0} confirmed; gil spent: {gil}. {operation.Message}";
+        }
+    }
+
+    public bool CancelCommand()
+    {
+        lock (_gate)
+        {
+            if (_lastCommand is not { IsTerminal: false } operation) return false;
+            operation.CancelRequested = true;
+            return true;
         }
     }
 
@@ -245,7 +281,7 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
             AllowedCurrencyItemIds = [],
             CurrencyReservesByItemId = [],
             MaximumSpendPerRunByCurrencyItemId = [],
-            MaximumGilSpendPerRun = null,
+            MaximumGilSpendPerRun = operation.Request.MaximumGil,
             GrandCompanySealReserve = 0,
         };
         var listSettings = new VendorPurchaseListSettings
@@ -266,6 +302,11 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
             new Dictionary<uint, AcquisitionInventory>(), balances,
             new AcquisitionCurrencyLedgerSnapshot(new Dictionary<uint, ulong>(), new Dictionary<uint, ulong>()));
         var plan = MaterialAcquisitionPlanner.Plan(input, trace);
+        if (!operation.Request.AcceptsPlan(plan))
+        {
+            CompleteWithoutExecution(operation, "Failed", "No complete NPC vendor purchase plan fits the gil cap and live balance.");
+            return;
+        }
         if (plan.Allocations.Count == 0)
         {
             var shortage = plan.Materials.SelectMany(material => material.Shortages).Select(shortage => shortage.Detail).FirstOrDefault();
@@ -285,6 +326,11 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
             targets[item.ItemId] = current + item.Quantity;
         }
 
+        if (operation.CancelRequested)
+        {
+            CompleteWithoutExecution(operation, "Cancelled", "Cancelled before vendor execution began.");
+            return;
+        }
         var start = GatherBuddy.TransientVendorPurchases.StartForIpc(operation.Id, policy, plan.Allocations, targets);
         if (start != TransientVendorStartResult.Started)
         {
@@ -358,7 +404,7 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
             operation.ResultAvailable = true;
             if (_activeOperationId == operation.Id) _activeOperationId = null;
         }
-        RaiseCompleted(operation.Id);
+        ReportCompletion(operation);
     }
 
     private void CompleteWithoutExecution(Operation operation, string state, string message)
@@ -381,12 +427,18 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
             }
             if (_activeOperationId == operation.Id) _activeOperationId = null;
         }
-        RaiseCompleted(operation.Id);
+        ReportCompletion(operation);
     }
 
-    private void RaiseCompleted(Guid operationId)
+    private void ReportCompletion(Operation operation)
     {
-        try { _onCompleted(JsonSerializer.Serialize(new { operationId }, JsonOptions)); }
+        try
+        {
+            if (operation.FromCommand)
+                Communicator.Print($"Vendor [{operation.State}] {operation.Message} Use /vvendor status for accounting.");
+            else
+                _onCompleted(JsonSerializer.Serialize(new { operationId = operation.Id }, JsonOptions));
+        }
         catch (Exception ex) { Dalamud.Log.Warning($"[VendorPurchaseIPC] Completion callback failed: {ex.Message}"); }
     }
 
@@ -403,63 +455,6 @@ internal sealed class VendorPurchaseIpcOperations : IDisposable
             cancelRequested = operation.CancelRequested,
             message = operation.Message,
         };
-
-    private bool TryParseRequest(string json, out ParsedRequest? request, out string error)
-    {
-        request = null;
-        error = "Request JSON is required.";
-        if (string.IsNullOrWhiteSpace(json) || json.Length > 32_768) return false;
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) { error = "Request must be a JSON object."; return false; }
-            var allowed = new HashSet<string>(StringComparer.Ordinal) { "version", "caller", "requestId", "currency", "items" };
-            var unknown = root.EnumerateObject().FirstOrDefault(property => !allowed.Contains(property.Name));
-            if (unknown.Name != null) { error = $"Unsupported request field '{unknown.Name}'. No budgets or other currencies are accepted."; return false; }
-
-            if (!root.TryGetProperty("version", out var version) || !version.TryGetInt32(out var versionValue) || versionValue != RequestVersion)
-            { error = $"Request version must be {RequestVersion}."; return false; }
-            if (!root.TryGetProperty("caller", out var callerElement) || callerElement.ValueKind != JsonValueKind.String)
-            { error = "Caller name is required."; return false; }
-            var caller = callerElement.GetString()?.Trim() ?? string.Empty;
-            if (caller.Length is < 1 or > 128 || caller.Any(char.IsControl)) { error = "Caller name must be 1–128 printable characters."; return false; }
-            if (!root.TryGetProperty("requestId", out var requestIdElement) || requestIdElement.ValueKind != JsonValueKind.String)
-            { error = "Caller requestId is required for idempotency."; return false; }
-            var requestId = requestIdElement.GetString()?.Trim() ?? string.Empty;
-            if (requestId.Length is < 1 or > 128 || requestId.Any(char.IsControl)) { error = "requestId must be 1–128 printable characters."; return false; }
-            if (root.TryGetProperty("currency", out var currencyElement)
-                && (currencyElement.ValueKind != JsonValueKind.String || !string.Equals(currencyElement.GetString(), "gil", StringComparison.OrdinalIgnoreCase)))
-            { error = "Only gil purchases are supported."; return false; }
-            if (!root.TryGetProperty("items", out var itemsElement) || itemsElement.ValueKind != JsonValueKind.Array)
-            { error = "Items array is required."; return false; }
-            var items = new List<ItemRequest>();
-            foreach (var element in itemsElement.EnumerateArray())
-            {
-                if (element.ValueKind != JsonValueKind.Object
-                    || !element.TryGetProperty("itemId", out var itemIdElement) || !itemIdElement.TryGetUInt32(out var itemId) || itemId == 0
-                    || !element.TryGetProperty("quantity", out var quantityElement) || !quantityElement.TryGetUInt32(out var quantity)
-                    || quantity == 0 || quantity > int.MaxValue)
-                { error = "Each item needs a nonzero itemId and quantity between 1 and 2147483647."; return false; }
-                if (element.EnumerateObject().Any(property => property.Name is not ("itemId" or "quantity")))
-                { error = "Item entries accept only itemId and quantity."; return false; }
-                items.Add(new(itemId, quantity));
-                if (items.Count > MaximumItemsPerRequest) { error = $"At most {MaximumItemsPerRequest} item rows are allowed."; return false; }
-            }
-            if (items.Count == 0) { error = "At least one item is required."; return false; }
-            if (items.Select(item => item.ItemId).Distinct().Count() != items.Count)
-            { error = "Duplicate item IDs are not allowed; combine quantities into one row."; return false; }
-
-            request = new(caller, requestId, items.AsReadOnly());
-            error = string.Empty;
-            return true;
-        }
-        catch (JsonException ex)
-        {
-            error = $"Malformed request JSON: {ex.Message}";
-            return false;
-        }
-    }
 
     private void PruneHistory()
     {

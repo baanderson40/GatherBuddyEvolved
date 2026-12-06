@@ -26,6 +26,7 @@
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardOrderRequest.cs" Link="Production/MarketboardOrderRequest.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardPurchaseSettings.cs" Link="Production/MarketboardPurchaseSettings.cs" />
     <Compile Include="../../GatherBuddy/Plugin/MarketboardOrderOperations.cs" Link="Production/MarketboardOrderOperations.cs" />
+    <Compile Include="../../GatherBuddy/Plugin/VendorPurchaseRequest.cs" Link="Production/VendorPurchaseRequest.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketLookupCoordinator.cs" Link="Production/MarketLookupCoordinator.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardShortagePlanner.cs" Link="Production/MarketboardShortagePlanner.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardOfferHistory.cs" Link="Production/MarketboardOfferHistory.cs" />

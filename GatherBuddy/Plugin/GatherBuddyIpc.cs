@@ -9,14 +9,14 @@ public sealed class GatherBuddyIpc : IDisposable
     public const int IpcVersion = 2;
 
     private readonly GatherBuddy _plugin;
-    private readonly VendorPurchaseIpcOperations _vendorPurchases;
+    internal VendorPurchaseIpcOperations VendorPurchases { get; }
     internal CraftingListIpcOperations CraftingLists { get; } = new();
     internal MarketboardOrderOperations MarketboardOrders { get; } = new(() => new MarketboardOrderPort());
 
     public GatherBuddyIpc(GatherBuddy plugin)
     {
         _plugin = plugin;
-        _vendorPurchases = new(payload => VendorPurchaseCompleted?.Invoke(payload));
+        VendorPurchases = new(payload => VendorPurchaseCompleted?.Invoke(payload));
         EzIPC.Init(this, GatherBuddy.InternalName);
         Debug.Assert(AutoGatherWaiting != null);
         Debug.Assert(AutoGatherEnabledChanged != null);
@@ -61,19 +61,23 @@ public sealed class GatherBuddyIpc : IDisposable
 
     [EzIPC("VendorPurchase.Start")]
     public string StartVendorPurchase(string requestJson)
-        => _vendorPurchases.Start(requestJson);
+        => VendorPurchases.Start(requestJson);
+
+    [EzIPC("VendorPurchase.StartWithBudget")]
+    public string StartBudgetedVendorPurchase(string requestJson)
+        => VendorPurchases.StartWithBudget(requestJson);
 
     [EzIPC("VendorPurchase.GetStatus")]
     public string GetVendorPurchaseStatus(string operationId)
-        => _vendorPurchases.GetStatus(operationId);
+        => VendorPurchases.GetStatus(operationId);
 
     [EzIPC("VendorPurchase.GetResult")]
     public string GetVendorPurchaseResult(string operationId)
-        => _vendorPurchases.GetResult(operationId);
+        => VendorPurchases.GetResult(operationId);
 
     [EzIPC("VendorPurchase.Cancel")]
     public string CancelVendorPurchase(string operationId)
-        => _vendorPurchases.Cancel(operationId);
+        => VendorPurchases.Cancel(operationId);
 
     [EzIPC("MarketboardPurchase.Version")]
     public int MarketboardPurchaseVersion() => MarketboardOrderOperations.Version;
@@ -92,7 +96,7 @@ public sealed class GatherBuddyIpc : IDisposable
 
     public void UpdateVendorPurchases()
     {
-        _vendorPurchases.Update();
+        VendorPurchases.Update();
         CraftingLists.Update();
     }
 
@@ -130,7 +134,7 @@ public sealed class GatherBuddyIpc : IDisposable
 
     public void Dispose()
     {
-        _vendorPurchases.Dispose();
+        VendorPurchases.Dispose();
         CraftingLists.Dispose();
         MarketboardOrders.Dispose();
         // EzIPC disposal is handled in GatherBuddy.cs Dispose method
