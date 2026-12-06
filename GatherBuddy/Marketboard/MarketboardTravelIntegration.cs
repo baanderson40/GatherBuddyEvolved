@@ -39,6 +39,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     private TimeSpan _purchaseReviewDeadline;
     private Guid _craftingPurchaseOwner;
     private Guid _craftingTravelRequestId;
+    private Guid _standalonePurchaseOwner;
+    private bool _standaloneReleasePending;
     private bool _startingCraftingRequest;
     private Guid _startingCraftingSession;
     private Guid _craftingCleanupSession;
@@ -54,10 +56,14 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     public MarketboardPurchaseCleanupState CraftingPurchaseCleanupState { get; private set; }
     public string CraftingPurchaseCleanupStatus { get; private set; } = string.Empty;
     public string PurchaseReviewStatus { get; private set; } = string.Empty;
-    public bool IsCraftingOwnedTravel => _craftingPurchaseOwner != Guid.Empty
+    private bool IsOwnedTravel => _craftingPurchaseOwner != Guid.Empty
         && _craftingTravelRequestId != Guid.Empty && _craftingTravelRequestId == Coordinator.RequestId
         && Coordinator.BlocksAutomation;
+    public bool IsCraftingOwnedTravel => _standalonePurchaseOwner == Guid.Empty && IsOwnedTravel;
+    internal bool HasStandalonePurchase => _standalonePurchaseOwner != Guid.Empty;
+    internal bool StandaloneBoardOpen => IsAddonVisible("ItemSearch");
     internal bool BlocksAutoRetainerHandoff => Coordinator.BlocksAutomation
+        || HasStandalonePurchase
         || _craftingCleanupSession != Guid.Empty && CraftingPurchaseCleanupState == MarketboardPurchaseCleanupState.Waiting
         || IsAddonVisible("ItemSearch") || IsAddonVisible("ItemSearchResult")
         || CraftingPurchaseCleanupState == MarketboardPurchaseCleanupState.Failed && IsAddonVisible("ItemDetail");
@@ -70,7 +76,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         { Communicator.PrintError("Wait for Vulcan bell movement to settle before starting automation."); return false; }
         if (GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true)
         { Communicator.PrintError("Wait for Vulcan retainer interaction cleanup before starting other automation."); return false; }
-        if (GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation != true) return true;
+        if (GatherBuddy.MarketboardTravel is not { } travel
+            || !travel.Coordinator.BlocksAutomation && !travel.HasStandalonePurchase) return true;
         Communicator.PrintError("Finish, stop follow-up, or recover Marketboard travel before starting automation.");
         return false;
     }
@@ -116,6 +123,10 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
                 : IsCraftingOwnedTravel
                     && _craftingPurchaseOwner != Guid.Empty
                     && CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner);
+            if (HasStandalonePurchase
+                && !(_startingCraftingRequest && _startingCraftingSession == _standalonePurchaseOwner)
+                && !(IsOwnedTravel && _craftingPurchaseOwner == _standalonePurchaseOwner))
+                return "A standalone Market Board purchase owns the board.";
             if ((CraftingGatherBridge.AutoRetainerOwner != null && !ownsCraftingSession)
                 || (CraftingGatherBridge.HasAcquisitionOwnership && !ownsCraftingSession)
                 || CraftingGatherBridge.WaitingForGatherComplete || CraftingGatherBridge.RecipeToCraft != 0)
@@ -253,7 +264,74 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     }
 
     public bool StartPurchaseReviewForCrafting(MarketTravelDestination destination, Guid session, out string reason)
-        => StartForCrafting(destination, session, returningHome: false, out reason);
+        => StartForOwnedPurchase(destination, session, returningHome: false, out reason);
+
+    internal bool TryClaimStandalonePurchase(Guid session, out string reason)
+    {
+        if (session == Guid.Empty || _craftingPurchaseOwner != Guid.Empty || HasStandalonePurchase
+            || Coordinator.BlocksAutomation || _purchaseReviewPending || _purchaseReviewReady
+            || _refreshingRejectedListing || IsSellerResultsOpen())
+        {
+            reason = "Finish the active purchase/travel or close the current seller results first.";
+            return false;
+        }
+        if (ConflictReason is { } conflict)
+        {
+            reason = conflict;
+            return false;
+        }
+        if (Observe() is not { Ready: true, Busy: false })
+        {
+            reason = "Wait for the player to be ready and for Lifestream to be idle.";
+            return false;
+        }
+
+        _standalonePurchaseOwner = session;
+        reason = string.Empty;
+        return true;
+    }
+
+    internal bool StartPurchaseReviewForStandalone(MarketTravelDestination destination, Guid session, out string reason)
+    {
+        if (session == Guid.Empty || _standalonePurchaseOwner != session)
+        {
+            reason = "Standalone purchase lost Market Board ownership.";
+            return false;
+        }
+        return StartForOwnedPurchase(destination, session, returningHome: false, out reason);
+    }
+
+    internal bool OwnsPurchaseBoard(Guid session)
+        => session != Guid.Empty && _craftingPurchaseOwner == session && _craftingTravelRequestId == Coordinator.RequestId;
+
+    internal void StopStandalonePurchaseFollowup(Guid session)
+    {
+        if (_standalonePurchaseOwner == session) StopOwnedPurchaseFollowup(session);
+    }
+
+    internal void StopOwnedPurchaseFollowup(Guid session)
+    {
+        if (!OwnsPurchaseBoard(session)) return;
+        if (_purchaseReviewPending || _purchaseReviewReady)
+            FailPurchaseReview("Market Board purchase cancelled before seller review.", reportToOwner: true);
+        if (Coordinator.BlocksAutomation && Coordinator.State != MarketTravelState.Failed)
+            StopFollowup();
+    }
+
+    internal void ReleaseStandalonePurchase(Guid session)
+    {
+        if (_standalonePurchaseOwner != session || session == Guid.Empty) return;
+        if (_purchaseReviewPending || _purchaseReviewReady)
+            FailPurchaseReview("Standalone purchase ended before seller review.");
+        ReleaseCraftingPurchaseOwner(session, stopTravel: false);
+        // A failed Lifestream trip retains its movement lock until manual recovery.
+        // Update releases the order's lease after that trip settles.
+        if (!Coordinator.BlocksAutomation) _standalonePurchaseOwner = Guid.Empty;
+        else _standaloneReleasePending = true;
+    }
+
+    private bool IsPurchaseSessionActive(Guid session)
+        => session != Guid.Empty && (_standalonePurchaseOwner == session || CraftingGatherBridge.IsAcquiringMaterialsFor(session));
 
     public bool StartReturnHomeForCrafting(uint homeWorld, Guid session, out string reason)
     {
@@ -263,20 +341,21 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             reason = "Could not resolve the character's home world.";
             return false;
         }
-        return StartForCrafting(new(homeWorld, world.Name.ExtractText(), dc, 0, string.Empty, false),
+        return StartForOwnedPurchase(new(homeWorld, world.Name.ExtractText(), dc, 0, string.Empty, false),
             session, returningHome: true, out reason);
     }
 
-    private bool StartForCrafting(MarketTravelDestination destination, Guid session, bool returningHome, out string reason)
+    private bool StartForOwnedPurchase(MarketTravelDestination destination, Guid session, bool returningHome, out string reason)
     {
         if (session == Guid.Empty)
         {
-            reason = "Crafting Market Board purchase has no owning session.";
+            reason = "Market Board purchase has no owning session.";
             return false;
         }
-        if (_craftingPurchaseOwner != Guid.Empty && _craftingPurchaseOwner != session)
+        if (HasStandalonePurchase && _standalonePurchaseOwner != session
+            || _craftingPurchaseOwner != Guid.Empty && _craftingPurchaseOwner != session)
         {
-            reason = "Another crafting session owns Market Board purchasing.";
+            reason = "Another session owns Market Board purchasing.";
             return false;
         }
 
@@ -479,7 +558,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     {
         offers = null;
         if (!_refreshingRejectedListing || _craftingTravelRequestId != Coordinator.RequestId
-            || !CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner)
+            || !IsPurchaseSessionActive(_craftingPurchaseOwner)
             || Coordinator.Destination is not { } destination
             || Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId != destination.WorldId
             || !IsAddonVisible("ItemSearch"))
@@ -555,14 +634,19 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     {
         if (_disposed) return;
         Coordinator.Tick(_clock.Elapsed);
+        if (_standaloneReleasePending && !Coordinator.BlocksAutomation)
+        {
+            _standaloneReleasePending = false;
+            ReleaseStandalonePurchase(_standalonePurchaseOwner);
+        }
         if (_craftingPurchaseOwner != Guid.Empty && _craftingCleanupSession == Guid.Empty
-            && !Coordinator.BlocksAutomation && !CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner))
+            && !Coordinator.BlocksAutomation && !IsPurchaseSessionActive(_craftingPurchaseOwner))
             ReleaseCraftingPurchaseOwner(_craftingPurchaseOwner, stopTravel: false);
         try
         {
             TickPurchaseReview();
             if (_craftingCleanupSession != Guid.Empty
-                && !CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingCleanupSession))
+                && !IsPurchaseSessionActive(_craftingCleanupSession))
             {
                 var cleanup = TickCraftingPurchaseCleanup(_craftingCleanupSession, out var status);
                 if (cleanup is MarketboardPurchaseCleanupState.Complete or MarketboardPurchaseCleanupState.Failed)
@@ -944,9 +1028,9 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         return texts;
     }
 
-    private void FailPurchaseReview(string message)
+    private void FailPurchaseReview(string message, bool reportToOwner = false)
     {
-        var wasPending = _purchaseReviewPending;
+        var wasPending = _purchaseReviewPending || _purchaseReviewReady;
         _purchaseReviewPending = false;
         _purchaseReviewReady = false;
         StopSellerResultsObservation();
@@ -954,8 +1038,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Failed safely: {message}");
         if (wasPending && _craftingPurchaseOwner != Guid.Empty
             && _craftingTravelRequestId == _purchaseReviewRequestId
-            && Coordinator.State == MarketTravelState.Complete
-            && GatherBuddy.VulcanWindow?.ReportCraftingMarketboardReviewFailure(message) == true)
+            && (reportToOwner || Coordinator.State == MarketTravelState.Complete || HasStandalonePurchase)
+            && GatherBuddy.VulcanWindow?.ReportOwnedMarketboardReviewFailure(message) == true)
             return;
         Communicator.PrintError(message);
     }

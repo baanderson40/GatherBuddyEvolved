@@ -24,6 +24,7 @@ internal sealed partial class MarketboardPurchaseCapture
         ImGui.TextWrapped("Open seller results manually. Start capture, then scroll by hand or use the button below. No offer is selected.");
         var canScroll = !_armed && !_guidedTravelTrace && !_manualListingCapture
             && !CraftingGatherBridge.IsAcquiringMaterials
+            && GatherBuddy.MarketboardTravel?.HasStandalonePurchase != true
             && GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation != true;
         if (_sellerListCapture)
         {

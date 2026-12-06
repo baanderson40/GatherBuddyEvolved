@@ -342,6 +342,7 @@ public partial class GatherBuddy : IDalamudPlugin
         try
         {
             RetainerBellNavigator.TickCleanup();
+            Ipc?.MarketboardOrders.Update(PrintMarketboardOrder);
             MarketboardTravel?.Update();
             VulcanWindow?.ArmPendingMarketboardPurchaseReview();
             if (MarketboardTravel?.Coordinator.BlocksAutomation == true)
@@ -354,7 +355,7 @@ public partial class GatherBuddy : IDalamudPlugin
                 return;
             }
             AutoRetainerIntegration?.Update();
-            if (AutoRetainerIntegration?.Coordinator.BlocksAutomation == true)
+            if (AutoRetainerIntegration?.Coordinator.BlocksAutomation == true || MarketboardTravel?.HasStandalonePurchase == true)
                 return;
             if (!SeFunctions.TeleportData.TryGetCosts(out _)) return;
             CraftingGameInterop.Update();

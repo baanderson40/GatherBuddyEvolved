@@ -109,7 +109,7 @@ public static class MarketboardShortagePlanner
 
     internal static bool TryPlanRoute(uint shortage, bool isHq, ulong budget, IEnumerable<MarketListing> offers,
         string? currentWorld, string? homeWorld, bool boardOpen, int fewerStopsPremium, string? liveReplacementWorld,
-        int stayPremium, out MarketboardRoute? selected, out string comparison)
+        int stayPremium, out MarketboardRoute? selected, out string comparison, bool listingCostOnly = false)
     {
         selected = null;
         comparison = "No covering Market Board route within the purchase budget.";
@@ -175,7 +175,8 @@ public static class MarketboardShortagePlanner
             {
                 var state = pair.Key;
                 var returnHome = !string.IsNullOrEmpty(homeWorld) && !state.CanFinishAtHome && state.VisitsAway;
-                var total = (decimal)pair.Value.Cost + (ulong)state.BoardTrips * MarketboardRoute.EstimatedBoardTripGil;
+                var total = (decimal)pair.Value.Cost
+                    + (listingCostOnly ? 0 : (ulong)state.BoardTrips * MarketboardRoute.EstimatedBoardTripGil);
                 return (State: state, Node: pair.Value, ReturnHome: returnHome, Total: total,
                     Stops: state.BoardTrips + (returnHome ? 1 : 0));
             })

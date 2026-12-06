@@ -132,10 +132,10 @@ public sealed class MarketboardService : IDisposable
         if (scope != null) _lookups.Request(item, scope);
     }
 
-    public void Request(uint itemId, MarketScope scope, bool force = false, bool failedOnly = false)
+    public void Request(uint itemId, MarketScope scope, bool force = false, bool failedOnly = false, bool remember = true)
     {
         if (_disposed || GetItem(itemId) is not { } item) return;
-        Remember(item);
+        if (remember) Remember(item);
         _lookups.Request(item, scope, force, failedOnly);
     }
 

@@ -40,7 +40,11 @@ public sealed class MarketboardPreferences
 public sealed record MarketCatalogItem(uint ItemId, string Name, uint IconId, bool CanBeHq);
 public sealed record MarketWorld(uint Id, string Name);
 public sealed record MarketHome(uint WorldId, string DataCenter, IReadOnlyList<MarketWorld> Worlds);
-public sealed record MarketTarget(string ApiScope, string Name, string DataCenter, bool IsWorld = false);
+public sealed record MarketTarget(string ApiScope, string Name, string DataCenter, bool IsWorld = false)
+{
+    internal int ListingLimit { get; init; } = 20;
+    internal bool? HqFilter { get; init; }
+}
 public sealed record MarketScope(string Id, string Label, IReadOnlyList<MarketTarget> Targets)
 {
     public const string CrossDcId = "cross-dc:NA";

@@ -250,7 +250,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         if (_marketboardAttemptActive)
         {
             var window = GatherBuddy.VulcanWindow;
-            if (window?.TryTakeCraftingMarketboardPurchase(_marketboardOperationId, out var attempt) == true)
+            if (window?.TryTakeOwnedMarketboardPurchase(_marketboardOperationId, out var attempt) == true)
             {
                 _marketboardAttemptActive = false;
                 if (!attempt.Certain)
@@ -304,7 +304,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             }
             else
             {
-                _marketboardStatus = window?.CraftingMarketboardPurchaseStatus(_marketboardOperationId)
+                _marketboardStatus = window?.OwnedMarketboardPurchaseStatus(_marketboardOperationId)
                     ?? GatherBuddy.MarketboardTravel?.PurchaseReviewStatus
                     ?? "Waiting for the authorized Market Board purchase.";
                 return GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true

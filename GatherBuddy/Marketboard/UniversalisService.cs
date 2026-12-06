@@ -27,15 +27,16 @@ public sealed class UniversalisService : IMarketDataSource, IDisposable
 
     public async Task<MarketItemData> FetchAsync(MarketCatalogItem item, MarketTarget target, CancellationToken cancellationToken)
     {
-        // Fetch each quality independently so cheap NQ stacks cannot crowd HQ out.
-        var nq = await FetchQuality(item.ItemId, target, item.CanBeHq ? false : null, cancellationToken).ConfigureAwait(false);
-        var hq = item.CanBeHq
+        // Fetch each requested quality independently so cheap NQ stacks cannot crowd HQ out.
+        var singleQuality = target.HqFilter;
+        var first = await FetchQuality(item.ItemId, target, item.CanBeHq ? singleQuality ?? false : null, cancellationToken).ConfigureAwait(false);
+        var second = item.CanBeHq && singleQuality == null
             ? await FetchQuality(item.ItemId, target, true, cancellationToken).ConfigureAwait(false) : null;
         return new MarketItemData
         {
             ItemId = item.ItemId, ItemName = item.Name, IconId = item.IconId,
-            Listings = nq.Listings.Concat(hq?.Listings ?? Enumerable.Empty<MarketListing>()).ToList(),
-            SourceUpdatedAt = Latest(nq.SourceUpdatedAt, hq?.SourceUpdatedAt),
+            Listings = first.Listings.Concat(second?.Listings ?? Enumerable.Empty<MarketListing>()).ToList(),
+            SourceUpdatedAt = Latest(first.SourceUpdatedAt, second?.SourceUpdatedAt),
         };
     }
 
@@ -45,7 +46,7 @@ public sealed class UniversalisService : IMarketDataSource, IDisposable
     private async Task<MarketItemData> FetchQuality(uint itemId, MarketTarget target, bool? hq, CancellationToken ct)
     {
         var quality = hq.HasValue ? $"&hq={(hq.Value ? 1 : 0)}" : string.Empty;
-        var url = $"https://universalis.app/api/v2/{Uri.EscapeDataString(target.ApiScope)}/{itemId}?listings=20&entries=0{quality}";
+        var url = $"https://universalis.app/api/v2/{Uri.EscapeDataString(target.ApiScope)}/{itemId}?listings={target.ListingLimit}&entries=0{quality}";
         for (var attempt = 0; ; attempt++)
         {
             if (attempt > 0) await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct).ConfigureAwait(false);

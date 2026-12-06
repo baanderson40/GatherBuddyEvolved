@@ -350,6 +350,26 @@ public class MarketboardTests
     }
 
     [Fact]
+    public async Task StandaloneLookupRequestsOnlyTheSelectedQualityWithMoreListings()
+    {
+        var queries = new List<string>();
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            queries.Add(request.RequestUri!.Query);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"itemID":43,"listings":[]}"""),
+            });
+        }));
+        using var api = new UniversalisService(http);
+        await api.FetchAsync(Item with { CanBeHq = true }, World.Targets[0] with { ListingLimit = 100, HqFilter = true },
+            CancellationToken.None);
+        var query = Assert.Single(queries);
+        Assert.Contains("listings=100", query);
+        Assert.EndsWith("&hq=1", query);
+    }
+
+    [Fact]
     public async Task Http404IsErrorNotEmptyListingSuccess()
     {
         using var http = new HttpClient(new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))));

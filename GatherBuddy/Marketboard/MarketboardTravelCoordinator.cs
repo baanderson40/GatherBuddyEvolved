@@ -19,6 +19,7 @@ public sealed record MarketboardPurchaseAuthorization(uint Quantity, uint Maximu
     ulong? MaximumStackTotal = null)
 {
     internal Func<bool>? CanSubmit { get; init; }
+    internal string? SubmissionRefusedReason { get; init; }
     internal IReadOnlySet<ulong>? UnavailableListingIds { get; init; }
     public bool Matches(uint quantity, uint unitPrice, uint tax)
         => quantity == Quantity && (MaximumStackTotal is { } total

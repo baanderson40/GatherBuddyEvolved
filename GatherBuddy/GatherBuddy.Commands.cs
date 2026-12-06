@@ -2,6 +2,7 @@ using Dalamud.Game.Command;
 using Dalamud.Game.Text.SeStringHandling;
 using GatherBuddy.Crafting;
 using GatherBuddy.Enums;
+using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
 using GatherBuddy.Time;
 using System;
@@ -111,7 +112,7 @@ public partial class GatherBuddy
 
         _commands["/vulcanmb"] = new CommandInfo(OnVulcanMarketboard)
         {
-            HelpMessage = "Open the Vulcan Marketboard tab.",
+            HelpMessage = "Open the Vulcan Marketboard tab, or use buy, status, or cancel.",
             ShowInHelp = true,
         };
 
@@ -346,7 +347,51 @@ public partial class GatherBuddy
         => _vendorBuyListWindow?.Open();
 
     private void OnVulcanMarketboard(string command, string arguments)
-        => _vulcanWindow?.OpenToMarketboard();
+    {
+        var input = arguments.Trim();
+        if (input.Length == 0)
+        {
+            _vulcanWindow?.OpenToMarketboard();
+            return;
+        }
+        if (Ipc?.MarketboardOrders is not { } orders)
+        {
+            Communicator.PrintError("Market Board purchase service is unavailable.");
+            return;
+        }
+        if (input.Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            if (orders.CommandStatus() is { } status) PrintMarketboardOrder(status);
+            else Communicator.Print("No Market Board purchase has been started by command.");
+            return;
+        }
+        if (input.Equals("cancel", StringComparison.OrdinalIgnoreCase))
+        {
+            Communicator.Print(orders.CancelCommand()
+                ? "Market Board cancellation requested; any submitted stack will be reconciled."
+                : "No command Market Board purchase to cancel.");
+            return;
+        }
+        if (!MarketboardOrderCommand.TryParseBuy(input, out var request))
+        {
+            Communicator.PrintError(MarketboardOrderCommand.Usage);
+            return;
+        }
+        if (!orders.StartCommand(request!, out var reason)) Communicator.PrintError(reason);
+        else Communicator.Print("Market Board purchase queued. Use /vmb status or /vmb cancel.");
+    }
+
+    private static void PrintMarketboardOrder(MarketboardOrderView status)
+    {
+        var message = $"Market Board [{status.Outcome?.ToString() ?? status.Phase.ToString()}]: {status.Message} "
+            + $"Confirmed {status.ConfirmedQuantity:N0}/{status.RequestedQuantity:N0} for {status.ConfirmedGil:N0} gil "
+            + $"(cap {status.EffectiveMaximumGil:N0}).";
+        if (status.Outcome is MarketboardOrderOutcome.Failed or MarketboardOrderOutcome.Uncertain
+            or MarketboardOrderOutcome.PartiallyFulfilled || status.CleanupSucceeded == false)
+            Communicator.PrintError(message);
+        else
+            Communicator.Print(message);
+    }
 
     private void OnCollectablesWindow(string command, string arguments)
         => CollectablesWindow?.Open();

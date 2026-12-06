@@ -56,6 +56,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     private int _maxOneShotSpend;
     private bool _approveOneShot;
     private bool _oneShotSubmitted;
+    private bool _nativePurchaseSent;
     private MarketboardPurchaseAuthorization? _automaticPurchaseAuthorization;
     private bool _requestMatchesSelected = true;
     private uint _requiredItemId;
@@ -95,6 +96,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     }
 
     public string Status => _status;
+    internal bool Available => !_armed && !_manualListingCapture && !_guidedTravelTrace;
     public Guid GuidedPurchaseOperationId => _guidedPurchaseOperationId;
 
     public string? ActivePurchaseStatus(Guid operationId)
@@ -122,16 +124,22 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         DrawFastItemSearchSelectTest();
         DrawSellerListCapture();
         DrawOneShotApproval();
-        if (_armed)
+        if (GatherBuddy.MarketboardTravel?.HasStandalonePurchase == true)
+        {
+            ImGui.TextDisabled("Purchase capture is owned by the active command or IPC request.");
+        }
+        else if (_armed)
         {
             if (ImGui.Button("Stop capture"))
             {
-                Add(_requestSeen
+                var uncertain = _requestSeen || _nativePurchaseSent;
+                Add(uncertain
                     ? "Capture stopped. Submitted purchase outcome may be unverified."
                     : "Capture stopped; no purchase request observed.");
-                _armed = false;
-                StopObserving();
-                _status = _requestSeen ? "Stopped; outcome unverified" : "Stopped; no request observed";
+                _status = uncertain ? "Stopped; outcome unverified" : "Stopped; no request observed";
+                if (_automaticPurchaseAuthorization != null)
+                    RecordGuidedPurchaseAttempt(false, !uncertain, _selectedItemId, 0, 0, _status);
+                EndCapture();
             }
         }
         else if (_manualListingCapture)
@@ -147,7 +155,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         else if (_guidedTravelTrace)
         {
             if (ImGui.Button("Stop guided travel trace"))
-                StopGuidedTravelTrace("Guided travel trace stopped manually.");
+                ReportGuidedReviewFailure("Guided travel trace stopped manually.");
         }
         else
         {
@@ -186,6 +194,8 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     {
         if (GatherBuddy.MarketboardTravel is not { } travel || !travel.TryTakePurchaseReview(out var destination))
             return;
+        // A cancelled or timed-out authorization must never arm a late review.
+        if (!_guidedTravelTrace) return;
 
         if (ArmGuidedReview(destination, out var checkingAlternatives))
             Communicator.Print("Authorized stack found; checking exact quantity, price ceiling, gil, and receipt.");
@@ -203,7 +213,11 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
             _guidedTravelTrace = false;
             StopObserving();
         }
-        if (!ArmCapture(destination.ItemId, destination.WorldId, destination.IsHq, preserveTrace)) return false;
+        if (!ArmCapture(destination.ItemId, destination.WorldId, destination.IsHq, preserveTrace))
+        {
+            if (preserveTrace) RecordGuidedPurchaseAttempt(false, true, destination.ItemId, 0, 0, _status);
+            return false;
+        }
         _requiredItemName = destination.ItemName;
         _automaticPurchaseAuthorization = destination.PurchaseAuthorization;
         try
@@ -261,6 +275,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         _capturedPrompt = string.Empty;
         _approveOneShot = false;
         _oneShotSubmitted = false;
+        _nativePurchaseSent = false;
         _automaticPurchaseAuthorization = null;
         _requestMatchesSelected = true;
         _maxOneShotSpend = 0;
@@ -295,7 +310,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
             if (contentId != 0 && contentId != _guidedContentId)
             {
                 Add($"Different character logged in during guided travel trace; expected content={_guidedContentId}, observed={contentId}.");
-                StopGuidedTravelTrace(null);
+                ReportGuidedReviewFailure("A different character logged in before purchase review.");
                 _status = "Guided travel trace ended (character changed)";
                 return;
             }
@@ -307,8 +322,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
                 _guidedAwaitingPlayer = true;
                 if (now > _deadline)
                 {
-                    Add("Guided travel trace reached its five-minute limit.");
-                    StopGuidedTravelTrace(null);
+                    ReportGuidedReviewFailure("Guided travel trace reached its deadline.");
                     _status = "Guided travel trace timed out";
                 }
                 return;
@@ -340,8 +354,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 
             if (now > _deadline)
             {
-                Add("Guided travel trace reached its five-minute limit.");
-                StopGuidedTravelTrace(null);
+                ReportGuidedReviewFailure("Guided travel trace reached its deadline.");
                 _status = "Guided travel trace timed out";
                 return;
             }
@@ -372,14 +385,14 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         if (Dalamud.PlayerState.ContentId != _contentId || Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId != _worldId)
         {
             Add("Character/world changed; capture ended.");
-            _status = _requestSeen ? "Context changed; outcome unverified" : "Context changed";
-            if (_requestSeen && _automaticPurchaseAuthorization != null)
-                RecordGuidedPurchaseAttempt(false, false, _requestedItemId, 0, 0, _status);
+            _status = _requestSeen || _nativePurchaseSent ? "Context changed; outcome unverified" : "Context changed";
+            if (_automaticPurchaseAuthorization != null)
+                RecordGuidedPurchaseAttempt(false, !_requestSeen && !_nativePurchaseSent, _selectedItemId, 0, 0, _status);
             EndCapture();
             return;
         }
 
-        if (!IsMarketBoardOpen() && !_requestSeen)
+        if (!IsMarketBoardOpen() && !_requestSeen && !_nativePurchaseSent)
         {
             Add("Market Board closed before an observed purchase request.");
             _status = _sawPurchaseUi ? "Closed without observed submission" : "Board closed; no request observed";
@@ -413,10 +426,10 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
             }
             else
             {
-                Add(_requestSeen ? "Settlement timeout; outcome uncertain." : "Capture timed out.");
-                _status = _requestSeen ? "Uncertain (timeout)" : "Timed out";
+                Add(_nativePurchaseSent || _requestSeen ? "Settlement timeout; outcome uncertain." : "Capture timed out.");
+                _status = _nativePurchaseSent || _requestSeen ? "Uncertain (timeout)" : "Timed out";
                 if (_automaticPurchaseAuthorization != null)
-                    RecordGuidedPurchaseAttempt(false, !_requestSeen, _selectedItemId, 0, 0, _status);
+                    RecordGuidedPurchaseAttempt(false, !_nativePurchaseSent && !_requestSeen, _selectedItemId, 0, 0, _status);
                 EndCapture();
             }
         }
@@ -558,7 +571,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
                 $", gil cap={purchase.GilCap?.ToString() ?? "available balance"}");
         _guidedNextSnapshotAt = _clock.Elapsed.TotalSeconds;
         _guidedAwaitingPlayer = false;
-        _deadline = _clock.Elapsed.TotalSeconds + 300;
+        _deadline = _clock.Elapsed.TotalSeconds + (GatherBuddy.MarketboardTravel?.HasStandalonePurchase == true ? 1320 : 300);
         _guidedTravelTrace = true;
         _status = purchase == null
             ? "Guided travel diagnostic active; no purchase authorization."
@@ -635,7 +648,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         var rowText = renderer == null ? "<renderer unavailable>" : string.Join("|", ReadRendererText(renderer));
         ImGui.TextDisabled($"Selected row {_debugFastSearchRow}/{count - 1}: {rowText}");
 
-        using (ImRaii.Disabled(_armed || _guidedTravelTrace))
+        using (ImRaii.Disabled(_armed || _guidedTravelTrace || GatherBuddy.MarketboardTravel?.HasStandalonePurchase == true))
         {
             if (ImGui.Button("Fire ItemSearch callback (5, row)"))
                 TryFireFastSearchRowCallback(_debugFastSearchRow);
@@ -1212,17 +1225,21 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 
         if (automatic && _automaticPurchaseAuthorization!.CanSubmit?.Invoke() == false)
         {
-            reason = "Timed-node fallback is no longer eligible; leaving the material to gathering.";
+            reason = _automaticPurchaseAuthorization.SubmissionRefusedReason
+                ?? "Timed-node fallback is no longer eligible; leaving the material to gathering.";
             return false;
         }
 
         _baselineGil = currentGil;
         _baselineItemCount = currentItems;
         _oneShotSubmitted = true;
+        _nativePurchaseSent = true;
+        _deadline = _clock.Elapsed.TotalSeconds + 30;
         Add($"{(automatic ? "Travel-and-purchase authorization" : "One-shot approval")}; " +
             $"sending native OK for item={live.ItemId}, listing={live.ListingId}, qty={live.Quantity}, total={cost}.");
         _status = "One-shot submitted; awaiting purchase request and receipt";
-        NativeCallback.Fire((AtkUnitBase*)confirm, true, 0);
+        try { NativeCallback.Fire((AtkUnitBase*)confirm, true, 0); }
+        catch (Exception ex) { Add($"Native OK callback returned an error; waiting for settlement: {ex.GetBaseException().Message}"); }
         return true;
     }
 

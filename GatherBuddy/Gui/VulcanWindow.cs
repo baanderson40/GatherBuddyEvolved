@@ -365,6 +365,12 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
 
     internal bool StartCraftingMarketboardPurchase(MarketTravelDestination destination, Guid session,
         out Guid operationId, out string reason)
+        => StartOwnedMarketboardPurchase(destination, session, standalone: false, out operationId, out reason);
+
+    internal bool MarketboardCaptureAvailable => _marketboardPurchaseCapture.Available;
+
+    internal bool StartOwnedMarketboardPurchase(MarketTravelDestination destination, Guid session, bool standalone,
+        out Guid operationId, out string reason)
     {
         operationId = Guid.Empty;
         if (GatherBuddy.MarketboardTravel is not { } travel)
@@ -378,20 +384,23 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
             return false;
         }
         operationId = _marketboardPurchaseCapture.GuidedPurchaseOperationId;
-        if (travel.StartPurchaseReviewForCrafting(destination, session, out reason)) return true;
-        _marketboardPurchaseCapture.StopGuidedTravelTrace("Crafting purchase travel rejected: " + reason);
+        if (standalone
+                ? travel.StartPurchaseReviewForStandalone(destination, session, out reason)
+                : travel.StartPurchaseReviewForCrafting(destination, session, out reason))
+            return true;
+        _marketboardPurchaseCapture.StopGuidedTravelTrace("Purchase travel rejected: " + reason);
         return false;
     }
 
-    internal bool TryTakeCraftingMarketboardPurchase(Guid operationId, out MarketboardPurchaseAttempt attempt)
+    internal bool TryTakeOwnedMarketboardPurchase(Guid operationId, out MarketboardPurchaseAttempt attempt)
         => _marketboardPurchaseCapture.TryTakeGuidedPurchaseAttempt(operationId, out attempt);
 
-    internal string? CraftingMarketboardPurchaseStatus(Guid operationId)
+    internal string? OwnedMarketboardPurchaseStatus(Guid operationId)
         => _marketboardPurchaseCapture.ActivePurchaseStatus(operationId);
 
     internal ulong LastSettledCraftingMarketboardListingId => _marketboardPurchaseCapture.LastSettledCraftingListingId;
 
-    internal bool ReportCraftingMarketboardReviewFailure(string reason)
+    internal bool ReportOwnedMarketboardReviewFailure(string reason)
         => _marketboardPurchaseCapture.ReportGuidedReviewFailure(reason);
 
     protected override float TopAppBarTrailingWidth

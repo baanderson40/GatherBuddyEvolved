@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using GatherBuddy.Marketboard;
 
 namespace GatherBuddy.Plugin;
 
@@ -10,6 +11,7 @@ public sealed class GatherBuddyIpc : IDisposable
     private readonly GatherBuddy _plugin;
     private readonly VendorPurchaseIpcOperations _vendorPurchases;
     private readonly CraftingListIpcOperations _craftingLists = new();
+    internal MarketboardOrderOperations MarketboardOrders { get; } = new(() => new MarketboardOrderPort());
 
     public GatherBuddyIpc(GatherBuddy plugin)
     {
@@ -58,6 +60,21 @@ public sealed class GatherBuddyIpc : IDisposable
     public string CancelVendorPurchase(string operationId)
         => _vendorPurchases.Cancel(operationId);
 
+    [EzIPC("MarketboardPurchase.Version")]
+    public int MarketboardPurchaseVersion() => MarketboardOrderOperations.Version;
+
+    [EzIPC("MarketboardPurchase.Start")]
+    public string StartMarketboardPurchase(string requestJson) => MarketboardOrders.Start(requestJson);
+
+    [EzIPC("MarketboardPurchase.GetStatus")]
+    public string GetMarketboardPurchaseStatus(string operationId) => MarketboardOrders.GetStatus(operationId);
+
+    [EzIPC("MarketboardPurchase.GetResult")]
+    public string GetMarketboardPurchaseResult(string operationId) => MarketboardOrders.GetResult(operationId);
+
+    [EzIPC("MarketboardPurchase.Cancel")]
+    public string CancelMarketboardPurchase(string operationId) => MarketboardOrders.Cancel(operationId);
+
     public void UpdateVendorPurchases()
     {
         _vendorPurchases.Update();
@@ -100,6 +117,7 @@ public sealed class GatherBuddyIpc : IDisposable
     {
         _vendorPurchases.Dispose();
         _craftingLists.Dispose();
+        MarketboardOrders.Dispose();
         // EzIPC disposal is handled in GatherBuddy.cs Dispose method
     }
 }
