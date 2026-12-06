@@ -220,14 +220,14 @@ Standard and frozen Raphael routes remain comparison-only and unchanged. Three
 original cases still miss target; no optimality or statistical success claim.
 
 The subsequent measured three-way comparison in
-`adaptive-three-way-comparison.md` separates unseeded search from fresh Raphael
+[Three-way comparison](adaptive-three-way-comparison.md) separates unseeded search from fresh Raphael
 and Raphael-seeded Adaptive. Fresh solves supply macros for all three remaining
 cases, including full-quality Tacos after18.2s. Seeded Adaptive matches their
 quality/routes in deterministic Normal-only replay. This is test/report work,
 not live Raphael-seed startup wiring or a change to the unseeded corpus results.
 
 The later seeded-native trace and completed bounds/allowance experiments are in
-`adaptive-seeded-search-budget.md`. Progress-distance lower bounds now supplement
+[Seeded search budget](adaptive-seeded-search-budget.md). Progress-distance lower bounds now supplement
 the weak one-action bound. Optional reduced allowances are explicit policy
 truncation with separate diagnostics and remain disabled by default:8k/16k/24k
 lost useful per-case improvements despite preserved aggregate target counts.

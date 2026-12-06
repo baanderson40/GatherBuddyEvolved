@@ -1,5 +1,7 @@
 # Unseeded Adaptive vs fresh Raphael vs Raphael-seeded Adaptive
 
+For current solver behavior and settings, see the [Adaptive Solver guide](../adaptive-solver.md).
+
 Measured 2026-11-15. **Seeded Adaptive matches fresh Raphael on all three tested
 crafts**, including full-quality Ipe and Tacos. No production search, settings,
 executor, or live seed wiring changed for this report.

@@ -32,7 +32,7 @@ although Basic Touch is required only for its extra IQ bonus. Raw360 otherwise-
 eligible illegal rows have no After state and remain preserved. Comparisons correct
 their legality explicitly; bounded spec tests cover resulting resource/quality/IQ
 behavior without claiming an independent Rust projection. Raw72 legal combo rows
-still compare normally. See `adaptive-action-audit.md`.
+still compare normally. See [Confirmed crafting action corrections](../adaptive-action-audit.md).
 
 ## Defects exposed and addressed
 
@@ -86,7 +86,7 @@ not adaptively replanned. Solve latency is not included in playback timing.
 
 ## Pre-tuning Release baseline (retained for comparison)
 
-Current depth/allocation results: `docs/adaptive-search-tuning.md`. The table
+Follow-up depth and allocation results: [Adaptive search tuning](adaptive-search-tuning.md). The table
 below records the reference-validation patch before that optimization.
 
 | Solver/model | Profiles with results | Completed | Full raw-quality target |

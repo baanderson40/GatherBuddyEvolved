@@ -1,5 +1,7 @@
 # Seeded Adaptive search: proven bounds and allowance experiments
 
+For current solver behavior and settings, see the [Adaptive Solver guide](../adaptive-solver.md).
+
 2026-11-15. **Stronger proven completion bounds enabled; reduced seeded-search
 allowances NOT enabled by default.** The8k/16k/24k experiments save work but miss
 useful improvements in broader cases. Live startup, seed replay, comparator,

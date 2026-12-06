@@ -20,13 +20,13 @@ from native execution and solver selection; the fifth slice adds read-only obser
 The third slice adds pinned independent Rust reference export and frozen action
 fixtures, real-recipe comparisons, corrected quality rounding/Adaptive combo
 eligibility, and narrower completion probes. Results and limits:
-`docs/adaptive-reference-results.md`.
+[Reference results](archive/adaptive-reference-results.md).
 
 The fourth slice profiles/tunes depth and allocations: worker-local simulator
 scratch, retained-node arenas, resource-diverse deep rollouts, and exact quality
 cash-out/progress probes under the original shared budgets. Fixed corpus:
 24/24 complete, 20/24 full target; 24 additional holdouts complete, 14 full target.
-Current results and limits: `docs/adaptive-search-tuning.md`.
+Recorded results and limits: [search tuning](archive/adaptive-search-tuning.md).
 
 The fifth slice adds runtime opt-in stable native capture and shadow recommendations.
 See `docs/adaptive-shadow.md` for activation, correlation limits, and native acceptance.
@@ -41,7 +41,7 @@ export schema 4); see `docs/adaptive-tool-bonus.md`. Native acceptance is pendin
 captured-state plans are not live Adaptive craft outcomes.
 The ninth slice seeds historical searches with detached cached Raphael suffixes and
 aligned prior Adaptive continuations (schema 5). No new Raphael solve is requested.
-See `docs/adaptive-seeding.md` for replay/alignment guarantees and measured comparisons.
+See [plan seeding](archive/adaptive-seeding.md) for replay/alignment guarantees and measured comparisons.
 Subsequent schema-5 native trace confirms a cache hit, 16/16 full-quality historical
 plans, and enhanced Good correlations without mismatch. Compact fixture and 21 new
 regressions preserve this evidence; terminal/action-ID confirmation and broader
@@ -72,7 +72,7 @@ exact-state path-label handling, and complementary completion probes under the
 same budgets. Captured roots1–2 now find full-target continuations offline;
 roots12–15 use about55% fewer combined transitions. Fixed corpus reaches21/24
 full targets (24/24 complete); former holdout scenarios16/24 (24/24 complete).
-See `docs/adaptive-search-tuning.md` for deterministic results, limitations, and
+See [search tuning](archive/adaptive-search-tuning.md) for deterministic results, limitations, and
 why the quality-first comparator and execution safeguards remain unchanged.
 The following slice adds seed-first runtime trial preparation: reuse an exact immutable
 Raphael cache candidate or queue/promote its generation before synthesis; failure or
@@ -85,7 +85,7 @@ acknowledgements/16 full-frame correlations and all17 roots retained. Follow-up
 offline work adds stronger proven progress bounds and explicit search-stop
 diagnostics. Smaller seeded allowances were measured but not enabled in live
 defaults because broader cases lost useful improvements. See
-`docs/adaptive-seeded-search-budget.md`; execution and saved settings stay unchanged.
+[seeded search budget notes](archive/adaptive-seeded-search-budget.md); execution and saved settings stay unchanged.
 
 **Adaptive (Experimental) is a saved/selectable solver mode. Selection permits
 execution; each craft automatically prepares fresh native capture and seed.**
@@ -108,7 +108,7 @@ errors in standalone Refined legality and Trained Eye durability. See
 Inner Quiet gate is separately tested. The third slice executed pinned Rust
 to export22504 action trials across12 real-recipe/stat profiles. Current parity
 claims exclude the documented native-backed errata; broader native acceptance
-is incomplete. Projection limits are explicit in `adaptive-reference-results.md`.
+is incomplete. See the [reference results](archive/adaptive-reference-results.md) for projection limits.
 
 Corrections in `Vulcan.Simulator.cs`:
 

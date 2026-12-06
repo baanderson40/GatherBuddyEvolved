@@ -26,7 +26,7 @@ Schema 5 added bounded seed provenance, alignment availability,
 exact-root replay assessments, replay cost, and final-versus-seed comparison. Schema 4
 added equipped-tool 150%/175% Good capture and expected-versus-observed mismatch fields.
 Historical scheduling remains as below. Seeding contract and offline results:
-[`adaptive-seeding.md`](adaptive-seeding.md).
+[`adaptive-seeding.md`](archive/adaptive-seeding.md).
 The supplied schema-5 run retains 16/16 full-quality plans with no mismatch or
 cancellation; existing solver remains executor and final terminal state is unobserved.
 See the seeding report for frozen evidence, timings, and remaining native cases.

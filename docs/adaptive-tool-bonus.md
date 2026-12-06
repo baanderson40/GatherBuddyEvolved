@@ -97,7 +97,7 @@ Schema-3 historical labels, counts, bounded histories, and terminal honesty rema
 tool 51785/175%, correlates all 16 observed outcomes without mismatch, and exercises
 Good Delicate Synthesis (0→525) and Good Preparatory Touch (2685→5047). Ordinary
 controls predict 450 and 4710 respectively. Compact fixture and regression scope:
-`adaptive-seeding.md`. This supports native enhanced-Good arithmetic, not independent
+[plan seeding](archive/adaptive-seeding.md). This supports native enhanced-Good arithmetic, not independent
 Rust parity, native action-ID identity, final completion, or Adaptive execution.
 
 **Native acceptance still required:** ordinary/replica 150%, non-English clients

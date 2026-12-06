@@ -5,7 +5,7 @@ native currency, travel, recipe-window, or callback behavior. No test below is
 marked passed merely because its pure helper has automated coverage.
 
 Gemstone exchanges and retained vendor batches have a separate implementation and
-pending native acceptance checklist: [gemstone acquisition](gemstone-acquisition.md).
+pending native acceptance checklist: [gemstone acquisition](../gemstone-acquisition.md).
 
 ## Recorded evidence
 

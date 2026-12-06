@@ -383,7 +383,7 @@ Coordinator session `ea732efa-7fde-43d2-b211-31fce4326013`, confirmation session
   publication→dispatch gaps are about0.655–3.289ms. Host timings are not worker
   CPU timings or native execution duration.
 
-`adaptive-search-tuning.md` documents the subsequent offline-only patch: narrow
+[Search tuning](archive/adaptive-search-tuning.md) documents the subsequent offline-only patch: narrow
 redundant Final Appraisal filtering, comparator-safe bounds, exact-state label
 handling, and bounded complementary completion probes. Captured-root replay now
 finds full-quality continuations at roots1–2 and reduces combined roots12–15
@@ -516,7 +516,7 @@ remains6209progress/11775quality/CP86; final CP/status/full frame are not fabric
 Compact fixture retains complete roots/plans and source transaction metadata, not
 evicted raw callback packets. Broader native and generated-seed acceptance stays open.
 
-`adaptive-seeded-search-budget.md` documents the subsequent offline optimizer patch:
+[Seeded search budget](archive/adaptive-seeded-search-budget.md) documents the subsequent offline optimizer patch:
 stronger optimistic progress/time bounds and explicit termination/effective-cap/prune
 diagnostics, with exhaustive/reference regressions. Requested full limits remain40k
 transitions/20k nodes/100ms. Optional immutable seeded-improvement allowances were

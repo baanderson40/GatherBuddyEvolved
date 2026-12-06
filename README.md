@@ -17,6 +17,8 @@ Installing an upstream release does **not** install the changes in this fork.
 The fork inherits upstream gathering, resource-list, and navigation functionality. Automated navigation requires
 [vnavmesh](https://github.com/awgil/ffxiv_navmesh).
 
+See the [fork documentation](docs/README.md) for commands, IPC, setup, and feature guides.
+
 ## Support and Changes
 
 This is a personal development repository, not a supported release channel. Keep fork-specific reports and changes

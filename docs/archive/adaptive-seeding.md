@@ -2,7 +2,7 @@
 
 Implemented for historical shadow analysis only. **Historical results cannot execute actions.**
 Separate explicitly armed live trials exist; they do not import Raphael cache seeds
-in the first host slice. See [adaptive-live-host.md](adaptive-live-host.md).
+in the first host slice. See [adaptive-live-host.md](../adaptive-live-host.md).
 No solver selection, saved settings, macro cursor, executor timing, Raphael queue,
 or per-turn solve is changed. Export schema 5 introduced seed evidence; current schema
 6 additionally carries experimental native acknowledgements, without execution authority.
@@ -146,4 +146,4 @@ bonus, but the subsequent native trace above does. Single-run schema-5 cache-hit
 evidence is accepted within that scope; broader native acceptance, terminal/action-ID
 confirmation, and any execution enablement remain pending.
 Experimental native callback capture is now available for validating that prerequisite:
-[`adaptive-native-confirmation.md`](adaptive-native-confirmation.md).
+[`adaptive-native-confirmation.md`](../adaptive-native-confirmation.md).

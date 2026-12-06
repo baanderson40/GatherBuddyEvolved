@@ -1,5 +1,7 @@
 # Native teleport refresh crash — 2026-11-04
 
+This report preserves the incident evidence and follow-up checks.
+
 ## Evidence and limits
 
 User-provided crash log `dalamud_appcrash_20261104_063235_874_25928.log`

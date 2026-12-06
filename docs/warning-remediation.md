@@ -96,4 +96,4 @@ Submodule revisions and sources remain untouched.
 - Standard Solver native smoke test and missing-state craft/gather/repair recovery.
 
 These are validation items, not claimed runtime passes. Existing acquisition native
-acceptance checklist remains separate in `vulcan-live-verification.md`.
+acceptance checklist is in the [archived Vulcan Phase 6 report](archive/vulcan-live-verification.md).

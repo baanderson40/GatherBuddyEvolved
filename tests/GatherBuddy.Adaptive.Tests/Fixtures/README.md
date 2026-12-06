@@ -129,7 +129,7 @@ all from the same Normal/zero-quality root. No specialist/food/potion/backload
 effects, live cache access, native capture, or game execution are involved.
 The configured production work limits remain; wall-clock cutoff is disabled.
 
-See `docs/adaptive-three-way-comparison.md` for results, timing caveats,
+See the [three-way comparison](../../../docs/archive/adaptive-three-way-comparison.md) for results, timing caveats,
 reproduction, and explicit separation from live startup wiring. Routine tests
 consume frozen data only and never invoke Raphael.
 
@@ -150,7 +150,7 @@ Good Delicate Synthesis yields observed525 quality. Last stable frame remains
 progress6209/quality11775/CP86; terminal packet separately reports6600/12000/5
 durability. No final CP/status/full frame is supplied or invented.
 
-`docs/adaptive-seeded-search-budget.md` records baseline/bounds/allowance comparisons
+The [seeded search budget notes](../../../docs/archive/adaptive-seeded-search-budget.md) record baseline/bounds/allowance comparisons
 and why smaller seeded allowances remain disabled in the live default.
 ## Collectable reward metadata
 

@@ -119,7 +119,7 @@ user request with these limits acknowledged, not because all native acceptance
 gaps closed. Keep experimental labeling and fail-closed safeguards.
 
 Implementation and evidence details: [live host](adaptive-live-host.md),
-[bounds/allowance results](adaptive-seeded-search-budget.md).
+[bounds and allowance results](archive/adaptive-seeded-search-budget.md).
 
 ## Verification
 
