@@ -36,6 +36,15 @@ public sealed class MarketboardSellerReviewTests
         Assert.Equal(-1, complete.BestRow);
     }
 
+    [Fact]
+    public void RefreshWithoutPurchaseAuthorizationWaitsForCompleteList()
+    {
+        var review = new MarketboardSellerReview(PeacockOre with { PurchaseAuthorization = null }, excludedListing: null);
+        review.ObserveRow(0, 1, false, 99, 188, 930, verified: true);
+        Assert.Equal(MarketboardSellerReviewState.WaitingForRows, review.GetState(10, 50, requireComplete: true));
+        Assert.Equal(MarketboardSellerReviewState.Ready, review.GetState(50, 50, requireComplete: true));
+    }
+
     private static MarketboardSellerReview Observe(int logicalRows, bool row16Verified = false, bool includeMatch = true)
     {
         var review = new MarketboardSellerReview(PeacockOre, excludedListing: null);

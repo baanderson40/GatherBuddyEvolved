@@ -270,7 +270,13 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 }
                 else if (_marketboardDestination is { } destination)
                 {
-                    if (attempt.ReplacementOffers is { } verifiedOffers && _marketboardPlannedOffer is { } rejected)
+                    if (attempt.UnavailableListingId != 0 && attempt.ReplacementOffers is { } refreshedOffers)
+                    {
+                        OfferHistory(_marketboardActiveItemId, _marketboardActiveQuality, destination.WorldName)
+                            .MarkUnavailable(attempt.UnavailableListingId, refreshedOffers.Where(offer => offer.IsHq == _marketboardActiveQuality).ToArray());
+                        _marketboardStatus = $"Submitted listing disappeared after refreshing {destination.WorldName}.";
+                    }
+                    else if (attempt.ReplacementOffers is { } verifiedOffers && _marketboardPlannedOffer is { } rejected)
                     {
                         OfferHistory(_marketboardActiveItemId, _marketboardActiveQuality, destination.WorldName)
                             .Reject(rejected, verifiedOffers);
@@ -298,7 +304,8 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             }
             else
             {
-                _marketboardStatus = GatherBuddy.MarketboardTravel?.PurchaseReviewStatus
+                _marketboardStatus = window?.CraftingMarketboardPurchaseStatus(_marketboardOperationId)
+                    ?? GatherBuddy.MarketboardTravel?.PurchaseReviewStatus
                     ?? "Waiting for the authorized Market Board purchase.";
                 return GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true
                     ? MarketboardAcquisitionProgress.Travelling
@@ -492,6 +499,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                     checked((uint)selected.Quantity), MaximumUnitPrice: 0, GilCap: gilCap,
                     MaximumStackTotal: selected.StackTotalWithTax)
                 {
+                    UnavailableListingIds = OfferHistory(material.ItemId, isHq, destination.WorldName).UnavailableListingIds,
                     CanSubmit = timedFallback ? () => !_marketboardPaused
                         && _timedFallbackTargets?.TryGetValue(material.ItemId, out var targetQuantity) == true
                         && TimedWindowStillClosed(material.ItemId)

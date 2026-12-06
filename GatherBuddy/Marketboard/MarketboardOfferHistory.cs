@@ -9,12 +9,25 @@ internal sealed class MarketboardOfferHistory
     private readonly List<MarketListing> _rejected = [];
     private readonly List<MarketListing> _purchased = [];
     private IReadOnlyList<MarketListing> _live = [];
+    private readonly HashSet<ulong> _unavailableListingIds = [];
+    public IReadOnlySet<ulong> UnavailableListingIds => _unavailableListingIds;
     public bool HasLiveReplacement { get; private set; }
 
     public void Reject(MarketListing offer, IReadOnlyList<MarketListing>? live)
     {
         _rejected.Add(offer);
         if (live == null) return;
+        SetLiveOffers(live);
+    }
+
+    public void MarkUnavailable(ulong listingId, IReadOnlyList<MarketListing> live)
+    {
+        _unavailableListingIds.Add(listingId);
+        SetLiveOffers(live);
+    }
+
+    private void SetLiveOffers(IReadOnlyList<MarketListing> live)
+    {
         _live = live;
         HasLiveReplacement = live.Count > 0;
     }
@@ -24,6 +37,7 @@ internal sealed class MarketboardOfferHistory
     public IEnumerable<MarketListing> Merge(IEnumerable<MarketListing> cached)
     {
         var live = _live.Where(offer => !_purchased.Any(purchase => SameListing(purchase, offer))
+            && !_unavailableListingIds.Contains(offer.ListingId)
             && !_rejected.Any(rejected => SameRejectedTerms(rejected, offer))).ToArray();
         var seenLiveIds = _live.Where(offer => offer.ListingId != 0).Select(offer => offer.ListingId).ToHashSet();
         var anonymousOverlap = _live.Concat(_purchased.Where(purchase => !seenLiveIds.Contains(purchase.ListingId)))
@@ -32,6 +46,7 @@ internal sealed class MarketboardOfferHistory
         foreach (var offer in cached)
         {
             if (_rejected.Any(rejected => SameRejectedTerms(rejected, offer))
+                || _unavailableListingIds.Contains(offer.ListingId)
                 || _purchased.Any(purchase => SameListing(purchase, offer))
                 || seenLiveIds.Contains(offer.ListingId)) continue;
             var terms = Terms(offer);

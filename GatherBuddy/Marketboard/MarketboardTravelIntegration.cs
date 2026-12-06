@@ -48,6 +48,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     private MarketboardCleanupWindow[] _craftingCleanupWindows = [];
     private bool _keepCraftingBoardOpen;
     private bool _reuseSellerResults;
+    private bool _refreshingRejectedListing;
+    private bool _refreshSellerSearchStarted;
     private int _sellerScrollRow = -1;
     public MarketboardPurchaseCleanupState CraftingPurchaseCleanupState { get; private set; }
     public string CraftingPurchaseCleanupStatus { get; private set; } = string.Empty;
@@ -221,7 +223,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             reason = "A valid one-stack purchase authorization is required.";
             return false;
         }
-        if (_purchaseReviewPending || _purchaseReviewReady)
+        if (_purchaseReviewPending || _purchaseReviewReady || _refreshingRejectedListing)
         {
             reason = "Finish the active guided Marketboard purchase review first.";
             return false;
@@ -456,6 +458,97 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         return true;
     }
 
+    internal bool BeginRejectedListingRefresh(out string reason)
+    {
+        if (_refreshingRejectedListing || _purchaseReviewPending || _purchaseReviewReady
+            || Coordinator.State != MarketTravelState.Complete || !IsAddonVisible("ItemSearch"))
+        {
+            reason = "The original Market Board search is unavailable for refresh.";
+            return false;
+        }
+        if (!BeginCraftingPurchaseCleanup(_craftingPurchaseOwner, out reason, keepBoardOpen: true))
+            return false;
+        _refreshingRejectedListing = true;
+        _refreshSellerSearchStarted = false;
+        return true;
+    }
+
+    // Never hands off to purchase capture: reopen the exact item and read the complete list.
+    internal unsafe MarketboardPurchaseCleanupState TickRejectedListingRefresh(
+        out IReadOnlyList<MarketListing>? offers, out string reason)
+    {
+        offers = null;
+        if (!_refreshingRejectedListing || _craftingTravelRequestId != Coordinator.RequestId
+            || !CraftingGatherBridge.IsAcquiringMaterialsFor(_craftingPurchaseOwner)
+            || Coordinator.Destination is not { } destination
+            || Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId != destination.WorldId
+            || !IsAddonVisible("ItemSearch"))
+        {
+            reason = "The original Market Board search changed during refresh.";
+            return MarketboardPurchaseCleanupState.Failed;
+        }
+        if (!_refreshSellerSearchStarted)
+        {
+            var cleanup = TickCraftingPurchaseCleanup(_craftingPurchaseOwner, out reason);
+            if (cleanup != MarketboardPurchaseCleanupState.Complete) return cleanup;
+            _refreshSellerSearchStarted = true;
+            _purchaseReviewActivationSent = false;
+            ResetSellerResultsStability();
+            ResetPurchaseReviewCandidate();
+            Dalamud.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "ItemSearchResult", OnSellerResultsLifecycle);
+        }
+
+        if (!_purchaseReviewActivationSent && IsSellerResultsOpen())
+        {
+            reason = "Seller results reopened before the refresh was requested.";
+            return MarketboardPurchaseCleanupState.Failed;
+        }
+        if (IsAddonVisible("SelectYesno"))
+        {
+            reason = "Waiting for the confirmation window to close before refreshing seller results.";
+            return MarketboardPurchaseCleanupState.Waiting;
+        }
+        var opened = TryOpenSellerListings(destination with { PurchaseAuthorization = null }, out reason);
+        if (opened != SellerListingOpenResult.Opened)
+            return opened == SellerListingOpenResult.Pending ? MarketboardPurchaseCleanupState.Waiting : MarketboardPurchaseCleanupState.Failed;
+
+        var info = InfoModule.Instance();
+        var search = (InfoProxyItemSearch*)(info == null ? null : info->GetInfoProxyById(InfoProxyId.ItemSearch));
+        if (search == null || search->SearchItemId != destination.ItemId || search->ListingCount is 0 or > 100)
+        {
+            reason = "Seller results changed before the refreshed listings could be read.";
+            return MarketboardPurchaseCleanupState.Failed;
+        }
+        var listings = (MarketBoardListing*)((byte*)search + 0x30);
+        var listingCount = (int)search->ListingCount;
+        var refreshed = new List<MarketListing>(listingCount);
+        for (var row = 0; row < listingCount; row++)
+        {
+            var listing = listings[row];
+            if (listing.ListingId == 0 || listing.ItemId != destination.ItemId
+                || listing.Quantity is 0 or > int.MaxValue || listing.UnitPrice is 0 or > int.MaxValue)
+            {
+                reason = "Refreshed seller listing values are invalid.";
+                return MarketboardPurchaseCleanupState.Failed;
+            }
+            refreshed.Add(new MarketListing
+            {
+                ListingId = listing.ListingId, WorldName = destination.WorldName, DataCenter = destination.DataCenter,
+                IsHq = listing.IsHqItem, Quantity = (int)listing.Quantity, PricePerUnit = (int)listing.UnitPrice, TotalTax = listing.TotalTax,
+            });
+        }
+        offers = refreshed;
+        reason = $"Verified {refreshed.Count} refreshed seller listings on {destination.WorldName}.";
+        return MarketboardPurchaseCleanupState.Complete;
+    }
+
+    internal void EndRejectedListingRefresh()
+    {
+        if (!_refreshingRejectedListing) return;
+        _refreshingRejectedListing = false;
+        StopSellerResultsObservation();
+    }
+
     public void StopFollowup() => Coordinator.StopFollowup(_clock.Elapsed);
     public bool Recover() => Coordinator.Recover(_clock.Elapsed);
     public void Update()
@@ -675,9 +768,9 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Exact item row stable: item={destination.ItemId}, row={targetRow}, " +
             $"text={targetTexts}, selected={list->SelectedItemIndex}, hovered={list->HoveredItemIndex}; " +
             $"firing ItemSearch addon callback values=[5,{targetRow}], updateVisibility=true.");
-        Callback.Fire((AtkUnitBase*)addon, true, 5, targetRow);
         _purchaseReviewActivationSent = true;
         _purchaseReviewDeadline = _clock.Elapsed + TimeSpan.FromSeconds(10);
+        Callback.Fire((AtkUnitBase*)addon, true, 5, targetRow);
         reason = $"Fired ItemSearch callback [5,{targetRow}] for {destination.ItemName}; verifying seller results.";
         return SellerListingOpenResult.Pending;
     }
@@ -720,6 +813,11 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         }
 
         var listingCount = (int)Math.Min(search->ListingCount, 100);
+        if (_refreshingRejectedListing && search->ListingCount > listingCount)
+        {
+            reason = "Refreshed seller results exceed the readable listing limit.";
+            return false;
+        }
         var list = addon->Results;
         var rowCount = Math.Min(list->GetItemCount(), listingCount);
         if (listingCount <= 0 || rowCount <= 0)
@@ -753,7 +851,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             review.ObserveRow(row, listing.ListingId, listing.IsHqItem, listing.Quantity, listing.UnitPrice, listing.TotalTax, verified);
         }
 
-        var state = review.GetState(rowCount, listingCount);
+        var state = review.GetState(rowCount, listingCount, requireComplete: _refreshingRejectedListing);
         if (state == MarketboardSellerReviewState.ScrollToMatch)
         {
             var bestRow = review.BestRow;
@@ -773,7 +871,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         }
         if (state == MarketboardSellerReviewState.WaitingForRows)
         {
-            reason = $"Waiting for the rest of the seller list before ruling out the authorized stack ({rowCount}/{listingCount} rows loaded).";
+            reason = $"Waiting for the rest of the seller list ({rowCount}/{listingCount} rows loaded).";
             return false;
         }
 
@@ -803,7 +901,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
 
     private void OnSellerResultsLifecycle(AddonEvent eventType, AddonArgs args)
     {
-        if (!_purchaseReviewPending || args.AddonName != "ItemSearchResult"
+        if ((!_purchaseReviewPending && !(_refreshingRejectedListing && _purchaseReviewActivationSent)) || args.AddonName != "ItemSearchResult"
             || eventType is not (AddonEvent.PostSetup or AddonEvent.PostShow))
             return;
         if (!_sellerResultsLifecycleSeen)

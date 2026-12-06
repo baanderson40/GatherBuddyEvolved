@@ -386,6 +386,9 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     internal bool TryTakeCraftingMarketboardPurchase(Guid operationId, out MarketboardPurchaseAttempt attempt)
         => _marketboardPurchaseCapture.TryTakeGuidedPurchaseAttempt(operationId, out attempt);
 
+    internal string? CraftingMarketboardPurchaseStatus(Guid operationId)
+        => _marketboardPurchaseCapture.ActivePurchaseStatus(operationId);
+
     internal ulong LastSettledCraftingMarketboardListingId => _marketboardPurchaseCapture.LastSettledCraftingListingId;
 
     internal bool ReportCraftingMarketboardReviewFailure(string reason)

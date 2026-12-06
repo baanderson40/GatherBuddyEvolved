@@ -14,6 +14,7 @@ internal struct MarketboardSellerReview(MarketTravelDestination destination, ulo
     {
         _hasVerifiedRow |= verified;
         if (listingId == excludedListing || hq != destination.IsHq
+            || destination.PurchaseAuthorization?.UnavailableListingIds?.Contains(listingId) == true
             || destination.PurchaseAuthorization?.Matches(quantity, unitPrice, tax) != true)
             return;
 
@@ -26,14 +27,14 @@ internal struct MarketboardSellerReview(MarketTravelDestination destination, ulo
         }
     }
 
-    public readonly MarketboardSellerReviewState GetState(int rowCount, int listingCount)
+    public readonly MarketboardSellerReviewState GetState(int rowCount, int listingCount, bool requireComplete = false)
     {
         if (BestRow >= 0 && !_bestVerified)
             return MarketboardSellerReviewState.ScrollToMatch;
         if (!_hasVerifiedRow)
             return MarketboardSellerReviewState.WaitingForRenderer;
         // The UI adds logical rows in batches. A prefix cannot prove an offer is absent.
-        if (destination.PurchaseAuthorization != null && BestRow < 0 && rowCount < listingCount)
+        if (rowCount < listingCount && (requireComplete || destination.PurchaseAuthorization != null && BestRow < 0))
             return MarketboardSellerReviewState.WaitingForRows;
         return MarketboardSellerReviewState.Ready;
     }

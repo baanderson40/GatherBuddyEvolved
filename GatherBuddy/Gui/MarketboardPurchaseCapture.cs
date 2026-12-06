@@ -28,6 +28,8 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 {
     private static readonly string[] LifecycleEvents =
         ["PostSetup", "PostShow", "PreFinalize", "PostHide", "PostReceiveEvent"];
+    private static readonly InventoryType[] PurchaseInventories =
+        [InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4];
     private readonly List<string> _trace = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private bool _armed;
@@ -63,10 +65,14 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     private uint _baselineGil;
     private uint _baselineItemCount;
     private uint _receiptQuantity;
+    private uint _requestedItemId;
+    private uint _requestedQuantity;
     private uint _expectedTotal;
     private uint _receiptItemId;
     private bool _baselineCaptured;
     private bool _receiptSeen;
+    private MarketboardPurchaseSettlement? _purchaseSettlement;
+    private bool _refreshingPurchase;
     private double _deadline;
     private string _status = "Idle";
     private ulong _manualContentId;
@@ -90,6 +96,9 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 
     public string Status => _status;
     public Guid GuidedPurchaseOperationId => _guidedPurchaseOperationId;
+
+    public string? ActivePurchaseStatus(Guid operationId)
+        => _armed && _guidedPurchaseOperationId == operationId ? _status : null;
 
     public bool TryTakeGuidedPurchaseAttempt(Guid operationId, out MarketboardPurchaseAttempt attempt)
     {
@@ -243,6 +252,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         if (!preserveTrace) _trace.Clear();
         _sawPurchaseUi = false;
         _requestSeen = false;
+        _purchaseSettlement = null;
         _selectedItemId = 0;
         _selectedListingId = 0;
         _selectedListingRow = -1;
@@ -363,6 +373,8 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         {
             Add("Character/world changed; capture ended.");
             _status = _requestSeen ? "Context changed; outcome unverified" : "Context changed";
+            if (_requestSeen && _automaticPurchaseAuthorization != null)
+                RecordGuidedPurchaseAttempt(false, false, _requestedItemId, 0, 0, _status);
             EndCapture();
             return;
         }
@@ -381,6 +393,12 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
             && _promptVisible && _promptWasCaptured && !_oneShotSubmitted)
         {
             SubmitAuthorizedAutomaticPurchase();
+            return;
+        }
+
+        if (_requestSeen && _automaticPurchaseAuthorization != null)
+        {
+            TickGuidedSettlement();
             return;
         }
 
@@ -407,6 +425,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     private void StartObserving()
     {
         Dalamud.Framework.Update += OnFrameworkUpdate;
+        Dalamud.ToastGui.ErrorToast += OnErrorToast;
         foreach (var eventName in LifecycleEvents)
             if (Enum.TryParse<AddonEvent>(eventName, out var eventType))
                 Dalamud.AddonLifecycle.RegisterListener(eventType, OnAddonLifecycle);
@@ -415,11 +434,17 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     private void StopObserving()
     {
         Dalamud.Framework.Update -= OnFrameworkUpdate;
+        Dalamud.ToastGui.ErrorToast -= OnErrorToast;
         Dalamud.AddonLifecycle.UnregisterListener(OnAddonLifecycle);
     }
 
     private void EndCapture()
     {
+        if (_refreshingPurchase)
+        {
+            _refreshingPurchase = false;
+            GatherBuddy.MarketboardTravel?.EndRejectedListingRefresh();
+        }
         _armed = false;
         StopObserving();
     }
@@ -454,7 +479,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
                 ? $" (event={receive.AtkEventType}, param={receive.EventParam})"
                 : string.Empty;
             Add($"Addon lifecycle: {name} {eventType}{detail}.");
-            if (name == "ItemSearchResult" && args is AddonReceiveEventArgs resultEvent
+            if (!_requestSeen && name == "ItemSearchResult" && args is AddonReceiveEventArgs resultEvent
                 && resultEvent.AtkEventType == AddonEventType.ListItemClick)
             {
                 var automaticRow = _automaticOfferRow;
@@ -958,6 +983,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
                 continue;
             }
             if (candidate.IsHqItem != _requiredHq.Value
+                || authorization?.UnavailableListingIds?.Contains(candidate.ListingId) == true
                 || (liveOffers != null && candidate.ListingId == _lastSettledCraftingListingId))
                 continue;
 
@@ -1172,13 +1198,13 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
             reason = "Live listing changed since preview; refusing purchase.";
             return false;
         }
-        if (automatic && !_automaticPurchaseAuthorization!.Matches(live.Quantity, live.UnitPrice, live.TotalTax))
+        if (automatic && (!_automaticPurchaseAuthorization!.Matches(live.Quantity, live.UnitPrice, live.TotalTax)
+            || _automaticPurchaseAuthorization.UnavailableListingIds?.Contains(live.ListingId) == true))
         {
             reason = "Live offer is outside the authorized quantity or price ceiling.";
             return false;
         }
-        var inventory = InventoryManager.Instance();
-        if (inventory == null || inventory->GetGil() < cost)
+        if (!TryReadPurchaseBalances(_selectedItemId, out var currentGil, out var currentItems) || currentGil < cost)
         {
             reason = "Current gil balance is unavailable or below the purchase total.";
             return false;
@@ -1190,6 +1216,8 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
             return false;
         }
 
+        _baselineGil = currentGil;
+        _baselineItemCount = currentItems;
         _oneShotSubmitted = true;
         Add($"{(automatic ? "Travel-and-purchase authorization" : "One-shot approval")}; " +
             $"sending native OK for item={live.ItemId}, listing={live.ListingId}, qty={live.Quantity}, total={cost}.");
@@ -1258,23 +1286,20 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     private unsafe void CaptureBaseline()
     {
         if (_baselineCaptured || _selectedItemId == 0) return;
-        var manager = InventoryManager.Instance();
-        if (manager == null) return;
-        _baselineGil = manager->GetGil();
-        _baselineItemCount = GetInventoryItemCount(_selectedItemId);
+        if (!TryReadPurchaseBalances(_selectedItemId, out _baselineGil, out _baselineItemCount)) return;
         _baselineCaptured = true;
         Add($"Before confirmation: gil={_baselineGil}, item={_selectedItemId} count={_baselineItemCount}.");
     }
 
-    private static unsafe uint GetInventoryItemCount(uint itemId)
+    private static unsafe bool TryReadPurchaseBalances(uint itemId, out uint gil, out uint count)
     {
+        gil = count = 0;
         var manager = InventoryManager.Instance();
-        if (manager == null) return 0;
-        uint count = 0;
-        foreach (var inventory in new[] { InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4 })
+        if (manager == null || itemId == 0) return false;
+        foreach (var inventory in PurchaseInventories)
         {
             var container = manager->GetInventoryContainer(inventory);
-            if (container == null) continue;
+            if (container == null || !container->IsLoaded) return false;
             for (var i = 0; i < container->Size; i++)
             {
                 var slot = container->GetInventorySlot(i);
@@ -1282,26 +1307,25 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
                     count += (uint)slot->Quantity;
             }
         }
-        return count;
+        gil = manager->GetGil();
+        return true;
     }
 
     private unsafe void RecordSettlement(string reason)
     {
         if (!_receiptSeen || !_baselineCaptured) return;
-        var manager = InventoryManager.Instance();
-        if (manager == null)
+        if (!TryReadPurchaseBalances(_requestedItemId, out var gil, out var itemCount))
         {
             Add($"{reason} Inventory manager unavailable; settlement uncertain.");
             return;
         }
-        var gil = manager->GetGil();
-        var itemCount = GetInventoryItemCount(_receiptItemId);
         var gilSpent = _baselineGil >= gil ? _baselineGil - gil : 0;
         var itemsGained = itemCount >= _baselineItemCount ? itemCount - _baselineItemCount : 0;
         var gilMatches = gilSpent == _expectedTotal;
-        var itemsMatch = itemsGained == _receiptQuantity;
+        var itemsMatch = _receiptItemId == _requestedItemId && _receiptQuantity == _requestedQuantity
+            && (ulong)_baselineItemCount + _requestedQuantity == itemCount;
         Add($"{reason} Settlement: gil before={_baselineGil}, after={gil}, spent={gilSpent} (expected={_expectedTotal}); " +
-            $"item {_receiptItemId} before={_baselineItemCount}, after={itemCount}, gained={itemsGained} (expected={_receiptQuantity}); " +
+            $"item {_requestedItemId} before={_baselineItemCount}, after={itemCount}, gained={itemsGained} (expected={_requestedQuantity}); " +
             $"gilMatch={gilMatches}, itemMatch={itemsMatch}.");
         _status = gilMatches && itemsMatch ? "Receipt and inventory/gil changes match" : "Receipt observed; settlement mismatch/uncertain";
     }
@@ -1309,7 +1333,15 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     private void OnPurchaseRequested(IMarketBoardPurchaseHandler request)
     {
         if (!_armed) return;
+        if (_requestSeen && _automaticPurchaseAuthorization != null)
+        {
+            _requestMatchesSelected = false;
+            Add($"Unexpected additional purchase request for listing {request.ListingId}; outcome uncertain.");
+            return;
+        }
         _requestSeen = true;
+        _requestedItemId = request.CatalogId;
+        _requestedQuantity = request.ItemQuantity;
         _expectedTotal = (uint)Math.Min(uint.MaxValue, (ulong)request.ItemQuantity * request.PricePerUnit + request.TotalTax);
         if (_selectedListingId != 0)
         {
@@ -1333,6 +1365,9 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
             $"expected total={(ulong)request.ItemQuantity * request.PricePerUnit + request.TotalTax}.");
         if (_requestMatchesSelected)
             _status = "Request observed; waiting for receipt";
+        if (_automaticPurchaseAuthorization != null && _oneShotSubmitted && _requestMatchesSelected && _baselineCaptured)
+            _purchaseSettlement = new(_requestedItemId, _requestedQuantity, _expectedTotal, _selectedListingId,
+                _baselineGil, _baselineItemCount);
         _deadline = _clock.Elapsed.TotalSeconds + 30;
     }
 
@@ -1340,34 +1375,30 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
     {
         if (!_armed || !_requestSeen) return;
         Add($"Purchase receipt: item={purchase.CatalogId}, qty={purchase.ItemQuantity}.");
+        if (!_receiptSeen || _automaticPurchaseAuthorization == null)
+            _deadline = _clock.Elapsed.TotalSeconds + 5;
         _receiptSeen = true;
         _receiptItemId = purchase.CatalogId;
         _receiptQuantity = purchase.ItemQuantity;
-        _deadline = _clock.Elapsed.TotalSeconds + 5;
         _status = "Receipt observed; reconciling inventory and gil";
-        RecordSettlement("Receipt received.");
         if (_automaticPurchaseAuthorization != null)
         {
-            var settled = _status == "Receipt and inventory/gil changes match" && _requestMatchesSelected;
-            if (settled && _automaticPurchaseAuthorization.MaximumStackTotal.HasValue)
-                _lastSettledCraftingListingId = _selectedListingId;
-            RecordGuidedPurchaseAttempt(purchased: true, certain: settled, purchase.CatalogId, purchase.ItemQuantity,
-                _expectedTotal, settled ? "Receipt and gil/inventory reconciliation matched." : "Receipt observed, but request or settlement did not match.",
-                purchasedListing: settled && _selectedQuantity <= int.MaxValue && _selectedUnitPrice <= int.MaxValue
-                    ? new MarketListing { ListingId = _selectedListingId, Quantity = (int)_selectedQuantity,
-                        PricePerUnit = (int)_selectedUnitPrice, TotalTax = _selectedTax } : null);
-            EndCapture();
+            _purchaseSettlement?.ObserveReceipt(purchase.CatalogId, purchase.ItemQuantity);
+            return;
         }
-        else if (_status == "Receipt and inventory/gil changes match") EndCapture();
+        RecordSettlement("Receipt received.");
+        if (_status == "Receipt and inventory/gil changes match") EndCapture();
     }
 
     private void RecordGuidedPurchaseAttempt(bool purchased, bool certain, uint itemId, uint quantity, ulong total, string reason,
-        IReadOnlyList<MarketListing>? replacementOffers = null, MarketListing? purchasedListing = null)
+        IReadOnlyList<MarketListing>? replacementOffers = null, MarketListing? purchasedListing = null,
+        ulong unavailableListingId = 0)
     {
         if (_guidedPurchaseOperationId == Guid.Empty) return;
         _lastGuidedPurchaseAttempt = new(_guidedPurchaseOperationId, purchased, certain, itemId, quantity, total, reason, replacementOffers)
         {
             PurchasedListing = purchasedListing,
+            UnavailableListingId = unavailableListingId,
         };
     }
 

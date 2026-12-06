@@ -19,6 +19,7 @@ public sealed record MarketboardPurchaseAuthorization(uint Quantity, uint Maximu
     ulong? MaximumStackTotal = null)
 {
     internal Func<bool>? CanSubmit { get; init; }
+    internal IReadOnlySet<ulong>? UnavailableListingIds { get; init; }
     public bool Matches(uint quantity, uint unitPrice, uint tax)
         => quantity == Quantity && (MaximumStackTotal is { } total
             ? (ulong)quantity * unitPrice + tax <= total
@@ -28,6 +29,7 @@ public sealed record MarketboardPurchaseAttempt(Guid OperationId, bool Purchased
     uint Quantity, ulong TotalGil, string Reason, IReadOnlyList<MarketListing>? ReplacementOffers = null)
 {
     public MarketListing? PurchasedListing { get; init; }
+    internal ulong UnavailableListingId { get; init; }
 }
 public sealed record MarketTravelDestination(uint WorldId, string WorldName, string DataCenter, uint ItemId, string ItemName, bool IsHq,
     MarketboardPurchaseAuthorization? PurchaseAuthorization = null);
