@@ -1,11 +1,14 @@
-# Marketboard search and comparison
+# Market Board search, travel, and purchases
 
-Marketboard searches all marketable game items locally. Search results rank exact
+Use `/vmb` (or `/vulcanmb`) to open the Marketboard tab. For buying by
+command or IPC, see [Commands and IPC](commands-and-ipc.md#market-board-purchases).
+
+The Marketboard tab searches marketable game items locally. Search results rank exact
 names, then prefixes, then other case-insensitive matches. Item selection (not
 typing or opening Recent) requests Universalis prices. Results use virtualized item
 rows and responsive side-by-side/stacked panels.
 
-## Scope and quality
+## Browser scope and quality
 
 One dropdown contains:
 
@@ -14,12 +17,13 @@ One dropdown contains:
 - **Cross-World:** all worlds in the logged-in character's home DC.
 - **Individual worlds:** public worlds in that home DC, alphabetically ordered.
 
-Default is the character's home world. Scope uses stable IDs, not dropdown indices;
+The browser defaults to the character's home world. Scope uses stable IDs, not dropdown indices;
 scope and Any/NQ/HQ quality preference persist in configuration. Scope survives item
 changes. Character changes rebind Cross-World and replace invalid individual-world
 choices with the new home world. Missing identity waits for login; there is no
-assumed Aether fallback. Cross-DC always means the four NA DCs, even for a character
-whose home region differs.
+assumed Aether fallback. In the browser, Cross-DC means the four NA data centers.
+The standalone purchase command and IPC instead resolve `dc` against the
+character's home region.
 
 ## Listings and freshness
 
@@ -58,10 +62,8 @@ the file through a same-directory temporary file.
 
 Crafting Materials → right-click → Search Marketboard still opens/selects the
 requested item, uses remembered scope, and records it in Recent. Non-marketable
-items show an explanation and are never sent to Universalis. Purchase policy,
-vendor shopping lists, crafting progress, and automation are unchanged. There is
-no automatic purchase, sales-history, or profitability feature. Explicit listing
-travel is described below; searching/refreshing never initiates travel.
+items show an explanation and are never sent to Universalis. Searching and
+refreshing in the browser do not initiate travel or purchases.
 
 ## Listing travel through Lifestream
 
@@ -93,12 +95,12 @@ Travel observes the original content ID/home-world identity and actual current
 world across cross-DC logout/loading. After destination arrival, it requires 500 ms
 stable readiness and Lifestream idle before submitting `mb` once. Already-open
 marketboard on the destination skips the shortcut. Completion requires a visible
-`ItemSearch` addon on the requested world/character and settled Lifestream. Native
-addon/interaction acceptance remains pending.
+`ItemSearch` addon on the requested world/character and settled Lifestream.
 
 Start acknowledgement has 15 seconds, world transfer 15 minutes, and marketboard
 routing 5 minutes. Failure after possible submission retains the movement gate.
-No purchase, item-search injection, return trip, or global Lifestream abort occurs.
+The travel-only action opens the board and starts the item search. It does not
+select a seller offer, buy, or return home.
 **Stop follow-up** prevents subsequent stages but permits submitted Lifestream
 work to continue; it releases only after original-character idle/readiness settles.
 **Recover travel** explicitly releases failed requests after the same checks.
@@ -122,9 +124,30 @@ explicit conflicts. This does not prove AR's internal task queue is idle during 
 trip: public aggregate busy cannot distinguish it from Lifestream activity.
 
 User logs at 21:10:59 showed Cactuar world travel submitted, followed by the old
-false AR conflict 29 ms later. The ownership-aware policy and regression tests fix
-that self-conflict. The excerpt is not evidence of successful arrival; native
-retest of the corrected route remains pending.
+false AR conflict 29 ms later. The ownership-aware policy fixes that conflict;
+the Faerie and Seraph runs below verified arrival with the corrected policy.
+
+## Purchase workflows
+
+Enable Market Board purchases in **Vulcan → Settings → Automatic purchases**.
+
+| Workflow | Behavior |
+| --- | --- |
+| **Travel and purchase** on a browser listing | Authorizes one matching-quality, exact-size whole stack on the selected world. The listed unit price, configured price allowance, spending cap, and live balance constrain the purchase. Leaves the character on that world. |
+| **Gather + Craft** | Vendor and gathering opportunities keep priority. Eligible marketable `Auto` shortages can fall back to whole Market Board stacks. Per-list **Use global settings**, **Disabled**, or **Custom settings** determines the purchase policy. Automatic purchase approval, timed-node fallback, and fewer-stop premiums are configurable. Vulcan settles the board before moving on and returns to the character's home world when required. |
+| **`/vmb buy` or Market Board IPC** | Buys at least the requested quantity independently of inventory. It can combine whole stacks and overbuy within the cumulative tax-inclusive cap. It plans coverage from returned offers before travel and accepts `dc`, `world`, `home`, or a specific world. It closes the board after shopping and leaves the character on the final purchase world. |
+
+Cached offers can estimate tax. Before submitting, Vulcan checks the live
+quantity, quality, price, tax, spending limit, and available balance. It waits
+for seller rows to populate rather than treating the first batch as the full
+list, and scrolls a matching off-screen row into view for verification. Each
+submission is reconciled before the next purchase.
+
+The board can be reused between stacks; cleanup settles the board before a world
+switch. When a transaction error and an empty receipt occur, a managed purchase
+can refresh on the same world. It excludes the submitted listing and replans
+only after confirming unchanged gil and item count and proving the listing is
+missing from the complete refresh. An unresolved purchase stops the run.
 
 ## Verification
 
@@ -136,14 +159,15 @@ cancellation, HTTP errors, response-size bounds, and concurrency. An actual-plug
 compatibility test verifies the unchanged legacy history DTO. No tests render
 ImGui or execute native game functions.
 
-Travel adds 39 linked-production policy/state-machine cases: rejected/busy/missing IPC,
+The travel suite covers rejected/busy/missing IPC,
 same-world and already-open marketboard, cross-DC logout/loading, correct character
 and world, stable readiness, no-op/throwing submissions, single-stage submission,
 timeouts, stop-follow-up/draining, recovery, conflicts, AR's mirrored Lifestream busy
 state, genuine Multi-mode conflicts, and throttled diagnostics.
-Combined managed evidence: 404 acquisition/source tests and 54 actual-plugin
-compatibility tests (458 total). Native start-guard and IPC/UI acceptance still
-requires the controlled in-game checks below.
+Acquisition tests also cover whole-stack route selection, partial seller lists,
+receipt reconciliation, stale-listing recovery, and standalone command and IPC
+ownership. Automated tests do not verify native clicks, travel, or purchase
+settlement in the game.
 
 Read-only schema smoke check: Universalis `/api/v2/Aether/2?listings=1&entries=0`
 returned `itemID`, `lastUploadTime`, and listings with unit price, quantity, quality,
@@ -190,4 +214,8 @@ investigation; their cause is not established and they did not prevent arrival.
 - [ ] Busy/missing Lifestream, unsupported destination, disabled DC travel, and no-op command.
 - [ ] Wrong-character/world, timeout, stop-follow-up, and manual recovery behavior.
 - [ ] Competing automation starts/AR handoffs are rejected without stopping unrelated work.
-- [ ] Closing Vulcan does not cancel observation; no purchase or automatic return occurs.
+- [ ] Closing Vulcan does not cancel travel observation; travel-only requests do
+      not buy or return home.
+- [ ] Verify a standalone split-stack order through `/vmb buy` and IPC in-game.
+- [ ] Verify the rejection toast, same-world listing refresh, and replacement
+      purchase after a listing disappears.
