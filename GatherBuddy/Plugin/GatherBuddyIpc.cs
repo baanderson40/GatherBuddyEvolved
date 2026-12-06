@@ -135,6 +135,13 @@ public sealed class GatherBuddyIpc : IDisposable
         => GatherBuddy.AutoGather.Enabled = enabled;
 
     [EzIPC]
+    public bool TrySetAutoGatherEnabled(bool enabled)
+    {
+        SetAutoGatherEnabled(enabled);
+        return IsAutoGatherEnabled() == enabled;
+    }
+
+    [EzIPC]
     public bool IsAutoGatherWaiting()
         => GatherBuddy.AutoGather.Waiting;
 
