@@ -705,10 +705,12 @@ public partial class VulcanWindow
         var firstList = folderRunning ? null : GatherBuddy.CraftingListManager.GetListsInFolder(folderPath)
             .FirstOrDefault(CraftingGatherBridge.HasFolderWork);
         var materialsWindow = GatherBuddy.CraftingMaterialsWindow;
+        var materialsShown = materialsWindow is { IsOpen: true, IsMinimized: false };
         var materialsTooltip = folderRunning ? "Show materials for the active list."
             : firstList != null ? $"Preview materials for {firstList.Name}, the first runnable list in this folder."
             : "This folder has no runnable lists. Select a subfolder to preview its materials.";
-        if (M3Widgets.Button("##folder_preview_materials", "Materials", M3ButtonStyle.Outlined, FontAwesomeIcon.Boxes,
+        if (M3Widgets.Button("##folder_preview_materials", "Materials",
+                materialsShown ? M3ButtonStyle.Tonal : M3ButtonStyle.Outlined, FontAwesomeIcon.Boxes,
                 enabled: materialsWindow != null && (folderRunning || firstList != null), tooltip: materialsTooltip))
             materialsWindow?.OpenFolderMaterials(firstList);
 
