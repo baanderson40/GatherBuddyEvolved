@@ -125,9 +125,11 @@ public sealed class CraftingExecutionPlan
 
     public Dictionary<uint, IngredientQualityDemand> BuildQualityTargetsForItems(IReadOnlyDictionary<uint, int> requestedItems)
     {
-        var targets = requestedItems.Keys.ToDictionary(
-            itemId => itemId,
-            itemId => IngredientDemands.GetValueOrDefault(itemId));
+        var targets = new Dictionary<uint, IngredientQualityDemand>(requestedItems.Count);
+        foreach (var itemId in requestedItems.Keys)
+        {
+            targets.Add(itemId, IngredientDemands.GetValueOrDefault(itemId));
+        }
 
         foreach (var (itemId, totalNeeded) in requestedItems)
         {
@@ -156,11 +158,10 @@ public sealed class CraftingExecutionPlan
         Precrafts = [with(resolvedPlan.Precrafts)];
         RetainerConsumedCraftables = [with(resolvedPlan.RetainerConsumedCraftables)];
         IngredientDemands = [with(resolvedPlan.IngredientDemands)];
-        OriginalRecipes = [.. resolvedPlan.OriginalRecipes
-            .Select(item => new CraftingListItem(item.RecipeId, item.Quantity)
-            {
-                IsOriginalRecipe = true,
-            })];
+        OriginalRecipes = resolvedPlan.OriginalRecipes.ConvertAll(item => new CraftingListItem(item.RecipeId, item.Quantity)
+        {
+            IsOriginalRecipe = true,
+        });
         Queue = CraftingListQueueBuilder.CreateExpandedQueue(_planningSnapshot, resolvedPlan);
     }
 }

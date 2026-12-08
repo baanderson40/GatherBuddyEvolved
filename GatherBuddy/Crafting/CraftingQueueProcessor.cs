@@ -561,12 +561,15 @@ public partial class CraftingQueueProcessor
 
         var recipeItem = QueueItems[_currentQueueIndex];
 
-        if (RecipeManager.GetRecipe(recipeItem.RecipeId) is { } recipe
-            && !CraftingContextResolver.UsesRaphaelSolver(ResolveLiveCraftContext(recipeItem, recipe)))
+        if (RecipeManager.GetRecipe(recipeItem.RecipeId) is { } recipe)
         {
-            _currentState = QueueState.ReadyForCraft;
-            StateChanged?.Invoke(_currentState);
-            return;
+            var context = ResolveLiveCraftContext(recipeItem, recipe);
+            if (UsesAdaptiveSeedPreparation(context) || !CraftingContextResolver.UsesRaphaelSolver(context))
+            {
+                _currentState = QueueState.ReadyForCraft;
+                StateChanged?.Invoke(_currentState);
+                return;
+            }
         }
         if (IsRaphaelSolutionReady(recipeItem))
         {
@@ -587,6 +590,9 @@ public partial class CraftingQueueProcessor
             }
         }
     }
+
+    private static bool UsesAdaptiveSeedPreparation(CraftingExecutionContext context)
+        => context.EffectiveSolverMode == VulcanSolverMode.Adaptive && !context.UseQuickSynthesis;
 
     private bool IsRaphaelSolutionReady(CraftingListItem recipeItem)
     {

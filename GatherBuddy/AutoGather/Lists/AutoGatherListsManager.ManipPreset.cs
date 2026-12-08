@@ -167,7 +167,7 @@ public partial class AutoGatherListsManager
 
     private unsafe bool ValidateFishingBait(AutoGatherList list)
     {
-        if (GatherBuddy.Config.AutoGatherConfig.UseAutoHookGlobalPreset)
+        if (GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Global)
         {
             return true;
         }
@@ -196,7 +196,7 @@ public partial class AutoGatherListsManager
             var missingBaits = new System.Collections.Generic.HashSet<uint>();
             const uint VersatileLureId = 29717;
             var versatileLureCount = GetInventoryItemCount(VersatileLureId);
-            var customPresetBaitIds = GatherBuddy.Config.AutoGatherConfig.UseExistingAutoHookPresets
+            var customPresetBaitIds = GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Existing
                 ? GetCustomPresetBaitIds()
                 : null;
             var inventoryCounts = new Dictionary<uint, uint>();
@@ -260,7 +260,7 @@ public partial class AutoGatherListsManager
             return true;
         }
 
-        if (GatherBuddy.Config.AutoGatherConfig.UseAutoHookGlobalPreset)
+        if (GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Global)
         {
             return true;
         }
@@ -280,7 +280,7 @@ public partial class AutoGatherListsManager
                 return true;
             }
 
-            if (GatherBuddy.Config.AutoGatherConfig.UseExistingAutoHookPresets)
+            if (GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Existing)
             {
                 var customBaitId = GetCustomPresetBaitId(fish.ItemId);
                 if (customBaitId.HasValue)
@@ -545,51 +545,14 @@ public partial class AutoGatherListsManager
     }
 
     public bool RemoveCompletedItemFromLists(IGatherable item)
-    {
-        var removedAny = false;
-        foreach (var list in _fileSystem.Values)
-        {
-            if (!list.Enabled || !list.RemoveCompletedItems || list.Fallback)
-            {
-                continue;
-            }
-
-            if (!list.EnabledItems.TryGetValue(item, out var itemEnabled) || !itemEnabled)
-            {
-                continue;
-            }
-
-            var totalCount = GetListTotalCount(list, item);
-            if (!list.Quantities.TryGetValue(item, out var quantity) || totalCount < quantity)
-            {
-                continue;
-            }
-
-            var index = list.Items.IndexOf(item);
-            if (index < 0)
-            {
-                continue;
-            }
-
-            GatherBuddy.Log.Debug(
-                $"[Auto-Gather] Auto-removing completed item '{item.Name[GatherBuddy.Language]}' from list '{list.Name}' ({totalCount}/{quantity}).");
-            list.RemoveAt(index);
-            removedAny = true;
-        }
-
-        if (!removedAny)
-        {
-            return false;
-        }
-
-        Save();
-        SetActiveItems();
-        return true;
-    }
+        => RemoveCompletedItemsFromLists(item);
 
     public bool RemoveCompletedItemsFromLists()
+        => RemoveCompletedItemsFromLists(null);
+
+    private bool RemoveCompletedItemsFromLists(IGatherable? onlyItem)
     {
-        if (!RemoveCompletedItemsFromEnabledLists())
+        if (!RemoveCompletedItemsFromEnabledLists(onlyItem))
         {
             return false;
         }
@@ -599,7 +562,7 @@ public partial class AutoGatherListsManager
         return true;
     }
 
-    private bool RemoveCompletedItemsFromEnabledLists()
+    private bool RemoveCompletedItemsFromEnabledLists(IGatherable? onlyItem)
     {
         var removedAny = false;
         foreach (var list in _fileSystem.Values)
@@ -612,26 +575,14 @@ public partial class AutoGatherListsManager
             for (var i = list.Items.Count - 1; i >= 0; --i)
             {
                 var item = list.Items[i];
-                if (!list.EnabledItems.TryGetValue(item, out var itemEnabled) || !itemEnabled)
+                if ((onlyItem == null || item == onlyItem)
+                    && list.EnabledItems.TryGetValue(item, out var enabled) && enabled
+                    && list.Quantities.TryGetValue(item, out var quantity) && GetListTotalCount(list, item) >= quantity)
                 {
-                    continue;
+                    GatherBuddy.Log.Debug($"[Auto-Gather] Auto-removing completed item '{item.Name[GatherBuddy.Language]}' from list '{list.Name}'.");
+                    list.RemoveAt(i);
+                    removedAny = true;
                 }
-
-                if (!list.Quantities.TryGetValue(item, out var quantity))
-                {
-                    continue;
-                }
-
-                var totalCount = GetListTotalCount(list, item);
-                if (totalCount < quantity)
-                {
-                    continue;
-                }
-
-                GatherBuddy.Log.Debug(
-                    $"[Auto-Gather] Auto-removing completed item '{item.Name[GatherBuddy.Language]}' from list '{list.Name}' ({totalCount}/{quantity}).");
-                list.RemoveAt(i);
-                removedAny = true;
             }
         }
 

@@ -8,5 +8,6 @@ public sealed class VendorBuyListDefinition
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public bool IsAutomationIpcTemporary { get; set; }
     public List<VendorBuyListEntry> Entries { get; set; } = [];
 }

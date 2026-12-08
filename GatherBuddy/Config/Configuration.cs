@@ -284,6 +284,7 @@ public partial class Configuration : IPluginConfiguration
                 config.Migrate15To16();
                 config.Migrate16To17();
                 config.Migrate17To18();
+                changed |= config.AutoGatherConfig.MigrateAutoHookPresetMode();
                 changed |= config.HiddenGatherableLevelFilters == null;
                 config.HiddenGatherableLevelFilters ??= [];
                 changed |= config.HiddenGatherableFolkloreFilters == null;

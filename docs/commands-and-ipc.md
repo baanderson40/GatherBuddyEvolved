@@ -95,6 +95,8 @@ Market Board purchases require the global Market Board purchase setting to be en
 
 ## IPC endpoints
 
+See [Automation IPC](AutomationIPC.md) for the upstream `Automation.*`, `Vulcan.*`, `AutoGather.*`, and `Vendor.*` list-run endpoints. The endpoints below retain their existing signatures.
+
 The names below are exact. **Function** endpoints return a value via `InvokeFunc`; **Action** endpoints are called via `InvokeAction` and return nothing. **Events** are subscribed to and return nothing. `string` labeled **JSON** means serialized JSON, not a typed object. Pass the returned `operationId` GUID as a `string` to subsequent calls.
 
 ### General and AutoGather

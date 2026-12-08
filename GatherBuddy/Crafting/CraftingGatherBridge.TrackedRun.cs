@@ -16,11 +16,17 @@ public static partial class CraftingGatherBridge
     internal static bool TrackedCancellationPending => _trackedCraftingRun?.CancelRequested == true;
 
     internal static bool StartTrackedList(TrackedCraftingRun run, CraftingListDefinition list)
+        => StartTrackedRun(run, () => StartSavedList(list));
+
+    internal static bool StartTrackedPlan(TrackedCraftingRun run, CraftingExecutionPlan plan, CraftingListConsumableSettings consumables)
+        => StartTrackedRun(run, () => StartQueueCraftAndGather(plan, consumables));
+
+    private static bool StartTrackedRun(TrackedCraftingRun run, Func<bool> start)
     {
         var character = Dalamud.PlayerState.ContentId;
         if (character == 0 || _trackedCraftingRun != null || _queueProcessor != null || _folderRun != null
             || _waitingForGatherComplete || _recipeIdToCraft != 0 || CraftingGameInterop.HasPendingHomeTravel
-            || !StartSavedList(list)) return false;
+            || !start()) return false;
         _trackedCraftingRun = run;
         _trackedCharacter = character;
         _trackedQueueCleared = false;

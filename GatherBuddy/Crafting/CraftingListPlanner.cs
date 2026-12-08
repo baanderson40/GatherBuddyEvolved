@@ -1,8 +1,8 @@
 using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 using System;
-using System.Collections.Generic;
 using System.Linq;
+using System.Collections.Generic;
 
 namespace GatherBuddy.Crafting;
 
@@ -115,7 +115,7 @@ public static class CraftingListPlanner
                         continue;
                     }
 
-                    var dependencyItem = _list.Recipes.FirstOrDefault(candidate => candidate.RecipeId == dependencyRecipe.Value.RowId);
+                    var dependencyItem = _list.Recipes.Find(candidate => candidate.RecipeId == dependencyRecipe.Value.RowId);
                     if (dependencyItem != null)
                     {
                         VisitOriginalRecipe(dependencyItem, processedRecipeIds, visitingRecipeIds, orderedRecipes);
@@ -253,7 +253,7 @@ public static class CraftingListPlanner
                 return;
             }
 
-            var existing = target.FirstOrDefault(item => item.RecipeId == recipeId && item.IsOriginalRecipe == isOriginalRecipe);
+            var existing = target.Find(item => item.RecipeId == recipeId && item.IsOriginalRecipe == isOriginalRecipe);
             if (existing != null)
             {
                 existing.Quantity += craftCount;

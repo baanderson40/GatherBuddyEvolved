@@ -167,12 +167,16 @@ public sealed partial class VendorBuyListManager : IDisposable
     }
 
     public VendorBuyListDefinition CreateList(string name = DefaultVendorBuyListName, bool setActive = true)
+        => CreateList(name, setActive, automationIpcTemporary: false);
+
+    internal VendorBuyListDefinition CreateList(string name, bool setActive, bool automationIpcTemporary)
     {
         EnsureListState();
 
         var list = new VendorBuyListDefinition
         {
             Name = MakeUniqueListName(name),
+            IsAutomationIpcTemporary = automationIpcTemporary,
         };
         GatherBuddy.Config.VendorBuyLists.Add(list);
         if (setActive)

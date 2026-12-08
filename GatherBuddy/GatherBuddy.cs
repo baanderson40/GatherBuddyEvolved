@@ -107,6 +107,7 @@ public partial class GatherBuddy : IDalamudPlugin
     internal Gui.CollectablesWindow? _collectablesWindow;
 
     internal readonly GatherBuddyIpc Ipc;
+    internal readonly AutomationIpc  AutomationIpc;
     //    internal readonly WotsitIpc Wotsit;
 
     public GatherBuddy(IDalamudPluginInterface pluginInterface)
@@ -225,6 +226,7 @@ public partial class GatherBuddy : IDalamudPlugin
             Dalamud.Framework.Update += Update;
 
             Ipc = new GatherBuddyIpc(this);
+            AutomationIpc = new AutomationIpc(this);
             CheckForOGGB();
             //Wotsit = new WotsitIpc();
         }
@@ -282,7 +284,7 @@ public partial class GatherBuddy : IDalamudPlugin
             {
                 Log.Error("First Party GatherBuddy detected. Please uninstall it to use this version.");
                 Communicator.PrintError(
-                    "[GatherBuddy Reborn] First Party GatherBuddy detected. Please uninstall it and restart your game to use this version.");
+                    "[GatherBuddy Reborn] The original GatherBuddy plugin is installed. Please uninstall it and restart your game to use GatherBuddy Reborn.");
                 break;
             }
         }
@@ -390,6 +392,7 @@ public partial class GatherBuddy : IDalamudPlugin
         Config?.SaveIfDirty(force: true);
         MarketboardService?.Dispose();
         RaphaelSolveCoordinator?.Save();
+        AutomationIpc?.Dispose();
         Dalamud.Framework?.Update -= Update;
 
         if (WindowSystem != null)
@@ -403,6 +406,7 @@ public partial class GatherBuddy : IDalamudPlugin
             Dalamud.PluginInterface.UiBuilder.OpenMainUi -= Interface.Toggle;
         }
         Crafting.CraftingGatherBridge.StopQueueImmediately();
+        AutoGather?.Dispose();
         _craftingLogCraftControls?.Dispose();
         _craftingLogCraftControls = null;
         if (_kamiToolKitReady)
@@ -415,7 +419,6 @@ public partial class GatherBuddy : IDalamudPlugin
         FishRecorder?.Dispose();
         ContextMenu?.Dispose();
         UptimeManager?.Dispose();
-        AutoGather?.Dispose();
         CollectableManager?.Dispose();
         VendorBuyListManager?.Dispose();
         VendorPurchaseManager?.Dispose();

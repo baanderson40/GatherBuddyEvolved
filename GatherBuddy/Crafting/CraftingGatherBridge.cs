@@ -10,8 +10,8 @@ using GatherBuddy.Plugin;
 using GatherBuddy.Vulcan.Vendors;
 using Lumina.Excel.Sheets;
 using System;
-using System.Collections.Generic;
 using System.Linq;
+using System.Collections.Generic;
 
 namespace GatherBuddy.Crafting;
 
@@ -90,6 +90,33 @@ public static partial class CraftingGatherBridge
             or CraftingQueueProcessor.QueueState.WithdrawingFromRetainer or CraftingQueueProcessor.QueueState.WaitingForRetainerTravel);
     public static bool IsAcquiringMaterialsFor(Guid session)
         => IsAcquiringMaterials && _activeExecutionPlan?.AcquisitionSessionId == session;
+
+    /// <summary> True while a crafting list (queue mode) is running, paused or finishing up. </summary>
+    public static bool IsQueueActive
+        => _isQueueMode && _queueProcessor != null;
+
+    /// <summary> The processor of the crafting list that is currently running, or null. </summary>
+    public static CraftingQueueProcessor? ActiveQueueProcessor
+        => _isQueueMode ? _queueProcessor : null;
+
+    /// <summary>
+    /// Raised right before a running crafting list is torn down, while the processor still holds its queue.
+    /// The flag is true when the list was stopped through <see cref="StopQueue"/> and false when it ran to completion.
+    /// </summary>
+    public static event Action<CraftingQueueProcessor, bool>? QueueEnding;
+
+    private static void RaiseQueueEnding(CraftingQueueProcessor processor, bool stopped)
+    {
+        try
+        {
+            QueueEnding?.Invoke(processor, stopped);
+        }
+        catch (Exception ex)
+        {
+            GatherBuddy.Log.Error($"[CraftingGatherBridge] Error in QueueEnding handler: {ex}");
+        }
+    }
+
     public static AutoGatherList? GetTemporaryGatherList() => _gatherList;
     private static RetainedGatherTargets? _retainedGatherTargets;
     public static bool HasRetainedGatherTargets => _retainedGatherTargets != null;
@@ -320,6 +347,7 @@ public static partial class CraftingGatherBridge
                     return;
                 var completion = _queueProcessor.SuccessfulCompletionTicket;
                 GatherBuddy.Log.Information("[CraftingGatherBridge] All completion tasks done, cleaning up");
+                RaiseQueueEnding(_queueProcessor, false);
                 RestoreDisabledGatherLists();
                 _queueProcessor.DetachCraftEvents();
                 if (_folderRun != null) GatherBuddy.CraftingMaterialsWindow?.ReleaseFolderList();
@@ -485,7 +513,15 @@ public static partial class CraftingGatherBridge
         {
             if (_plugin != null)
             {
-                var enabledLists = _plugin.AutoGatherListsManager.Lists.Where(l => l.Enabled && !l.Fallback).ToList();
+                var enabledLists = new List<AutoGatherList>();
+                foreach (var l in _plugin.AutoGatherListsManager.Lists)
+                {
+                    if (l.Enabled && !l.Fallback)
+                    {
+                        enabledLists.Add(l);
+                    }
+                }
+
                 if (enabledLists.Count > 0)
                 {
                     _disabledGatherLists.Clear();
@@ -1071,6 +1107,11 @@ public static partial class CraftingGatherBridge
         if (_queueProcessor != null)
         {
             GatherBuddy.Log.Information("[CraftingGatherBridge] Stopping queue processor");
+            if (_isQueueMode)
+            {
+                RaiseQueueEnding(_queueProcessor, true);
+            }
+
             ResetCollectablesInterruptionState();
             _lastCollectablesHardFailLog = DateTime.MinValue;
             _ephemeralListId = null;
