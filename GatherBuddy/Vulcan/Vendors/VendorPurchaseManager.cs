@@ -9,6 +9,7 @@ using GatherBuddy.Plugin;
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace GatherBuddy.Vulcan.Vendors;
 
@@ -139,11 +140,91 @@ public sealed class VendorPurchaseManager : IDisposable
         && _request.ShopType == entry.ShopType
         && VendorPreferenceHelper.MatchesVendor(_request.Vendor, npc);
 
+    private static readonly int[] EndwalkerSharedFateRank3Achievements = [3022, 3023, 3024, 3025, 3026, 3027];
+    private static readonly int[] DawntrailSharedFateRank4Achievements = [3559, 3560, 3561, 3562, 3563, 3564];
+    private const long AchievementRequestCooldownMs = 5000;
+    private static long _lastAchievementRequestTick;
+
     private static bool IsDirectSpecialShopPurchaseSupported(VendorShopEntry entry, VendorNpc vendor)
         => entry.Group is VendorCurrencyGroup.Tomestones or VendorCurrencyGroup.BicolorGemstones or VendorCurrencyGroup.Scrips
         && vendor.MenuShopType == VendorMenuShopType.SpecialShop
         && vendor.ShopItemIndex >= 0
-        && vendor.SourceShopId != 0;
+        && vendor.SourceShopId != 0
+        && (entry.Group != VendorCurrencyGroup.BicolorGemstones || IsGemstoneTraderUnlocked(vendor));
+
+    private static bool IsGemstoneTraderUnlocked(VendorNpc vendor)
+        => vendor.NpcId switch
+        {
+            1027998 or 1027538 => AreShadowbringersCityGemstoneTradersUnlocked(),
+            1037055 or 1037304 => AreAllAchievementsCompleted(EndwalkerSharedFateRank3Achievements),
+            1038004            => IsQuestCompleted(69995),
+            1048383 or 1049082 => AreAllAchievementsCompleted(DawntrailSharedFateRank4Achievements),
+            _                  => true,
+        };
+
+    private static unsafe bool AreShadowbringersCityGemstoneTradersUnlocked()
+    {
+        var uiState = UIState.Instance();
+        return uiState != null && uiState->IsUnlockLinkUnlockedOrQuestCompleted(69190)
+            && uiState->IsUnlockLinkUnlocked(81) && uiState->IsUnlockLinkUnlocked(83)
+            && uiState->IsUnlockLinkUnlocked(85) && uiState->IsUnlockLinkUnlocked(87)
+            && uiState->IsUnlockLinkUnlocked(89) && uiState->IsUnlockLinkUnlocked(91);
+    }
+
+    private static unsafe bool IsQuestCompleted(uint questId)
+    {
+        var uiState = UIState.Instance();
+        return uiState != null && uiState->IsUnlockLinkUnlockedOrQuestCompleted(questId);
+    }
+
+    private static unsafe bool AreAllAchievementsCompleted(ReadOnlySpan<int> achievementIds)
+    {
+        var achievement = Achievement.Instance();
+        if (achievement == null)
+        {
+            return false;
+        }
+
+        if (!achievement->IsLoaded())
+        {
+            if (achievement->State == Achievement.AchievementState.Invalid)
+            {
+                var now = Environment.TickCount64;
+                var previous = Volatile.Read(ref _lastAchievementRequestTick);
+                if (now - previous >= AchievementRequestCooldownMs
+                 && Interlocked.CompareExchange(ref _lastAchievementRequestTick, now, previous) == previous)
+                {
+                    if (Dalamud.Framework.IsInFrameworkUpdateThread)
+                    {
+                        achievement->RequestCompletedAchievements();
+                    }
+                    else
+                    {
+                        _ = Dalamud.Framework.RunOnFrameworkThread(() =>
+                        {
+                            var ach = Achievement.Instance();
+                            if (ach != null && ach->State == Achievement.AchievementState.Invalid)
+                            {
+                                ach->RequestCompletedAchievements();
+                            }
+                        });
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        foreach (var achievementId in achievementIds)
+        {
+            if (!achievement->IsComplete(achievementId))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool IsGrandCompanyPurchaseSupported(VendorNpc vendor)
         => vendor.MenuShopType == VendorMenuShopType.GrandCompanyShop
@@ -658,6 +739,13 @@ public sealed class VendorPurchaseManager : IDisposable
             }
         }
 
+        if (DateTime.UtcNow - _stateStartTime > ShopOpenTimeout)
+        {
+            Fail($"Timed out opening {_request.Vendor.Name}'s {DescribeShopLabel(_request)} for {_request.ItemName}.",
+                vendorRouteUnavailable: true);
+            return;
+        }
+
         if (DateTime.UtcNow - _lastActionTime >= ActionThrottle)
         {
             if (VendorInteractionHelper.TryClickTalk())
@@ -670,7 +758,6 @@ public sealed class VendorPurchaseManager : IDisposable
             if (VendorInteractionHelper.TrySelectShopOption(_request.Vendor, out var selectionError))
             {
                 _lastActionTime = DateTime.UtcNow;
-                _stateStartTime = DateTime.UtcNow;
                 _statusText = $"Selecting {_request.ItemName}'s vendor route";
                 return;
             }
@@ -682,24 +769,9 @@ public sealed class VendorPurchaseManager : IDisposable
             }
         }
 
-        if (_interactionAttempts == 0 || DateTime.UtcNow - _lastActionTime >= InteractionCooldown)
+        if (_interactionAttempts < MaxInteractionTries && DateTime.UtcNow - _lastActionTime >= InteractionCooldown)
         {
-            if (AttemptVendorInteraction("Opening shop"))
-            {
-                return;
-            }
-        }
-
-        if (DateTime.UtcNow - _stateStartTime > ShopOpenTimeout)
-        {
-            if (_interactionAttempts >= MaxInteractionTries)
-            {
-                Fail($"Timed out opening {_request.Vendor.Name}'s {DescribeShopLabel(_request)} for {_request.ItemName}.", vendorRouteUnavailable: true);
-                return;
-            }
-
-            AttemptVendorInteraction("Retrying shop interaction");
-            _stateStartTime = DateTime.UtcNow;
+            AttemptVendorInteraction();
         }
     }
 
@@ -1439,23 +1511,20 @@ public sealed class VendorPurchaseManager : IDisposable
         }
     }
 
-    private bool AttemptVendorInteraction(string reason)
+    private void AttemptVendorInteraction()
     {
         if (_request == null)
         {
-            return false;
+            return;
         }
 
         _interactionAttempts++;
         _lastActionTime = DateTime.UtcNow;
 
-        if (!VendorInteractionHelper.TryInteractWithTarget(_request.Location))
+        if (VendorInteractionHelper.TryInteractWithTarget(_request.Location))
         {
-            return false;
+            _statusText = $"Opening shop with {_request.Vendor.Name}";
         }
-
-        _statusText = $"{reason} with {_request.Vendor.Name}";
-        return true;
     }
 
     private void Complete(string message)
