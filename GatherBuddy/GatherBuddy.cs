@@ -221,7 +221,6 @@ public partial class GatherBuddy : IDalamudPlugin
             NativeItemTooltipBridge = new Gui.NativeItemTooltipBridge();
             WindowSystem.AddWindow(Interface);
             WindowSystem.AddWindow(new GatherWindow(this));
-            WindowSystem.AddWindow(new GatherWindowMinimal(this));
             WindowSystem.AddWindow(new FishTimerWindow(FishRecorder));
             WindowSystem.AddWindow(new SpearfishingHelper(GameData));
             WindowSystem.AddWindow(_vulcanWindow);
