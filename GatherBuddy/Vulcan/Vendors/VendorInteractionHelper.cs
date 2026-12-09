@@ -363,13 +363,14 @@ public static class VendorInteractionHelper
         if (addonName == "ShopExchangeCurrencyDialog")
         {
             var exchangeButton = addon->GetComponentButtonById(17);
-            if (exchangeButton != null && TryClickComponentButton(addon, exchangeButton))
+            if (exchangeButton != null)
             {
-                return true;
+                if (!exchangeButton->IsEnabled) return false;
+                if (TryClickComponentButton(addon, exchangeButton)) return true;
             }
         }
 
-        Callback.Fire(addon, true, 0);
+        if (!Callback.TryFire(addon, true, 0)) return false;
         addon->Close(true);
         return true;
     }
@@ -482,12 +483,6 @@ public static class VendorInteractionHelper
             return false;
         }
 
-        var selectItem = stackalloc AtkValue[]
-        {
-            new() { Type = ValueType.Int, Int = 14 },
-            new() { Type = ValueType.UInt, UInt = (uint)itemIndex },
-            new() { Type = ValueType.UInt, UInt = Math.Max(1u, quantity) },
-        };
         if (!TryGetVisibleInclusionShopItemIndex(addon, requestedItemId, out var liveItemIndex, out error))
         {
             return false;
@@ -498,9 +493,7 @@ public static class VendorInteractionHelper
             GatherBuddy.Log.Debug($"[VendorInteractionHelper] Remapped InclusionShop item index from stored index {itemIndex} to live index {liveItemIndex} for requested item {requestedItemId}");
         }
 
-        selectItem[1].UInt = (uint)liveItemIndex;
-        addon->FireCallback(3, selectItem);
-        return true;
+        return Callback.TryFire(addon, true, InclusionShopSelectionArguments((uint)liveItemIndex, quantity));
     }
 
     public static unsafe bool TrySelectSpecialShopItem(int itemIndex, uint requestedItemId, uint quantity, out string? error, bool exactIndex = false)
@@ -512,11 +505,10 @@ public static class VendorInteractionHelper
             return false;
         }
 
-        var batchQuantity = (int)Math.Max(1u, quantity);
+        var batchQuantity = Math.Max(1u, quantity);
         if (GenericHelpers.TryGetAddonByName("ShopExchangeItem", out var itemShop) && itemShop->IsVisible)
         {
-            Callback.Fire(itemShop, true, 0, itemIndex, batchQuantity, 0);
-            return true;
+            return Callback.TryFire(itemShop, true, ShopSelectionArguments(itemIndex, batchQuantity));
         }
 
         if (GenericHelpers.TryGetAddonByName("ShopExchangeCurrency", out var currencyShop) && currencyShop->IsVisible)
@@ -533,8 +525,7 @@ public static class VendorInteractionHelper
                 GatherBuddy.Log.Debug($"[VendorInteractionHelper] Remapped ShopExchangeCurrency row from stored index {itemIndex} to live index {liveItemIndex} for requested item {requestedItemId}");
             }
 
-            Callback.Fire(currencyShop, true, 0, liveItemIndex, batchQuantity, 0);
-            return true;
+            return Callback.TryFire(currencyShop, true, ShopSelectionArguments(liveItemIndex, batchQuantity));
         }
 
         return false;
@@ -865,16 +856,21 @@ public static class VendorInteractionHelper
                 ? Math.Max(1u, quantity)
                 : 1u;
 
-        if (opensCurrencyExchange)
-        {
-            Callback.Fire(addon, true, 0, targetItem.Index, 1, 0, true, true, targetItem.ItemId, targetItem.IconId, targetItem.SealCost);
-        }
-        else
-        {
-            Callback.Fire(addon, true, 0, targetItem.Index, (int)selectedQuantity, 0, true, false, 0, 0, 0);
-        }
-        return true;
+        return Callback.TryFire(addon, true, GrandCompanySelectionArguments(targetItem.Index, selectedQuantity,
+            opensCurrencyExchange, targetItem.ItemId, targetItem.IconId, targetItem.SealCost));
     }
+
+    internal static object[] ShopSelectionArguments(int row, uint quantity)
+        => [0, row, checked((int)quantity), default(AtkValue)];
+
+    internal static object[] InclusionShopSelectionArguments(uint row, uint quantity)
+        => [14, row, Math.Max(1u, quantity)];
+
+    internal static object[] GrandCompanySelectionArguments(int row, uint quantity, bool opensCurrencyExchange,
+        uint itemId, uint iconId, uint sealCost)
+        => opensCurrencyExchange
+            ? [0, row, 1, default(AtkValue), true, true, itemId, iconId, sealCost]
+            : [0, row, checked((int)quantity), default(AtkValue), true, false, default(AtkValue), default(AtkValue), default(AtkValue)];
 
     public static unsafe bool TrySetGrandCompanyExchangeQuantity(uint quantity, out string? error)
     {
@@ -907,31 +903,13 @@ public static class VendorInteractionHelper
         return true;
     }
 
-    public static unsafe bool TryConfirmPurchase()
-    {
-        if (TryConfirmShopExchangeDialog("ShopExchangeItemDialog"))
-        {
-            return true;
-        }
-
-        if (TryConfirmShopExchangeDialog("ShopExchangeCurrencyDialog"))
-        {
-            return true;
-        }
-
-        return TryConfirmYesNo();
-    }
-
-    public static unsafe bool TryConfirmYesNo()
-        => TryConfirmYesNo(out _);
-
-    public static unsafe bool TryConfirmYesNo(out bool submitted, string? expectedItemName = null, uint expectedQuantity = 0)
+    private static unsafe bool TryConfirmYesNo(out bool submitted, out string status, string? expectedItemName, uint expectedQuantity)
     {
         submitted = false;
         if (!GenericHelpers.TryGetAddonByName<AddonSelectYesno>("SelectYesno", out var addon)
-         || !addon->AtkUnitBase.IsVisible
-         || addon->YesButton == null)
+         || !addon->AtkUnitBase.IsVisible)
         {
+            status = "Waiting for the vendor confirmation dialog.";
             return false;
         }
 
@@ -942,6 +920,7 @@ public static class VendorInteractionHelper
             {
                 if (ConfirmationPromptDiagnostics.TryLog(expectedItemName, prompt, out var suppressed))
                     GatherBuddy.Log.Debug($"[VendorInteractionHelper] Holding SelectYesno for unrelated/ambiguous InclusionShop confirmation; expected item='{expectedItemName}', prompt='{prompt}'{DiagnosticThrottle.Suffix(suppressed)}");
+                status = "The vendor confirmation does not match the authorized item.";
                 return false;
             }
             if (expectedQuantity > 0 && !Regex.IsMatch(prompt,
@@ -950,23 +929,32 @@ public static class VendorInteractionHelper
             {
                 if (ConfirmationPromptDiagnostics.TryLog(expectedItemName, $"quantity={expectedQuantity};prompt={prompt}", out var suppressed))
                     GatherBuddy.Log.Debug($"[VendorInteractionHelper] Holding InclusionShop confirmation without visible transaction quantity; expected={expectedQuantity}; item='{expectedItemName}'; prompt='{prompt}'{DiagnosticThrottle.Suffix(suppressed)}");
+                status = "The vendor confirmation does not show the authorized quantity.";
                 return false;
             }
         }
 
-        if (TryCheckSelectYesnoConfirmationBox(addon))
+        var dialog = new AddonMaster.SelectYesno(addon);
+        if (dialog.CheckConfirmBox())
         {
+            status = "Vendor confirmation checkbox selected; waiting for OK.";
             return true;
         }
 
-        new AddonMaster.SelectYesno((nint)addon).Yes();
-        submitted = true;
-        return true;
+        if (!dialog.CanAccept)
+        {
+            status = "Vendor confirmation is open, but OK is unavailable or disabled.";
+            return false;
+        }
+
+        submitted = dialog.TryYes();
+        status = submitted ? "Vendor confirmation submitted." : "Could not send the vendor confirmation callback.";
+        return submitted;
     }
 
-    // Owned execution must not repeat exchange submission while waiting for the final Yes/No.
-    public static bool TryConfirmOwnedPurchase(bool exchangeAlreadyConfirmed, out bool exchangeConfirmed, out bool submitted,
-        string? expectedItemName = null, uint expectedQuantity = 0)
+    // An intermediate dialog may lead to a final Yes/No or settle directly. Do not submit it twice.
+    internal static bool TryConfirmPurchase(bool exchangeAlreadyConfirmed, out bool exchangeConfirmed, out bool submitted,
+        out string status, string? expectedItemName, uint expectedQuantity)
     {
         exchangeConfirmed = exchangeAlreadyConfirmed;
         submitted = false;
@@ -974,9 +962,10 @@ public static class VendorInteractionHelper
             || TryConfirmShopExchangeDialog("ShopExchangeCurrencyDialog")))
         {
             exchangeConfirmed = true;
+            status = "Vendor exchange dialog submitted; waiting for confirmation or inventory.";
             return true;
         }
-        return TryConfirmYesNo(out submitted, expectedItemName, expectedQuantity);
+        return TryConfirmYesNo(out submitted, out status, expectedItemName, expectedQuantity);
     }
 
     public static unsafe bool TryExitVendorInteraction()
@@ -1442,39 +1431,6 @@ public static class VendorInteractionHelper
             ValueType.Int => (uint)Math.Max(0, value.Int),
             _ => 0,
         };
-    }
-
-    private static unsafe bool TryCheckSelectYesnoConfirmationBox(AddonSelectYesno* addon)
-    {
-        var checkbox = addon->ConfirmCheckBox;
-        if (checkbox == null || checkbox->AtkResNode == null || !checkbox->AtkResNode->IsVisible() || checkbox->IsChecked)
-        {
-            return false;
-        }
-
-        if (!checkbox->IsEnabled)
-        {
-            return false;
-        }
-
-        var checkboxNode = checkbox->OwnerNode;
-        if (checkboxNode == null)
-        {
-            return false;
-        }
-
-        var eventPointer = checkboxNode->AtkResNode.AtkEventManager.Event;
-        if (eventPointer == null)
-        {
-            return false;
-        }
-
-        var atkEvent = (AtkEvent*)eventPointer;
-        var data = stackalloc AtkEventData[1];
-        data[0] = default;
-        addon->AtkUnitBase.ReceiveEvent(atkEvent->State.EventType, (int)atkEvent->Param, atkEvent, data);
-        checkbox->SetChecked(true);
-        return true;
     }
 
     private static unsafe bool IsGrandCompanyTabSelected(uint baseNodeId, int tabIndex, string tabType, out string? error)

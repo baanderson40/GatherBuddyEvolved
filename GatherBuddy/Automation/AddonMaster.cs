@@ -68,13 +68,12 @@ public static unsafe class AddonMaster
         public static string NormalizePromptText(string text)
             => System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
 
-        public void Yes()
-        {
-            if (Addon->YesButton != null && Addon->YesButton->IsEnabled)
-            {
-                Callback.Fire(Base, true, 0);
-            }
-        }
+        public void Yes() => TryYes();
+
+        internal bool CanAccept => Addon->YesButton != null
+            && Addon->YesButton->AtkComponentBase.OwnerNode != null && Addon->YesButton->IsEnabled;
+
+        internal bool TryYes() => CanAccept && Callback.TryFire(Base, true, 0);
 
         public bool CheckConfirmBox()
         {

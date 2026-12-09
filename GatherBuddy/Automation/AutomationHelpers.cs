@@ -25,11 +25,14 @@ public static unsafe class Callback
     }
 
     public static void Fire(AtkUnitBase* unitBase, bool updateState, params object[] values)
+        => TryFire(unitBase, updateState, values);
+
+    internal static bool TryFire(AtkUnitBase* unitBase, bool updateState, params object[] values)
     {
         if (unitBase == null)
         {
             GatherBuddy.Log.Error("[Callback] Attempted to fire callback on null UnitBase");
-            return;
+            return false;
         }
 
         if (_fireCallbackPtr == null)
@@ -41,9 +44,10 @@ public static unsafe class Callback
         if (atkValues == null)
         {
             GatherBuddy.Log.Error("[Callback] Failed to allocate memory for AtkValues");
-            return;
+            return false;
         }
 
+        var initializedCount = 0;
         try
         {
             for (var i = 0; i < values.Length; i++)
@@ -84,20 +88,23 @@ public static unsafe class Callback
                         GatherBuddy.Log.Error($"[Callback] Unable to convert type {value?.GetType()} to AtkValue");
                         throw new ArgumentException($"Unable to convert type {value?.GetType()} to AtkValue");
                 }
+                initializedCount++;
             }
 
             var addonName = unitBase->NameString;
             GatherBuddy.Log.Verbose($"[Callback] Firing on {addonName}, valueCount={values.Length}, updateState={updateState}");
 
             _fireCallbackPtr(unitBase, (uint)values.Length, atkValues, updateState);
+            return true;
         }
         catch (Exception e)
         {
             GatherBuddy.Log.Error($"[Callback] Exception during callback fire: {e.Message}");
+            return false;
         }
         finally
         {
-            for (var i = 0; i < values.Length; i++)
+            for (var i = 0; i < initializedCount; i++)
             {
                 if (atkValues[i].Type == ValueType.String)
                 {

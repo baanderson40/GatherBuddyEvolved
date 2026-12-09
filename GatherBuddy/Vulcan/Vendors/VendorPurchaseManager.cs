@@ -109,7 +109,7 @@ public sealed class VendorPurchaseManager : IDisposable
     private uint _currencyBeforeBatch;
     private ulong _confirmedCurrencySpent;
     private bool _accountingUncertain;
-    private bool _ownedExchangeConfirmed;
+    private bool _exchangeDialogConfirmed;
     private readonly VendorExchangeReadiness _exchangeReadiness = new();
     private int _submittedExchangeIndex = -1;
     private static readonly DiagnosticThrottle<string> ExchangeDiagnostics = new(TimeSpan.FromSeconds(5), 64);
@@ -422,7 +422,7 @@ public sealed class VendorPurchaseManager : IDisposable
 
         _currentBatchQuantity = 0;
         _submittedOutputQuantity = 0;
-        _ownedExchangeConfirmed = false;
+        _exchangeDialogConfirmed = false;
         _submittedExchangeIndex = -1;
         var desiredBatchQuantity = GetDesiredBatchQuantity(remainingQuantity);
         if (_ownerSessionId.HasValue && _purchaseConstraints?.AuthorizedExchange is { } authorized)
@@ -834,7 +834,11 @@ public sealed class VendorPurchaseManager : IDisposable
         }
 
         _ownedCountBeforePurchase = CountItemOnCharacter(_request.ItemId);
-        Callback.Fire(shop, true, 0, targetItem.Index, _currentBatchQuantity, 0);
+        if (!Callback.TryFire(shop, true, VendorInteractionHelper.ShopSelectionArguments(checked((int)targetItem.Index), _currentBatchQuantity)))
+        {
+            Fail($"Could not select {_request.ItemName} in {_request.Vendor.Name}'s gil shop.");
+            return;
+        }
 
         _state = State.ConfirmingPurchase;
         _stateStartTime = DateTime.UtcNow;
@@ -1337,9 +1341,10 @@ public sealed class VendorPurchaseManager : IDisposable
             return;
         }
 
+        if (TryAdvancePurchaseProgress()) return;
+
         if (_ownerSessionId.HasValue)
         {
-            if (TryAdvancePurchaseProgress()) return;
             if (CountItemOnCharacter(_request.ItemId) > _ownedCountBeforePurchase) return;
             if (_request.ShopType == VendorShopType.SpecialCurrency && _purchaseConstraints?.AuthorizedExchange is { } liveExchange)
             {
@@ -1422,63 +1427,51 @@ public sealed class VendorPurchaseManager : IDisposable
 
         if (_request.ShopType == VendorShopType.GrandCompanySeals && !_grandCompanyQuantityPrepared)
         {
-            if (DateTime.UtcNow - _lastActionTime < ActionThrottle)
+            if ((DateTime.UtcNow - _lastActionTime) >= ActionThrottle)
             {
-                return;
-            }
+                if (VendorInteractionHelper.TrySetGrandCompanyExchangeQuantity(_currentBatchQuantity, out var quantityError))
+                {
+                    _grandCompanyQuantityPrepared = true;
+                    _lastActionTime = DateTime.UtcNow;
+                    _statusText = $"Confirming purchase of {_currentBatchQuantity:N0}x {_request.ItemName} ({_completedQuantity:N0}/{_request.Quantity:N0})";
+                    return;
+                }
 
-            if (VendorInteractionHelper.TrySetGrandCompanyExchangeQuantity(_currentBatchQuantity, out var quantityError))
-            {
-                _grandCompanyQuantityPrepared = true;
-                _lastActionTime = DateTime.UtcNow;
-                _statusText = $"Confirming purchase of {_currentBatchQuantity:N0}x {_request.ItemName} ({_completedQuantity:N0}/{_request.Quantity:N0})";
-                return;
-            }
-
-            if (quantityError != null)
-            {
-                Fail(quantityError);
-                return;
+                if (quantityError != null)
+                {
+                    Fail(quantityError);
+                    return;
+                }
+                _statusText = "Waiting for the Grand Company quantity dialog.";
             }
         }
-
-        var confirmed = false;
-        if ((DateTime.UtcNow - _lastActionTime) >= ActionThrottle)
+        else if ((DateTime.UtcNow - _lastActionTime) >= ActionThrottle)
         {
-            if (_ownerSessionId.HasValue)
+            var inclusion = _ownerSessionId.HasValue
+                && _purchaseConstraints?.AuthorizedExchange?.Vendor.MenuShopType == VendorMenuShopType.InclusionShop;
+            var expectedPromptItem = inclusion ? _request.ItemName : null;
+            // A single transaction is already bounded; batches require the pending quantity to be visible in the prompt.
+            var expectedTransactions = inclusion && BatchTransactions > 1 ? BatchTransactions : 0u;
+            if (VendorInteractionHelper.TryConfirmPurchase(_exchangeDialogConfirmed, out var exchangeConfirmed,
+                    out var submitted, out var status, expectedPromptItem, expectedTransactions))
             {
-                var inclusion = _purchaseConstraints?.AuthorizedExchange?.Vendor.MenuShopType == VendorMenuShopType.InclusionShop;
-                var expectedPromptItem = inclusion ? _request.ItemName : null;
-                // A single transaction is already bounded; batches require the pending quantity to be visible in the prompt.
-                var expectedTransactions = inclusion && BatchTransactions > 1 ? BatchTransactions : 0u;
-                if (VendorInteractionHelper.TryConfirmOwnedPurchase(_ownedExchangeConfirmed, out var exchangeConfirmed,
-                        out var submitted, expectedPromptItem, expectedTransactions))
+                _exchangeDialogConfirmed = exchangeConfirmed;
+                _lastActionTime = DateTime.UtcNow;
+                if (submitted)
                 {
-                    _ownedExchangeConfirmed = exchangeConfirmed;
-                    if (submitted) _submittedOutputQuantity = _currentBatchQuantity;
-                    _lastActionTime = DateTime.UtcNow;
-                    confirmed = submitted;
+                    _submittedOutputQuantity = _currentBatchQuantity;
+                    _state = State.WaitingForPurchaseComplete;
+                    _stateStartTime = _lastActionTime;
+                    _statusText = $"Waiting for {_currentBatchQuantity:N0}x {_request.ItemName} to reach inventory or armoury ({_completedQuantity:N0}/{_request.Quantity:N0})";
+                    return;
                 }
             }
-            else confirmed = VendorInteractionHelper.TryConfirmPurchase();
-        }
-        if (confirmed)
-        {
-            _state = State.WaitingForPurchaseComplete;
-            _stateStartTime = DateTime.UtcNow;
-            _lastActionTime = DateTime.UtcNow;
-            _statusText = $"Waiting for {_currentBatchQuantity:N0}x {_request.ItemName} to reach inventory or armoury ({_completedQuantity:N0}/{_request.Quantity:N0})";
-            return;
-        }
-
-        if (TryAdvancePurchaseProgress())
-        {
-            return;
+            _statusText = status;
         }
 
         if (DateTime.UtcNow - _stateStartTime > ConfirmTimeout)
         {
-            Fail($"Timed out waiting for the {_request.ItemName} purchase confirmation.");
+            Fail($"Timed out waiting for the {_request.ItemName} purchase confirmation. {_statusText}");
         }
     }
 
@@ -1491,17 +1484,6 @@ public sealed class VendorPurchaseManager : IDisposable
 
         if (TryAdvancePurchaseProgress())
         {
-            return;
-        }
-
-        var shouldAttemptReconfirm = !_ownerSessionId.HasValue && (DateTime.UtcNow - _lastActionTime) >= ActionThrottle;
-        var reConfirmed = shouldAttemptReconfirm
-            && (_request.ShopType == VendorShopType.GrandCompanySeals
-                ? VendorInteractionHelper.TryConfirmYesNo()
-                : VendorInteractionHelper.TryConfirmPurchase());
-        if (reConfirmed)
-        {
-            _lastActionTime = DateTime.UtcNow;
             return;
         }
 
@@ -1664,7 +1646,7 @@ public sealed class VendorPurchaseManager : IDisposable
         _currencyBeforeBatch = 0;
         _confirmedCurrencySpent = 0;
         _accountingUncertain = false;
-        _ownedExchangeConfirmed = false;
+        _exchangeDialogConfirmed = false;
         _exchangeReadiness.Reset();
         _submittedExchangeIndex = -1;
         _balancesBeforeBatch.Clear();
