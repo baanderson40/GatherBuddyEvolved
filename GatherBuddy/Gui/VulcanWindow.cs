@@ -30,7 +30,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     private const string MarketboardPageId = "marketboard";
 
     private static readonly Vector2 DefaultSize = new(1100f, 760f);
-    private static readonly WindowSizeConstraints DefaultConstraints = new()
+    private new static readonly WindowSizeConstraints DefaultConstraints = new()
     {
         MinimumSize = new Vector2(500f, 300f),
         MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
@@ -245,6 +245,12 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         GatherBuddy.CraftingMaterialsWindow?.SetEditor(_listEditor);
         GatherBuddy.CraftingTreeWindow?.SetEditor(_listEditor);
         _deferEditorDraw = true;
+    }
+
+    public void OpenCraftingListFromExternal(CraftingListDefinition list)
+    {
+        IsOpen = true;
+        OpenCraftingList(list);
     }
 
     internal void RefreshOpenCraftingList(int listId)

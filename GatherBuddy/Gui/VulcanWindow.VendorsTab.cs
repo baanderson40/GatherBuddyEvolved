@@ -1005,8 +1005,9 @@ public partial class VulcanWindow
             : ["Item", "Cost", "Vendor", "Location", "##flag", "##go"];
         var iconSize = VulcanUiScaling.Scaled(20f);
         using var style = M3Table.PushStyle();
-        using var table = ImRaii.Table("##vendorTable", headers.Length,
-            ImGuiTableFlags.BordersOuterH | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.PadOuterX,
+        using var table = ImRaii.Table(showAutomationControls ? "##vendorTable" : "##vendorTableBrowse", headers.Length,
+            ImGuiTableFlags.BordersOuterH | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg
+            | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.PadOuterX | ImGuiTableFlags.Hideable,
             new Vector2(-1, -1));
         if (!table)
         {
@@ -1014,7 +1015,7 @@ public partial class VulcanWindow
         }
 
         ImGui.TableSetupScrollFreeze(1, 1);
-        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthFixed, GetVendorItemColumnWidth(iconSize));
+        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoHide, GetVendorItemColumnWidth(iconSize));
         ImGui.TableSetupColumn("Cost", ImGuiTableColumnFlags.WidthFixed, VulcanUiScaling.Scaled(110f));
         if (showAutomationControls)
         {
@@ -1023,13 +1024,13 @@ public partial class VulcanWindow
 
         ImGui.TableSetupColumn("Vendor", ImGuiTableColumnFlags.WidthFixed, VulcanUiScaling.Scaled(180f));
         ImGui.TableSetupColumn("Location", ImGuiTableColumnFlags.WidthFixed, VulcanUiScaling.Scaled(170f));
-        ImGui.TableSetupColumn("##flag", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+        ImGui.TableSetupColumn("##flag", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoHide, ImGui.GetFrameHeight());
         if (showAutomationControls)
         {
-            ImGui.TableSetupColumn("##list", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+            ImGui.TableSetupColumn("##list", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoHide, ImGui.GetFrameHeight());
         }
 
-        ImGui.TableSetupColumn("##go", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+        ImGui.TableSetupColumn("##go", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoHide, ImGui.GetFrameHeight());
         ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
         foreach (var header in headers)
         {
@@ -1087,19 +1088,18 @@ public partial class VulcanWindow
         Ui.RowText(entry.ItemName, rowHeight);
         M3Tooltip.Hovered(entry.ItemName);
 
-        ImGui.TableNextColumn();
-        DrawVendorCostCell(row, iconSize, rowHeight);
-        if (showGilControls)
+        if (ImGui.TableNextColumn())
+            DrawVendorCostCell(row, iconSize, rowHeight);
+        if (showGilControls && ImGui.TableNextColumn())
         {
-            ImGui.TableNextColumn();
             DrawVendorQuantityCell(row, quantityWidth);
         }
 
-        ImGui.TableNextColumn();
-        DrawVendorNpcCell(row, selectedNpc, rowHeight);
+        if (ImGui.TableNextColumn())
+            DrawVendorNpcCell(row, selectedNpc, rowHeight);
 
-        ImGui.TableNextColumn();
-        DrawVendorZoneCell(selectedNpc, rowHeight);
+        if (ImGui.TableNextColumn())
+            DrawVendorZoneCell(selectedNpc, rowHeight);
 
         ImGui.TableNextColumn();
         Ui.CenterInRow(rowHeight, ImGui.GetFrameHeight());

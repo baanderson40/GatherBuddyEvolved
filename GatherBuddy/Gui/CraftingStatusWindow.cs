@@ -21,7 +21,7 @@ public class CraftingStatusWindow : M3PanelWindow
         new("##craft_vulcan", FontAwesomeIcon.Hammer, "Open Vulcan's crafting lists"),
     ];
     private static readonly Vector2 DefaultSize = new(360f, 260f);
-    private static readonly WindowSizeConstraints DefaultConstraints = new()
+    private new static readonly WindowSizeConstraints DefaultConstraints = new()
     {
         MinimumSize = new Vector2(300f, 160f),
         MaximumSize = new Vector2(420f, float.MaxValue),

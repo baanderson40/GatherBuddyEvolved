@@ -100,8 +100,14 @@ internal sealed partial class GatherBuddySettings
             new M3SettingsGroup("gather_window", "Gather window", FontAwesomeIcon.ListUl, "The small window with your pinned items and their uptimes.",
                 Toggle("Show gather window", "Show a small window with pinned gatherables and their uptimes.",
                     () => Config.ShowGatherWindow, v => Config.ShowGatherWindow = v),
-                Toggle("Anchor gather window to bottom left", "The window grows and shrinks from the top instead of the bottom.",
+                Custom("Gather window style minimal full", DrawGatherWindowStyle),
+                Toggle("Anchor gather window to bottom left", "The auto-sized Minimal window grows and shrinks from the top.",
                     () => Config.GatherWindowBottomAnchor, v => Config.GatherWindowBottomAnchor = v),
+                Custom("Gather window transparency opacity background", () => SettingRows.Slider("Gather window transparency",
+                    "0% is opaque, 100% is fully transparent.", Config.GatherWindowTransparencyPercent, 0, 100,
+                    v => Config.GatherWindowTransparencyPercent = v)),
+                Toggle("Auto-size gather window", "Automatically adjust the unfolded window size to fit its items and disable manual resizing.",
+                    () => Config.AutoSizeGatherWindow, v => Config.AutoSizeGatherWindow = v),
                 Toggle("Show gather window timers", "Show the uptimes of the items in the gather window.",
                     () => Config.ShowGatherWindowTimers, v => Config.ShowGatherWindowTimers = v),
                 Toggle("Show active alarms in gather window",
@@ -135,6 +141,20 @@ internal sealed partial class GatherBuddySettings
                 Custom("Modifier to delete items on right-click", () => SettingRows.Modifier("Modifier to delete items on right-click",
                     "Hold this while right-clicking an item in the gather window to remove it.",
                     Config.GatherWindowDeleteModifier, v => Config.GatherWindowDeleteModifier = v))),
+            new M3SettingsGroup("node_markers", "Node markers", FontAwesomeIcon.MapMarkerAlt,
+                "Shows a marker on the next node. Visual only, it never moves your character.",
+                Toggle("Highlight next node",
+                    "Marks the next node while Auto-Gather is running. Works without NavReborn or vnavmesh.",
+                    () => AutoCfg.HighlightNextNode, v => AutoCfg.HighlightNextNode = v, "marker overlay"),
+                Toggle("Line from character", "Draws a line from your character to the node.",
+                    () => AutoCfg.HighlightDrawLine, v => AutoCfg.HighlightDrawLine = v, "marker overlay",
+                    () => AutoCfg.HighlightNextNode),
+                IntSlider("Marker size", "Size of the marker.",
+                    () => AutoCfg.NodeMarkerIconSizePercent, v => AutoCfg.NodeMarkerIconSizePercent = v, 50, 200, "marker overlay percent"),
+                IntSlider("Marker opacity", "How see-through the marker is.",
+                    () => AutoCfg.NodeMarkerOpacityPercent, v => AutoCfg.NodeMarkerOpacityPercent = v, 10, 100, "marker overlay percent"),
+                IntSlider("Fade out distance", "Fades the marker as you get close, so it doesn't cover the node. 0 never fades.",
+                    () => AutoCfg.NodeMarkerFadeDistance, v => AutoCfg.NodeMarkerFadeDistance = v, 0, 100, "marker overlay yalms")),
             new M3SettingsGroup("spearfishing", "Spearfishing", FontAwesomeIcon.Water, null,
                 Toggle("Show spearfishing helper", "Show the spearfishing helper while spearfishing.",
                     () => Config.ShowSpearfishHelper, v => Config.ShowSpearfishHelper = v),
@@ -201,6 +221,22 @@ internal sealed partial class GatherBuddySettings
             seconds, FishRecord.MinBiteTime * 2 / 1000f, FishRecord.MaxBiteTime / 1000f,
             v => Config.FishTimerScale = (ushort)Math.Clamp((int)(v * 1000f + 0.9f), FishRecord.MinBiteTime * 2, FishRecord.MaxBiteTime),
             0.5f, "%.1f", "s");
+    }
+
+    private static readonly M3Segment[] GatherWindowModeSegments = [new("Minimal"), new("Full")];
+
+    private void DrawGatherWindowStyle()
+    {
+        var index = Config.GatherWindowMode == GatherWindowDisplayMode.Full ? 1 : 0;
+        if (!M3Widgets.RowSegmented("Gather window style", ref index, GatherWindowModeSegments,
+                "Minimal hides the title bar and fold widget, placing controls next to the Auto-Gather button.")
+         || index == (Config.GatherWindowMode == GatherWindowDisplayMode.Full ? 1 : 0))
+        {
+            return;
+        }
+
+        Config.GatherWindowMode = index == 1 ? GatherWindowDisplayMode.Full : GatherWindowDisplayMode.Minimal;
+        Config.Save();
     }
 
     private void SetGatherWindowAlarms(bool enabled)

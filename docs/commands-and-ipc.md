@@ -95,7 +95,7 @@ Market Board purchases require the global Market Board purchase setting to be en
 
 ## IPC endpoints
 
-See [Automation IPC](AutomationIPC.md) for the upstream `Automation.*`, `Vulcan.*`, `AutoGather.*`, and `Vendor.*` list-run endpoints. The endpoints below retain their existing signatures.
+See [Automation IPC](AutomationIPC.md) for the upstream `Automation.*`, `Vulcan.*`, `AutoGather.*`, and `Vendor.*` list-run endpoints.
 
 The names below are exact. **Function** endpoints return a value via `InvokeFunc`; **Action** endpoints are called via `InvokeAction` and return nothing. **Events** are subscribed to and return nothing. `string` labeled **JSON** means serialized JSON, not a typed object. Pass the returned `operationId` GUID as a `string` to subsequent calls.
 
@@ -136,6 +136,17 @@ the call. Use `IsAutoGatherEnabled` to read the current state separately.
 Start states are `Queued`, `Starting`, `Started`, and `Rejected`. `GetStartStatus` tracks admission only; pass the same saved-list operation ID to `CraftingRun` to track completion. One run ID covers all repeats. A paused run is still active.
 
 The `status` and `result` objects contain `operationId`, `state`, and `phase` (`string`), `message` (`string` or `null`), `batch`, `batchCount`, `completedBatches`, and `currentBatchRemaining` (`int`), `confirmedCrafts` and `explicitSkips` (`long`), and `accountingCertain` (`bool` or `null`). Craft counts include precrafts and count confirmed synthesis operations, not output units. `accountingCertain` is `null` until terminal; `false` indicates that in-flight work or cleanup could not be fully verified. Terminal states are `Completed`, `Cancelled`, and `Rejected`.
+
+### Crafting material gather lists
+
+These endpoints edit AutoGather lists. They do not start crafting or gathering. Names are matched case-insensitively; ambiguous names fail. Only lists created through these endpoints can be edited or deleted through them.
+
+| Endpoint | Kind | Parameters | Return value |
+| --- | --- | --- | --- |
+| `GatherBuddyReborn.Crafting.AddMaterialsToList` | Function | `string listName`, `Dictionary<uint, int> materials`, `bool replace` | `int`: resulting entry count, or `0` on failure. Keys are item IDs. Unsupported items and nonpositive quantities are skipped; approved Diadem materials map to the required raw targets. Pass `false` to add quantities or `true` to replace the list contents. |
+| `GatherBuddyReborn.Crafting.AddItemToList` | Function | `string listName`, `uint itemId`, `uint quantity` | `int`: resulting entry count, or `0` on failure. Adds a raw gatherable or fish target. |
+| `GatherBuddyReborn.Crafting.DeleteList` | Function | `string listName` | `bool`: whether an IPC-created list was deleted. |
+| `GatherBuddyReborn.Crafting.GetListCount` | Function | `string listName` | `int`: entry count including disabled entries, or `-1` for missing or ambiguous names. |
 
 ### NPC vendor purchases
 

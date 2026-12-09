@@ -32,7 +32,7 @@ public sealed class CollectablesWindow : M3PanelWindow
     ];
 
     private static readonly Vector2 DefaultSize = new(760f, 680f);
-    private static readonly WindowSizeConstraints DefaultConstraints = new()
+    private new static readonly WindowSizeConstraints DefaultConstraints = new()
     {
         MinimumSize = new Vector2(420f, 320f),
         MaximumSize = new Vector2(5000f, 5000f),
@@ -60,14 +60,14 @@ public sealed class CollectablesWindow : M3PanelWindow
         switch (index)
         {
             case 0:
-                _openSetupGuide = true;
-                break;
+            _openSetupGuide = true;
+            break;
             case 1:
-                GatherBuddy.VulcanWindow?.RestoreWindow();
-                break;
+            GatherBuddy.VulcanWindow?.RestoreWindow();
+            break;
             case 2:
-                GatherBuddy.VendorBuyListWindow?.Open();
-                break;
+            GatherBuddy.VendorBuyListWindow?.Open();
+            break;
         }
     }
 
@@ -386,11 +386,11 @@ public sealed class CollectablesWindow : M3PanelWindow
         switch (pressed)
         {
             case 0:
-                GatherBuddy.VulcanWindow?.RestoreWindow();
-                break;
+            GatherBuddy.VulcanWindow?.RestoreWindow();
+            break;
             case 1:
-                GatherBuddy.VendorBuyListWindow?.Open();
-                break;
+            GatherBuddy.VendorBuyListWindow?.Open();
+            break;
         }
     }
 

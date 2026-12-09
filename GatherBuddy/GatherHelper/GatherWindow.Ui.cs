@@ -24,73 +24,101 @@ using ImRaii = Dalamud.Interface.Utility.Raii.ImRaii;
 
 namespace GatherBuddy.GatherHelper;
 
-public class GatherWindow : Window
+public class GatherWindow : M3PanelWindow
 {
-    private static readonly M3WindowAction[] CollapseActions =
-        [new("##collapse", FontAwesomeIcon.CaretDown, "Collapse")];
-    private static readonly M3WindowAction[] ExpandActions =
-        [new("##expand", FontAwesomeIcon.CaretRight, "Expand")];
+    private static readonly Vector2 DefaultSize = new(300f, 340f);
+
+    private new static readonly WindowSizeConstraints DefaultConstraints = new()
+    {
+        MinimumSize = new Vector2(180f, 100f),
+        MaximumSize = new Vector2(1200f, 1200f),
+    };
+
+    private static readonly M3WindowAction[] UnlockedActions =
+    [
+        new("##gw_open_ui", FontAwesomeIcon.ExternalLinkAlt, "Open GatherBuddy window"),
+        new("##gw_lock_win", FontAwesomeIcon.LockOpen, "Lock window position"),
+    ];
+
+    private static readonly M3WindowAction[] LockedActions =
+    [
+        new("##gw_open_ui", FontAwesomeIcon.ExternalLinkAlt, "Open GatherBuddy window"),
+        new("##gw_lock_win", FontAwesomeIcon.Lock, "Unlock window position"),
+    ];
 
     private readonly GatherBuddy _plugin;
-    private bool _collapsed;
-    private Vector2? _expandedSize;
-    private bool _restoreExpandedSize;
-
-    private int _deleteSet = -1;
-    private int _deleteItemIdx = -1;
-    private bool _deleteAutoGather;
-    private AutoGatherList? _deleteListObj = null;
+    private readonly GatherWindowContent _content;
     private TimeStamp _earliestKeyboardToggle = TimeStamp.Epoch;
-    private Vector2 _lastSize = Vector2.Zero;
-    private Vector2? _newPosition;
-    private bool _lastDrawCollapsed;
 
     public GatherWindow(GatherBuddy plugin)
-        : base("##GatherHelperReborn",
-             ImGuiWindowFlags.NoTitleBar
-          | ImGuiWindowFlags.NoFocusOnAppearing
-          | ImGuiWindowFlags.NoNavFocus
-          | ImGuiWindowFlags.NoScrollbar)
+        : base("Gather Window###GatherHelperRebornFull", "Gather Window", DefaultSize, DefaultConstraints)
     {
         _plugin = plugin;
+        _content = new GatherWindowContent(plugin);
         IsOpen = GatherBuddy.Config.ShowGatherWindow;
         RespectCloseHotkey = false;
         Namespace = "GatherHelperReborn";
         DisableWindowSounds = true;
     }
 
-    private static string? GetCountdown(TimeInterval time, TimeStamp now)
-    {
-        if (!GatherBuddy.Config.ShowGatherWindowTimers || time == TimeInterval.Always)
-            return null;
+    protected override M3WindowAction[] WindowActions
+        => GatherBuddy.Config.LockGatherWindow ? LockedActions : UnlockedActions;
 
-        var countdown = TimeInterval.DurationString(time.Start <= now ? time.End : time.Start, now, false);
-        const string minuteSuffix = " Minutes";
-        return countdown.EndsWith(minuteSuffix, StringComparison.Ordinal)
-            ? countdown[..^minuteSuffix.Length] : countdown;
+    protected override (string Text, Vector4? Color) Status
+        => (GatherBuddy.AutoGather.AutoStatus, GatherBuddy.AutoGather.Enabled ? M3.Scheme.Success : null);
+
+    protected override ImGuiWindowFlags ExtraFlags
+        => ImGuiWindowFlags.NoFocusOnAppearing
+          | ImGuiWindowFlags.NoNavFocus
+          | (GatherBuddy.Config.LockGatherWindow ? ImGuiWindowFlags.NoMove : ImGuiWindowFlags.None);
+
+    protected override bool AutoSizeToContent
+        => GatherBuddy.Config.AutoSizeGatherWindow;
+
+    protected override void OnWindowAction(int index)
+    {
+        switch (index)
+        {
+            case 0:
+            _plugin.Interface.Toggle();
+            break;
+            case 1:
+            GatherBuddy.Config.LockGatherWindow = !GatherBuddy.Config.LockGatherWindow;
+            GatherBuddy.Config.Save();
+            break;
+        }
     }
 
-    private static void DrawTime(ILocation? loc, TimeInterval time, string countdown, bool active, bool uptimeDependency)
+    public override void OnClose()
     {
-        var scheme = M3.Scheme;
-        var (colorId, themeColor) = (active, uptimeDependency) switch
+        GatherBuddy.Config.ShowGatherWindow = false;
+        GatherBuddy.Config.Save();
+    }
+
+    internal static void DrawTime(ILocation? loc, TimeInterval time, bool uptimeDependency)
+    {
+        if (!GatherBuddy.Config.ShowGatherWindowTimers || !ImGui.TableNextColumn())
         {
-            (true, true) => (ColorId.DependentAvailableFish, scheme.Error),
-            (true, false) => (ColorId.AvailableItem, scheme.Success),
-            (false, true) => (ColorId.DependentUpcomingFish, scheme.Warning),
-            (false, false) => (ColorId.UpcomingItem, scheme.Info),
-        };
-        using var color = ImRaii.PushColor(ImGuiCol.Text, OverlayColor(colorId, themeColor));
-        ImGui.TextUnformatted(countdown);
+            return;
+        }
+
+        if (time.Equals(TimeInterval.Always))
+        {
+            return;
+        }
+
+        var active = time.Start <= GatherBuddy.Time.ServerTime;
+        var colorVec = uptimeDependency
+            ? M3.Scheme.Warning
+            : active
+                ? M3.Scheme.Success
+                : M3.Scheme.Info;
+
+        using var color = ImRaii.PushColor(ImGuiCol.Text, colorVec);
+        ImGui.TextUnformatted(TimeInterval.DurationString(active ? time.End : time.Start, GatherBuddy.Time.ServerTime, false));
         color.Pop();
 
         CreateTooltip(null, loc, time);
-    }
-
-    private static uint OverlayColor(ColorId colorId, Vector4 themeColor)
-    {
-        var configured = colorId.Value();
-        return configured == colorId.Data().DefaultColor ? M3.U32(themeColor) : configured;
     }
 
     private static string TooltipText(ILocation? loc, TimeInterval time)
@@ -107,42 +135,36 @@ public class GatherWindow : Window
         return sb.ToString();
     }
 
-    private static void CreateTooltip(IGatherable? item, ILocation? loc, TimeInterval time, bool showItemName = false)
+    internal static void CreateTooltip(IGatherable? item, ILocation? loc, TimeInterval time)
     {
         if (!ImGui.IsItemHovered())
         {
             return;
         }
 
-        var tooltip = TooltipText(loc, time);
-        if (showItemName && item != null)
-            tooltip = $"{item.Name[GatherBuddy.Language]}\n{tooltip}";
-
         if (item is not Fish fish)
         {
-            ImGui.SetTooltip(tooltip);
+            ImGui.SetTooltip(TooltipText(loc, time));
             return;
         }
 
         var extendedFish = Interface.FindExtendedFish(fish);
         if (extendedFish == null)
         {
-            ImGui.SetTooltip(tooltip);
+            ImGui.SetTooltip(TooltipText(loc, time));
             return;
         }
 
         using var tt = ImRaii.Tooltip();
 
-        ImGui.TextUnformatted(tooltip);
+        ImGui.Text(TooltipText(loc, time));
         ImGui.NewLine();
         extendedFish.SetTooltip(loc?.Territory ?? Territory.Invalid, ImGuiHelpers.ScaledVector2(40, 40), ImGuiHelpers.ScaledVector2(20, 20),
             ImGuiHelpers.ScaledVector2(30, 30),
             false);
     }
 
-    private readonly List<(IGatherable Item, ILocation Location, TimeInterval Uptime, uint Quantity)> _data = [];
-
-    private static bool HasPredatorTimerIssue(IGatherable item)
+    internal static bool HasPredatorTimerIssue(IGatherable item)
     {
         if (item is not Fish fish || fish.Predators.Length == 0)
         {
@@ -209,6 +231,395 @@ public class GatherWindow : Window
         return false;
     }
 
+    private void CheckHotkeys()
+    {
+        if (_earliestKeyboardToggle > GatherBuddy.Time.ServerTime || !Functions.CheckKeyState(GatherBuddy.Config.GatherWindowHotkey, false))
+        {
+            return;
+        }
+
+        _earliestKeyboardToggle = GatherBuddy.Time.ServerTime.AddMilliseconds(500);
+        GatherBuddy.Config.ShowGatherWindow = !GatherBuddy.Config.ShowGatherWindow;
+        GatherBuddy.Config.Save();
+    }
+
+    public override void PreOpenCheck()
+    {
+        CheckHotkeys();
+        IsOpen = GatherBuddy.Config.ShowGatherWindow;
+    }
+
+    public override bool DrawConditions()
+        => GatherBuddy.Config.GatherWindowMode == GatherWindowDisplayMode.Full
+          && _content.ShouldDraw();
+
+    protected override void DrawBackdrop(float rounding)
+    {
+        var alpha = System.Math.Clamp(1f - (GatherBuddy.Config.GatherWindowTransparencyPercent / 100f), 0f, 1f);
+        if (alpha <= 0f)
+        {
+            return;
+        }
+
+        var min = ImGui.GetWindowPos();
+        var max = min + ImGui.GetWindowSize();
+        var drawList = ImGui.GetWindowDrawList();
+        var s = M3.Scheme;
+        drawList.AddRectFilled(min, max, M3.U32(s.SurfaceContainerLowest, alpha), rounding);
+        drawList.AddRect(min, max, M3.U32(s.OutlineVariant, alpha * 0.75f), rounding, ImDrawFlags.None, 1f * M3.Scale);
+    }
+
+    protected override void DrawContents()
+    {
+        var contentW = _content.DrawBody(includeHeaderButtons: false, autoSizeWidth: GatherBuddy.Config.AutoSizeGatherWindow);
+        SetAutoSizeContentWidth(contentW);
+        _content.DeleteItem();
+    }
+}
+
+public sealed class GatherWindowMinimal : M3Window
+{
+    private readonly GatherWindowContent _content;
+    private int _pushedColors;
+    private int _pushedVars;
+    private float _lastAutoSizedHeight;
+
+    public GatherWindowMinimal(GatherBuddy plugin)
+        : base("##GatherHelperReborn",
+            ImGuiWindowFlags.NoTitleBar
+          | ImGuiWindowFlags.NoCollapse
+          | ImGuiWindowFlags.NoFocusOnAppearing
+          | ImGuiWindowFlags.NoNavFocus)
+    {
+        _content = new GatherWindowContent(plugin);
+        IsOpen = GatherBuddy.Config.ShowGatherWindow;
+        RespectCloseHotkey = false;
+        Namespace = "GatherHelperReborn";
+        DisableWindowSounds = true;
+        Size = new Vector2(280f, 220f);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(180f, 80f),
+            MaximumSize = new Vector2(1200f, 1200f),
+        };
+    }
+
+    public override void PreOpenCheck()
+        => IsOpen = GatherBuddy.Config.ShowGatherWindow;
+
+    public override bool DrawConditions()
+        => GatherBuddy.Config.GatherWindowMode == GatherWindowDisplayMode.Minimal
+          && _content.ShouldDraw();
+
+    protected override void PreDrawThemed()
+    {
+        Flags = ImGuiWindowFlags.NoTitleBar
+              | ImGuiWindowFlags.NoCollapse
+              | ImGuiWindowFlags.NoFocusOnAppearing
+              | ImGuiWindowFlags.NoNavFocus
+              | (GatherBuddy.Config.LockGatherWindow ? ImGuiWindowFlags.NoMove : ImGuiWindowFlags.None)
+              | (GatherBuddy.Config.AutoSizeGatherWindow
+                    ? ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoScrollbar
+                    : ImGuiWindowFlags.None);
+
+        var alpha = System.Math.Clamp(1f - (GatherBuddy.Config.GatherWindowTransparencyPercent / 100f), 0f, 1f);
+        var s = M3.Scheme;
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, M3.Alpha(s.SurfaceContainerLowest, alpha));
+        ImGui.PushStyleColor(ImGuiCol.Border, M3.Alpha(s.OutlineVariant, alpha * 0.75f));
+        ImGui.PushStyleColor(ImGuiCol.PopupBg, s.SurfaceContainer);
+        ImGui.PushStyleColor(ImGuiCol.Separator, M3.Alpha(s.OutlineVariant, 0.55f));
+        _pushedColors = 4;
+
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, M3.ShapeMedium);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, alpha > 0f ? 1f : 0f);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(M3.Space2, M3.Space2));
+        _pushedVars = 3;
+    }
+
+    protected override void PostDrawThemed()
+    {
+        if (_pushedVars > 0)
+        {
+            ImGui.PopStyleVar(_pushedVars);
+            _pushedVars = 0;
+        }
+
+        if (_pushedColors > 0)
+        {
+            ImGui.PopStyleColor(_pushedColors);
+            _pushedColors = 0;
+        }
+    }
+
+    public override void Draw()
+    {
+        var height = ImGui.GetWindowHeight();
+        if (GatherBuddy.Config.AutoSizeGatherWindow && GatherBuddy.Config.GatherWindowBottomAnchor)
+        {
+            if (_lastAutoSizedHeight > 0 && _lastAutoSizedHeight != height)
+            {
+                ImGui.SetWindowPos(ImGui.GetWindowPos() + new Vector2(0, _lastAutoSizedHeight - height));
+            }
+
+            _lastAutoSizedHeight = height;
+        }
+        else
+        {
+            _lastAutoSizedHeight = 0;
+        }
+
+        _content.DrawBody(includeHeaderButtons: true, autoSizeWidth: GatherBuddy.Config.AutoSizeGatherWindow);
+        _content.DeleteItem();
+    }
+}
+
+internal sealed class GatherWindowContent(GatherBuddy plugin)
+{
+    private readonly List<(IGatherable Item, ILocation Location, TimeInterval Uptime, uint Quantity)> _data = [];
+    private int _deleteSet = -1;
+    private int _deleteItemIdx = -1;
+    private bool _deleteAutoGather;
+    private AutoGatherList? _deleteListObj;
+
+    public bool ShouldDraw()
+        => !(CheckHoldKey() || CheckDuty() || CheckAvailable()) && Dalamud.ClientState.IsLoggedIn;
+
+    public float DrawBody(bool includeHeaderButtons, bool autoSizeWidth)
+    {
+        var actionsLocked = CraftingGatherBridge.LocksGatherWindowActions;
+        var autoGatherOn = GatherBuddy.AutoGather.Enabled;
+        var chipLabel = $"Auto-Gather: {GatherBuddy.AutoGather.AutoStatus}";
+        var chipIcon = autoGatherOn ? FontAwesomeIcon.Stop : FontAwesomeIcon.Play;
+        var contentW = M3Widgets.ChipWidth(chipLabel, chipIcon);
+
+        if (includeHeaderButtons)
+        {
+            var headerRow = new M3Layout.Row(M3Widgets.ChipHeight);
+            headerRow.Place(M3Widgets.ChipHeight);
+            if (M3Widgets.Chip("##ag_toggle", chipLabel, autoGatherOn, chipIcon,
+                    "Click to start/stop Auto-Gather.\nRight-click to open GatherBuddy.") && !actionsLocked)
+            {
+                ToggleAutoGather(autoGatherOn);
+            }
+
+            if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            {
+                plugin.Interface.Toggle();
+            }
+
+            headerRow.Next(M3Widgets.ChipHeight, M3.Space1);
+            if (M3Widgets.IconButton("##open_ui", FontAwesomeIcon.ExternalLinkAlt, "Open GatherBuddy window", diameter: M3Widgets.ChipHeight))
+            {
+                plugin.Interface.Toggle();
+            }
+
+            headerRow.Next(M3Widgets.ChipHeight, M3.Space1);
+            var locked = GatherBuddy.Config.LockGatherWindow;
+            if (M3Widgets.IconButton("##lock_win", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
+                    locked ? "Unlock window position" : "Lock window position", diameter: M3Widgets.ChipHeight))
+            {
+                GatherBuddy.Config.LockGatherWindow = !locked;
+                GatherBuddy.Config.Save();
+            }
+
+            contentW += (M3Widgets.ChipHeight * 2f) + (M3.Space1 * 2f);
+        }
+        else
+        {
+            if (M3Widgets.Chip("##ag_toggle", chipLabel, autoGatherOn, chipIcon,
+                    "Click to start/stop Auto-Gather.\nRight-click to open GatherBuddy.") && !actionsLocked)
+            {
+                ToggleAutoGather(autoGatherOn);
+            }
+
+            if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            {
+                plugin.Interface.Toggle();
+            }
+        }
+
+        if (GatherBuddy.AutoGather.CurrentRequestedTarget is { } target)
+        {
+            using (ImRaii.PushFont(UiBuilder.IconFont))
+            {
+                ImGui.TextColored(M3.Scheme.Primary, FontAwesomeIcon.Crosshairs.ToIconString());
+            }
+
+            ImGui.SameLine(0, M3.Space1);
+            var targetName = target.Name[GatherBuddy.Language];
+            ImGui.TextColored(M3.Scheme.Primary, targetName);
+            contentW = MathF.Max(contentW,
+                M3Draw.MeasureIcon(FontAwesomeIcon.Crosshairs).X + M3.Space1 + ImGui.CalcTextSize(targetName).X);
+        }
+
+        ImGui.Separator();
+
+        var showTimers = GatherBuddy.Config.ShowGatherWindowTimers;
+        var maxItemW = 0f;
+        var maxTimerW = 0f;
+        if (autoSizeWidth)
+        {
+            var lineH = ImGui.GetTextLineHeight();
+            var now = GatherBuddy.Time.ServerTime;
+            var onlyAvail = GatherBuddy.Config.ShowGatherWindowOnlyAvailable;
+            var hideCompleted = GatherBuddy.Config.HideGatherWindowCompletedItems;
+            foreach (var (item, _, time, quantity) in _data)
+            {
+                if (onlyAvail && time.Start > now)
+                {
+                    continue;
+                }
+
+                var (quantityText, satisfied) = GetQuantityStatus(item, quantity);
+                if (satisfied && hideCompleted)
+                {
+                    continue;
+                }
+
+                var label = $"{item.Name[GatherBuddy.Language]}{quantityText}";
+                maxItemW = MathF.Max(maxItemW, lineH + M3.Space1 + ImGui.CalcTextSize(label).X + 4f * M3.Scale);
+                if (showTimers && !time.Equals(TimeInterval.Always))
+                {
+                    var timerText = TimeInterval.DurationString(time.Start <= now ? time.End : time.Start, now, false);
+                    maxTimerW = MathF.Max(maxTimerW, ImGui.CalcTextSize(timerText).X + 4f * M3.Scale);
+                }
+            }
+        }
+
+        using var tableStyle = M3Table.PushStyle();
+        var cellPadX = M3.Space2;
+        using var cellPad = ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(cellPadX, M3.Space1 * 0.5f));
+        using var table = ImRaii.Table("##table", showTimers ? 2 : 1,
+            ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.NoSavedSettings);
+        if (table)
+        {
+            if (autoSizeWidth)
+            {
+                ImGui.TableSetupColumn("##item", ImGuiTableColumnFlags.WidthFixed, MathF.Ceiling(maxItemW));
+                if (showTimers)
+                {
+                    ImGui.TableSetupColumn("##time", ImGuiTableColumnFlags.WidthFixed, MathF.Ceiling(maxTimerW));
+                }
+            }
+            else
+            {
+                ImGui.TableSetupColumn("##item", ImGuiTableColumnFlags.WidthStretch);
+                if (showTimers)
+                {
+                    ImGui.TableSetupColumn("##time", ImGuiTableColumnFlags.WidthFixed);
+                }
+            }
+
+            foreach (var (item, loc, time, quantity) in _data)
+            {
+                DrawItem(item, loc, time, quantity, actionsLocked);
+            }
+        }
+
+        var tableW = maxItemW + (cellPadX * 2f) + (showTimers && maxTimerW > 0f ? maxTimerW + (cellPadX * 2f) : 0f);
+        return MathF.Max(contentW, tableW);
+    }
+
+    private static void ToggleAutoGather(bool enabled)
+    {
+        if (enabled && CraftingGatherBridge.IsGatherOnlySessionActive)
+        {
+            CraftingGatherBridge.DisableGatherOnly();
+            return;
+        }
+
+        GatherBuddy.AutoGather.Enabled = !enabled;
+    }
+
+    public void DeleteItem()
+    {
+        if (_deleteItemIdx < 0)
+        {
+            return;
+        }
+
+        if (CraftingGatherBridge.LocksGatherWindowActions)
+        {
+            _deleteListObj = null;
+            _deleteSet = -1;
+        }
+        else if (_deleteAutoGather && _deleteListObj != null)
+        {
+            plugin.AutoGatherListsManager.RemoveItem(_deleteListObj, _deleteItemIdx);
+            _deleteListObj = null;
+        }
+        else if (!_deleteAutoGather && _deleteSet >= 0)
+        {
+            var preset = plugin.GatherWindowManager.Presets[_deleteSet];
+            plugin.GatherWindowManager.RemoveItem(preset, _deleteItemIdx);
+            _deleteSet = -1;
+        }
+
+        _deleteItemIdx = -1;
+    }
+
+    private static bool CheckHoldKey()
+    {
+        if (!GatherBuddy.Config.OnlyShowGatherWindowHoldingKey || GatherBuddy.Config.GatherWindowHoldKey == VirtualKey.NO_KEY)
+        {
+            return false;
+        }
+
+        return !Dalamud.Keys[GatherBuddy.Config.GatherWindowHoldKey];
+    }
+
+    private static bool CheckDuty()
+        => GatherBuddy.Config.HideGatherWindowInDuty && Functions.BoundByDuty();
+
+    private bool CheckAvailable()
+    {
+        _data.Clear();
+
+        var quantities = new Dictionary<IGatherable, long>();
+        foreach (var (item, quantity) in plugin.AutoGatherListsManager.ActiveItems)
+        {
+            quantities.TryGetValue(item, out var total);
+            quantities[item] = total + quantity;
+        }
+
+        foreach (var item in plugin.GatherWindowManager.ActiveItems)
+        {
+            quantities.TryAdd(item, 0);
+        }
+
+        foreach (var (item, quantity) in quantities)
+        {
+            var (loc, time) = GatherBuddy.UptimeManager.BestLocation(item);
+            _data.Add((item, loc, time, (uint)quantity));
+        }
+
+        if (GatherBuddy.Config.SortGatherWindowByUptime)
+        {
+            _data.StableSort(static (x, y) => x.Uptime.Compare(y.Uptime));
+        }
+
+        return _data.Count == 0 || GatherBuddy.Config.ShowGatherWindowOnlyAvailable && _data.TrueForAll(f => f.Uptime.Start > GatherBuddy.Time.ServerTime);
+    }
+
+    private (string Text, bool Satisfied) GetQuantityStatus(IGatherable item, uint quantity)
+    {
+        if (plugin.AutoGatherListsManager.GetInventoryDemandProgress(item) is { } progress)
+        {
+            var player = progress.HasPlayerOnlyTarget
+                ? $" (Player: {progress.PlayerInventory:N0}/{progress.PlayerOnlyTarget:N0})"
+                : string.Empty;
+            var total = progress.HasRetainerAwareTarget
+                ? $" (Total: {progress.TotalInventory:N0}/{progress.RetainerAwareTarget:N0})"
+                : string.Empty;
+            return (player + total, progress.IsSatisfied);
+        }
+
+        var inventoryCount = item.GetTotalCount(true);
+        return (quantity > 0 ? $" ({inventoryCount:N0}/{quantity:N0})" : string.Empty,
+            quantity > 0 && inventoryCount >= quantity);
+    }
+
     private void DrawItem(IGatherable item, ILocation loc, TimeInterval time, uint quantity, bool actionsLocked)
     {
         if (GatherBuddy.Config.ShowGatherWindowOnlyAvailable && time.Start > GatherBuddy.Time.ServerTime)
@@ -216,78 +627,71 @@ public class GatherWindow : Window
             return;
         }
 
-        var demandProgress = _plugin.AutoGatherListsManager.GetInventoryDemandProgress(item);
-        var inventoryCount = demandProgress?.PlayerInventory ?? item.GetTotalCount(true);
-        var isQuantitySatisfied = demandProgress?.IsSatisfied
-            ?? (quantity > 0 && inventoryCount >= quantity);
+        var (quantityText, satisfied) = GetQuantityStatus(item, quantity);
 
-        if (isQuantitySatisfied && GatherBuddy.Config.HideGatherWindowCompletedItems)
+        if (satisfied && GatherBuddy.Config.HideGatherWindowCompletedItems)
         {
             return;
         }
 
-        var now = GatherBuddy.Time.ServerTime;
-        var countdown = GetCountdown(time, now);
-        var timerWidth = countdown == null ? 0f : ImGui.CalcTextSize(countdown).X;
-        var timerX = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - timerWidth;
-        var iconSize = ImGui.GetTextLineHeight();
-        var indent = iconSize + M3.Space1;
+        var hasPredatorIssue = GatherWindow.HasPredatorTimerIssue(item);
 
-        using (ImRaii.Group())
+        ImGui.TableNextRow();
+        if (ImGui.TableNextColumn())
         {
+            using var style = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(M3.Space1, 0f));
+            var lineH = ImGui.GetTextLineHeight();
             if (Icons.DefaultStorage.TryLoadIcon(item.ItemData.Icon, out var icon))
             {
-                Ui.HoverIcon(icon, new Vector2(iconSize));
+                Ui.HoverIcon(icon, new Vector2(lineH));
             }
             else
             {
-                ImGui.Dummy(new Vector2(iconSize));
+                ImGui.Dummy(new Vector2(lineH));
             }
 
-            ImGui.SameLine(0f, M3.Space1);
-            var scheme = M3.Scheme;
-            var (colorId, themeColor) = isQuantitySatisfied
-                ? (ColorId.DisabledText, scheme.OnSurfaceVariant)
-                : time == TimeInterval.Always
-                    ? (ColorId.GatherWindowText, scheme.OnSurface)
-                    : time.Start > now
-                        ? (ColorId.GatherWindowUpcoming, scheme.Info)
-                        : (ColorId.GatherWindowAvailable, scheme.Success);
+            ImGui.SameLine(0, M3.Space1);
 
-            using var color = ImRaii.PushColor(ImGuiCol.Text, OverlayColor(colorId, themeColor));
-            var name = item.Name[GatherBuddy.Language];
-            var nameWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X - (countdown == null ? 0f : timerWidth + M3.Space2));
-            var label = M3Navigation.Truncate(name, nameWidth);
+            var colorVec = satisfied
+                ? M3Text.ColorOf(M3TextStyle.Faint)
+                : time == TimeInterval.Always
+                    ? M3.Scheme.OnSurface
+                    : time.Start > GatherBuddy.Time.ServerTime
+                        ? M3.Scheme.Info
+                        : M3.Scheme.Success;
+
+            using var color = ImRaii.PushColor(ImGuiCol.Text, colorVec);
+            var label = $"{item.Name[GatherBuddy.Language]}{quantityText}";
             if (actionsLocked)
             {
                 ImGui.TextUnformatted(label);
             }
-            else if (ImGui.Selectable($"{label}###gather_item_{item.ItemId}", false, ImGuiSelectableFlags.None,
-                         new Vector2(nameWidth, 0f)))
+            else if (ImGui.Selectable($"{label}##gw_item_{item.ItemId}", false,
+                    ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap))
             {
-                if (_plugin.Executor.LastItem != item)
+                if (plugin.Executor.LastItem != item)
                 {
-                    _plugin.Executor.GatherItem(item);
+                    plugin.Executor.GatherItem(item);
                 }
                 else if (item is Gatherable)
                 {
-                    _plugin.Executor.GatherItemByName("next");
+                    plugin.Executor.GatherItemByName("next");
                 }
                 else
                 {
-                    _plugin.Executor.GatherFishByName("next");
+                    plugin.Executor.GatherFishByName("next");
                 }
             }
 
             var clicked = !actionsLocked && ImGui.IsItemClicked(ImGuiMouseButton.Right);
             color.Pop();
-            CreateTooltip(item, loc, time, label != name);
+            GatherWindow.CreateTooltip(item, loc, time);
 
             if (clicked && Dalamud.Keys[VirtualKey.MENU])
             {
                 if (quantity > 0)
                 {
-                    foreach (var list in _plugin.AutoGatherListsManager.Lists)
+                    foreach (var list in plugin.AutoGatherListsManager.Lists)
                     {
                         if (!list.Enabled)
                         {
@@ -300,7 +704,7 @@ public class GatherWindow : Window
                             continue;
                         }
 
-                        _plugin.AutoGatherListsManager.ChangeEnabled(list, item, false);
+                        plugin.AutoGatherListsManager.ChangeEnabled(list, item, false);
                         break;
                     }
                 }
@@ -309,7 +713,7 @@ public class GatherWindow : Window
             {
                 if (quantity > 0)
                 {
-                    foreach (var list in _plugin.AutoGatherListsManager.Lists)
+                    foreach (var list in plugin.AutoGatherListsManager.Lists)
                     {
                         if (!list.Enabled)
                         {
@@ -330,9 +734,9 @@ public class GatherWindow : Window
                 }
                 else
                 {
-                    for (var i = 0; i < _plugin.GatherWindowManager.Presets.Count; ++i)
+                    for (var i = 0; i < plugin.GatherWindowManager.Presets.Count; ++i)
                     {
-                        var preset = _plugin.GatherWindowManager.Presets[i];
+                        var preset = plugin.GatherWindowManager.Presets[i];
                         if (!preset.Enabled)
                         {
                             continue;
@@ -355,311 +759,8 @@ public class GatherWindow : Window
             {
                 Interface.CreateGatherWindowContextMenu(item, clicked, actionsLocked);
             }
-
-            if (countdown != null)
-            {
-                ImGui.SameLine();
-                ImGui.SetCursorPosX(timerX);
-                DrawTime(loc, time, countdown, time.Start <= now, HasPredatorTimerIssue(item));
-            }
         }
 
-        ImGui.Indent(indent);
-        if (demandProgress is { } progress)
-            DrawDemandProgress(progress);
-        else if (quantity > 0)
-            DrawCount("Player", inventoryCount, quantity);
-        ImGui.Unindent(indent);
-    }
-
-    private static void DrawDemandProgress(GatherInventoryDemandProgress progress)
-    {
-        if (progress.NeedsPlayerOnlyInventory)
-            DrawCount("Player", progress.PlayerInventory, progress.PlayerOnlyTarget);
-        if (progress.NeedsRetainerInventory)
-        {
-            DrawCount("Total", progress.TotalInventory, progress.RetainerAwareTarget);
-            M3Tooltip.Hovered("Player inventory + retainers");
-        }
-        else if (!progress.NeedsPlayerOnlyInventory && (progress.HasPlayerOnlyTarget || progress.HasRetainerAwareTarget))
-        {
-            M3Text.Draw("Complete", M3TextStyle.Muted);
-        }
-    }
-
-    private void DeleteItem()
-    {
-        if (_deleteItemIdx < 0)
-        {
-            return;
-        }
-
-        if (CraftingGatherBridge.LocksGatherWindowActions)
-        {
-            _deleteListObj = null;
-            _deleteSet = -1;
-        }
-        else if (_deleteAutoGather && _deleteListObj != null)
-        {
-            _plugin.AutoGatherListsManager.RemoveItem(_deleteListObj, _deleteItemIdx);
-            _deleteListObj = null;
-        }
-        else if (!_deleteAutoGather && _deleteSet >= 0)
-        {
-            var preset = _plugin.GatherWindowManager.Presets[_deleteSet];
-            _plugin.GatherWindowManager.RemoveItem(preset, _deleteItemIdx);
-            _deleteSet = -1;
-        }
-        _deleteItemIdx = -1;
-    }
-
-    private void CheckHotkeys()
-    {
-        if (_earliestKeyboardToggle > GatherBuddy.Time.ServerTime || !Functions.CheckKeyState(GatherBuddy.Config.GatherWindowHotkey, false))
-        {
-            return;
-        }
-
-        _earliestKeyboardToggle = GatherBuddy.Time.ServerTime.AddMilliseconds(500);
-        GatherBuddy.Config.ShowGatherWindow = !GatherBuddy.Config.ShowGatherWindow;
-        GatherBuddy.Config.Save();
-    }
-
-    private static bool CheckHoldKey()
-    {
-        if (!GatherBuddy.Config.OnlyShowGatherWindowHoldingKey || GatherBuddy.Config.GatherWindowHoldKey == VirtualKey.NO_KEY)
-        {
-            return false;
-        }
-
-        return !Dalamud.Keys[GatherBuddy.Config.GatherWindowHoldKey];
-    }
-
-    private static bool CheckDuty()
-        => GatherBuddy.Config.HideGatherWindowInDuty && Functions.BoundByDuty();
-
-    private bool CheckAvailable()
-    {
-        _data.Clear();
-
-        var quantities = new Dictionary<IGatherable, long>();
-        foreach (var (item, quantity) in _plugin.AutoGatherListsManager.ActiveItems)
-        {
-            quantities.TryGetValue(item, out var total);
-            quantities[item] = total + quantity;
-        }
-
-        foreach (var item in _plugin.GatherWindowManager.ActiveItems)
-        {
-            quantities.TryAdd(item, 0);
-        }
-
-        foreach (var (item, quantity) in quantities)
-        {
-            var (loc, time) = GatherBuddy.UptimeManager.BestLocation(item);
-            _data.Add((item, loc, time, (uint)quantity));
-        }
-
-        if (GatherBuddy.Config.SortGatherWindowByUptime)
-        {
-            _data.StableSort(static (x, y) => x.Uptime.Compare(y.Uptime));
-        }
-
-        return _data.Count == 0 || GatherBuddy.Config.ShowGatherWindowOnlyAvailable && _data.TrueForAll(f => f.Uptime.Start > GatherBuddy.Time.ServerTime);
-    }
-
-    public override void PreOpenCheck()
-    {
-        CheckHotkeys();
-        IsOpen = GatherBuddy.Config.ShowGatherWindow;
-    }
-
-    public override bool DrawConditions()
-        => !(CheckHoldKey() || CheckDuty() || CheckAvailable()) && Dalamud.ClientState.IsLoggedIn;
-
-    public override void PreDraw()
-    {
-        if (_collapsed)
-        {
-            Flags |= ImGuiWindowFlags.AlwaysAutoResize;
-        }
-        else
-        {
-            Flags &= ~ImGuiWindowFlags.AlwaysAutoResize;
-            ImGui.SetNextWindowSizeConstraints(new Vector2(300f, 105f) * M3.Scale, new Vector2(float.MaxValue));
-            if (_restoreExpandedSize && _expandedSize is { } expandedSize)
-                ImGui.SetNextWindowSize(expandedSize, ImGuiCond.Always);
-            else
-                ImGui.SetNextWindowSize(new Vector2(340f, 280f) * M3.Scale, ImGuiCond.FirstUseEver);
-            _restoreExpandedSize = false;
-        }
-
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, MaterialUI.WindowBackground(ColorId.GatherWindowBackground));
-        ImGui.PushStyleColor(ImGuiCol.Border, M3.U32(M3.Scheme.OutlineVariant));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(M3.Space3, M3.Space2));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, M3.ShapeSmall);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 1f * M3.Scale);
-        if (GatherBuddy.Config.LockGatherWindow)
-        {
-            Flags |= ImGuiWindowFlags.NoMove;
-        }
-        else
-        {
-            Flags &= ~
-                ImGuiWindowFlags.NoMove;
-        }
-
-        if (_newPosition is { } position)
-        {
-            if (GatherBuddy.Config.GatherWindowBottomAnchor)
-                ImGui.SetNextWindowPos(position);
-            _newPosition = null;
-        }
-    }
-
-    public override void PostDraw()
-    {
-        DeleteItem();
-        ImGui.PopStyleVar(3);
-        ImGui.PopStyleColor(2);
-    }
-
-    private void CheckAnchorPosition()
-    {
-        var drawnCollapsed = (Flags & ImGuiWindowFlags.AlwaysAutoResize) != 0;
-        var size = ImGui.GetWindowSize();
-        // Let native edge resizing own the position whenever the overlay stays expanded.
-        if (GatherBuddy.Config.GatherWindowBottomAnchor && (drawnCollapsed || _lastDrawCollapsed)
-            && _lastSize.Y > 0f && _lastSize.Y != size.Y)
-        {
-            _newPosition = ImGui.GetWindowPos() + new Vector2(0f, _lastSize.Y - size.Y);
-        }
-
-        _lastSize = size;
-        _lastDrawCollapsed = drawnCollapsed;
-    }
-
-    private void DrawHeader(bool actionsLocked)
-    {
-        const string title = "Auto-Gather";
-        var actions = _collapsed ? ExpandActions : CollapseActions;
-        var controlsSize = M3Widgets.WindowActionsSize(actions.Length);
-        var origin = ImGui.GetCursorScreenPos();
-        var right = origin.X + ImGui.GetContentRegionAvail().X;
-        var logoSize = 32f * M3.Scale;
-        var titleX = origin.X + logoSize + M3.Space2;
-
-        Vector2 titleSize;
-        float rowHeight;
-        using (ImRaii.PushFont(M3.TitleMedium))
-        using (ImRaii.PushColor(ImGuiCol.Text, OverlayColor(ColorId.GatherWindowText, M3.Scheme.OnSurface)))
-        {
-            titleSize = ImGui.CalcTextSize(title);
-            rowHeight = MathF.Max(logoSize, MathF.Max(titleSize.Y, controlsSize.Y));
-            ImGui.SetCursorScreenPos(new Vector2(titleX, origin.Y + (rowHeight - titleSize.Y) / 2f));
-            if (actionsLocked)
-                ImGui.TextUnformatted(title);
-            else
-                HandleGatherToggle(ImGui.Selectable($"{title}###toggle-button", false, ImGuiSelectableFlags.None, titleSize));
-        }
-
-        M3Brand.DrawLogo(ImGui.GetWindowDrawList(), origin + new Vector2(0f, (rowHeight - logoSize) / 2f), logoSize);
-        var minimumRight = titleX + titleSize.X + M3.Space2 + controlsSize.X;
-        var controlsRight = _collapsed ? minimumRight : MathF.Max(right, minimumRight);
-        DrawWindowControls(new Vector2(controlsRight, origin.Y + (rowHeight - controlsSize.Y) / 2f), actions);
-        ImGui.SetCursorScreenPos(origin);
-        ImGui.Dummy(new Vector2(controlsRight - origin.X, rowHeight));
-    }
-
-    private static void DrawCount(string label, int current, long target)
-    {
-        var prefix = $"{label}: {current:N0} /";
-        var targetText = $"{target:N0}";
-        var line = $"{prefix} {targetText}";
-        if (ImGui.CalcTextSize(line).X > ImGui.GetContentRegionAvail().X)
-            line = $"{prefix}\n{targetText}";
-
-        M3Text.Draw(line, M3TextStyle.Muted);
-    }
-
-    private void DrawGatherStatus(bool actionsLocked)
-    {
-        var autoGather = GatherBuddy.AutoGather;
-        var status = autoGather.AutoStatus == "No available items to gather" ? "No available items" : autoGather.AutoStatus;
-        var label = autoGather.CurrentRequestedTarget is { } target ? $"Gathering {target.Name[GatherBuddy.Language]}" : status;
-        var icon = FontAwesomeIcon.HourglassHalf;
-        var reserved = M3Widgets.PillSize(string.Empty, icon).X;
-        var shown = M3Navigation.Truncate(label, MathF.Max(0f, ImGui.GetContentRegionAvail().X - reserved));
-        var tooltip = label == status ? label : $"{label}\n{status}";
-        if (actionsLocked)
-            tooltip += "\nVulcan controls Auto-Gather during this run.";
-        else
-            tooltip += "\nClick to enable/disable auto-gather. Right click to toggle interface.";
-
-        var tone = autoGather.Enabled ? M3.Severity(M3Severity.Info) : M3.Scheme.OnSurfaceVariant;
-        var toggle = M3Widgets.Pill("##gather_status", shown, tone, icon, tooltip, interactive: !actionsLocked);
-        if (!actionsLocked)
-            HandleGatherToggle(toggle);
-    }
-
-    private void HandleGatherToggle(bool toggle)
-    {
-        if (toggle)
-            GatherBuddy.AutoGather.Enabled = !GatherBuddy.AutoGather.Enabled;
-        if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
-            _plugin.Interface.Toggle();
-    }
-
-    private void DrawWindowControls(Vector2 topRight, ReadOnlySpan<M3WindowAction> actions)
-    {
-        var pressed = M3Widgets.WindowActions("##gather_window_actions", topRight, actions, out var closed,
-            M3.Scheme.SurfaceContainerHigh, "Close Gather Window");
-        if (pressed == 0)
-        {
-            if (_collapsed)
-                _restoreExpandedSize = true;
-            else
-                _expandedSize = ImGui.GetWindowSize();
-            _collapsed = !_collapsed;
-        }
-
-        if (closed)
-        {
-            GatherBuddy.Config.ShowGatherWindow = false;
-            GatherBuddy.Config.Save();
-            IsOpen = false;
-        }
-    }
-
-    public override void Draw()
-    {
-        if (MaterialUI.UsesDefaultWindowBackground(ColorId.GatherWindowBackground))
-            M3Draw.WindowBackdrop(M3.ShapeSmall);
-
-        var actionsLocked = CraftingGatherBridge.LocksGatherWindowActions;
-        using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemSpacing with { Y = M3.Space1 / 2f }))
-            DrawHeader(actionsLocked);
-        if (_collapsed || !IsOpen)
-        {
-            CheckAnchorPosition();
-            return;
-        }
-
-        using (ImRaii.PushColor(ImGuiCol.Separator, M3.Scheme.OutlineVariant))
-            ImGui.Separator();
-
-        DrawGatherStatus(actionsLocked);
-        DrawItemList(actionsLocked);
-        CheckAnchorPosition();
-    }
-
-    private void DrawItemList(bool actionsLocked)
-    {
-        using var body = ImRaii.Child("##gather_items", -Vector2.One, false);
-        if (!body)
-            return;
-
-        foreach (var (item, loc, time, quantity) in _data)
-            DrawItem(item, loc, time, quantity, actionsLocked);
+        GatherWindow.DrawTime(loc, time, hasPredatorIssue);
     }
 }

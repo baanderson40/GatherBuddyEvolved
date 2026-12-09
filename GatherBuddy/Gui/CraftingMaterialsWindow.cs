@@ -27,7 +27,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
     private static readonly Vector2 DefaultSize = new(640f, 560f);
 
-    private static readonly WindowSizeConstraints DefaultConstraints = new()
+    private new static readonly WindowSizeConstraints DefaultConstraints = new()
     {
         MinimumSize = new Vector2(420f, 320f),
         MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
@@ -1088,16 +1088,16 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var numberWidth = MathF.Max(headerWidth, ImGui.CalcTextSize("9999").X) + 4f * M3.Scale;
         var barWidth = ImGui.CalcTextSize("100%").X + 14f * M3.Scale;
         const ImGuiTableFlags tableFlags = ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit
-                                         | ImGuiTableFlags.PadOuterX;
+                                         | ImGuiTableFlags.PadOuterX | ImGuiTableFlags.Hideable;
 
         using var colors = M3Table.PushStyle();
-        if (!ImGui.BeginTable($"{panel.Id}_tbl", columnCount, tableFlags, size))
+        if (!ImGui.BeginTable($"{panel.Id}_tbl_{mode}", columnCount, tableFlags, size))
         {
             return;
         }
 
         ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch | ImGuiTableColumnFlags.NoHide);
         ImGui.TableSetupColumn("Acquire", ImGuiTableColumnFlags.WidthFixed, VulcanUiScaling.Scaled(90f));
         ImGui.TableSetupColumn("Have", ImGuiTableColumnFlags.WidthFixed, numberWidth);
         switch (mode)
@@ -1195,30 +1195,30 @@ public class CraftingMaterialsWindow : M3PanelWindow
         if (entry.DropInfo.HasData)
             DrawMobDropPopup(entry, "##mob_drops");
 
-        ImGui.TableNextColumn();
-        DrawAcquisitionMethod(entry);
+        if (ImGui.TableNextColumn())
+            DrawAcquisitionMethod(entry);
 
-        ImGui.TableNextColumn();
-        CenterNumber(entry.Have, satisfied ? s.Success : s.Error);
+        if (ImGui.TableNextColumn())
+            CenterNumber(entry.Have, satisfied ? s.Success : s.Error);
         switch (mode)
         {
             case RetainerColumnMode.Total:
-                ImGui.TableNextColumn();
-                CenterCount(entry.RetNQ + entry.RetHQ, s.OnSurface);
+                if (ImGui.TableNextColumn())
+                    CenterCount(entry.RetNQ + entry.RetHQ, s.OnSurface);
                 break;
             case RetainerColumnMode.Split:
-                ImGui.TableNextColumn();
-                CenterCount(entry.RetNQ, s.OnSurface);
-                ImGui.TableNextColumn();
-                CenterCount(entry.RetHQ, s.Info);
+                if (ImGui.TableNextColumn())
+                    CenterCount(entry.RetNQ, s.OnSurface);
+                if (ImGui.TableNextColumn())
+                    CenterCount(entry.RetHQ, s.Info);
                 break;
         }
 
-        ImGui.TableNextColumn();
-        CenterNumber(entry.Needed, s.OnSurface);
+        if (ImGui.TableNextColumn())
+            CenterNumber(entry.Needed, s.OnSurface);
 
-        ImGui.TableNextColumn();
-        DrawProgressCell(entry, satisfied, lineHeight);
+        if (ImGui.TableNextColumn())
+            DrawProgressCell(entry, satisfied, lineHeight);
     }
 
     private static void CopyName(string name)

@@ -51,8 +51,6 @@ public partial class Interface
         private static FileSystem<AutoGatherList> FileSystem
             => Manager.FileSystem;
 
-        public AutoGatherListsDragDropData? DragDropItem { set; get; }
-
         public AutoGatherList? Selected
         {
             get
@@ -65,6 +63,9 @@ public partial class Interface
                 return _selected;
             }
         }
+
+        public void Select(AutoGatherList? list)
+            => _selected = list;
 
         public static float SelectorWidth
         {
@@ -235,10 +236,11 @@ public partial class Interface
                 return;
             }
 
-            if (IsDropping(AutoGatherListsDragDropData.Label) && DragDropItem != null)
+            if (IsDropping(GatherRouteTable.DragDropPayloadLabel) && GatherRouteTable.ActiveDragDropItem is { } dragDropItem)
             {
-                Manager.MoveItem(DragDropItem.List, target.Value, DragDropItem.ItemIdx);
-                DragDropItem = null;
+                Manager.MoveItem(dragDropItem.List, target.Value, dragDropItem.ItemIdx);
+                GatherRouteTable.ActiveDragDropItem = null;
+                GatherBuddy.VulcanGatherPanel?.InvalidateCache();
                 return;
             }
 

@@ -1,6 +1,6 @@
+using Newtonsoft.Json;
 using System.Collections.Generic;
 using System.Numerics;
-using Newtonsoft.Json;
 
 namespace GatherBuddy.AutoGather
 {
@@ -87,6 +87,25 @@ namespace GatherBuddy.AutoGather
         public int ChumGPThreshold { get; set; } = 100;
         public bool ChumGPAbove { get; set; } = true;
         public bool DisableRandomLandingPositions { get; set; } = false;
+
+        public AutoGatherListSortMode AutoGatherListSort { get; set; } = AutoGatherListSortMode.Default;
+
+        public enum AutoGatherListSortMode
+        {
+            Default = 0,
+            Region = 1,
+            Uptime = 2,
+        }
+
+        public bool HighlightNextNode { get; set; } = false;
+
+        public bool HighlightDrawLine { get; set; } = true;
+
+        public int NodeMarkerIconSizePercent { get; set; } = 100;
+
+        public int NodeMarkerOpacityPercent { get; set; } = 100;
+
+        public int NodeMarkerFadeDistance { get; set; } = 30;
 
         public enum SortingType
         {

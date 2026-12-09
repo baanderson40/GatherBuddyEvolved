@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Threading;
 using GatherBuddy.Marketboard;
 
 namespace GatherBuddy.Plugin;
@@ -13,12 +14,17 @@ public sealed class GatherBuddyIpc : IDisposable
     internal VendorPurchaseIpcOperations VendorPurchases { get; }
     internal CraftingListIpcOperations CraftingLists { get; } = new();
     internal MarketboardOrderOperations MarketboardOrders { get; } = new(() => new MarketboardOrderPort());
+    private readonly EzIPCDisposalToken[] _ipcTokens;
+    private int _disposed;
+
+    private bool IsDisposed
+        => Volatile.Read(ref _disposed) != 0;
 
     public GatherBuddyIpc(GatherBuddy plugin)
     {
         _plugin = plugin;
         VendorPurchases = new(payload => VendorPurchaseCompleted?.Invoke(payload));
-        EzIPC.Init(this, GatherBuddy.InternalName);
+        _ipcTokens = EzIPC.Init(this, GatherBuddy.InternalName);
         Debug.Assert(AutoGatherWaiting != null);
         Debug.Assert(AutoGatherEnabledChanged != null);
         Debug.Assert(VendorPurchaseCompleted != null);
@@ -103,8 +109,16 @@ public sealed class GatherBuddyIpc : IDisposable
 
     [EzIPC]
     public uint Identify(string text)
-        => _plugin.Executor.Identificator.IdentifyGatherable(text)?.ItemId
-         ?? _plugin.Executor.Identificator.IdentifyFish(text)?.ItemId ?? 0;
+    {
+        if (IsDisposed)
+        {
+            return 0;
+        }
+
+        var identificator = _plugin.Executor?.Identificator;
+        return identificator?.IdentifyGatherable(text)?.ItemId
+         ?? identificator?.IdentifyFish(text)?.ItemId ?? 0;
+    }
 
     [EzIPC("Gather.Start")]
     public string StartGatheringTrip(uint itemId, string mode)
@@ -124,15 +138,22 @@ public sealed class GatherBuddyIpc : IDisposable
 
     [EzIPC]
     public bool IsAutoGatherEnabled()
-        => GatherBuddy.AutoGather.Enabled;
+        => !IsDisposed && GatherBuddy.AutoGather?.Enabled == true;
 
     [EzIPC]
     public string GetAutoGatherStatusText()
-        => GatherBuddy.AutoGather.AutoStatus;
+        => IsDisposed ? string.Empty : GatherBuddy.AutoGather?.AutoStatus ?? string.Empty;
 
     [EzIPC]
     public void SetAutoGatherEnabled(bool enabled)
-        => GatherBuddy.AutoGather.Enabled = enabled;
+    {
+        if (IsDisposed || GatherBuddy.AutoGather == null)
+        {
+            return;
+        }
+
+        GatherBuddy.AutoGather.Enabled = enabled;
+    }
 
     [EzIPC]
     public bool TrySetAutoGatherEnabled(bool enabled)
@@ -143,7 +164,7 @@ public sealed class GatherBuddyIpc : IDisposable
 
     [EzIPC]
     public bool IsAutoGatherWaiting()
-        => GatherBuddy.AutoGather.Waiting;
+        => !IsDisposed && GatherBuddy.AutoGather?.Waiting == true;
 
     [EzIPCEvent]
     public Action AutoGatherWaiting;
@@ -158,9 +179,27 @@ public sealed class GatherBuddyIpc : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
         VendorPurchases.Dispose();
         CraftingLists.Dispose();
         MarketboardOrders.Dispose();
-        // EzIPC disposal is handled in GatherBuddy.cs Dispose method
+
+        foreach (var token in _ipcTokens)
+        {
+            try
+            {
+                token.Dispose();
+            }
+            catch (Exception ex)
+            {
+                GatherBuddy.Log?.Error($"[GatherBuddyIpc] Error while unregistering IPC provider: {ex}");
+            }
+        }
+
+        AutoGatherWaiting = null!;
+        AutoGatherEnabledChanged = null!;
     }
 }

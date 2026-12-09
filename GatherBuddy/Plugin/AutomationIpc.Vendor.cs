@@ -1,6 +1,6 @@
+using GatherBuddy.Vulcan.Vendors;
 using System;
 using System.Collections.Generic;
-using GatherBuddy.Vulcan.Vendors;
 
 namespace GatherBuddy.Plugin;
 
@@ -9,14 +9,12 @@ public sealed partial class AutomationIpc
     private const uint GilItemId = 1;
 
     private VendorRun? _vendorRun;
-    private readonly Dictionary<string, string> _vendorResults     = new();
-    private readonly List<string>               _vendorResultOrder = new();
+    private readonly Dictionary<string, string> _vendorResults = [];
+    private readonly List<string> _vendorResultOrder = [];
 
     /// <summary> Raised once per IPC vendor run with the run's result JSON (same shape as <see cref="VendorGetResult"/>). </summary>
     [EzIPCEvent("Vendor.RunFinished")]
     public Action<string> VendorRunFinished = null!;
-
-#pragma warning disable CA1822 // Mark members as static
 
     /// <summary> True when Vulcan's vendor automation can buy the item from an NPC (any currency). </summary>
     [EzIPC("Vendor.CanBuy")]
@@ -48,35 +46,50 @@ public sealed partial class AutomationIpc
         {
             var run = _vendorRun;
             if (run == null || GatherBuddy.VendorBuyListManager.RunningListId != run.ListId)
+            {
                 return false;
+            }
 
             run.StopRequested = true;
-            GatherBuddy.VendorBuyListManager.Stop();
+            GatherBuddy.VendorBuyListManager?.Stop();
             return true;
         }, false);
-
-#pragma warning restore CA1822
 
     private string StartVendorRun(string requestJson)
     {
         if (!TryParse<VendorListRequest>(requestJson, out var request, out var error))
+        {
             return Error(error);
+        }
 
         if (request.Items == null || request.Items.Count == 0)
+        {
             return Error("Request had no items.");
+        }
 
         var blocker = GetStartBlocker();
         if (blocker != null)
+        {
             return Error(blocker);
+        }
 
         if (!VendorAutomationRequirements.IsAvailable)
+        {
             return Error(VendorAutomationRequirements.UnavailableStatusText);
+        }
 
         // VendorBuyListManager.Update keeps these caches loading in the background.
         if (!VendorShopResolver.IsInitialized || !VendorNpcLocationCache.IsInitialized)
+        {
             return Error("Vendor data is still loading. Try again in a few seconds.");
+        }
 
         var manager     = GatherBuddy.VendorBuyListManager;
+        if (manager == null)
+        {
+            return Error("Vendor manager is unavailable.");
+        }
+
         var targets     = new List<VendorBuyListManager.VendorTargetRequest>();
         var rejected    = new List<object>();
         var rejectedIds = new HashSet<uint>();
@@ -90,15 +103,23 @@ public sealed partial class AutomationIpc
         foreach (var (itemId, quantity) in MergeTargets(request.Items))
         {
             if (quantity == 0)
+            {
                 Reject(itemId, GetItemName(itemId), "Quantity was 0.");
+            }
             else if (!VendorBuyListManager.CanAddSupportedItem(itemId))
+            {
                 Reject(itemId, GetItemName(itemId), "No supported NPC vendor sells this item.");
+            }
             else
+            {
                 targets.Add(new VendorBuyListManager.VendorTargetRequest(itemId, quantity));
+        }
         }
 
         if (targets.Count == 0)
+        {
             return Serialize(new { ok = false, error = "None of the items can be bought from a supported NPC vendor.", rejected });
+        }
 
         var name = MakeRunName(request.Name, "Vendor");
         var list = manager.CreateList(OwnedListPrefix + name, setActive: false, automationIpcTemporary: true);
@@ -110,7 +131,9 @@ public sealed partial class AutomationIpc
             foreach (var entry in list.Entries)
             {
                 if (entry.CurrencyItemId != GilItemId)
+                {
                     notGil.Add(entry);
+            }
             }
 
             foreach (var entry in notGil)
@@ -123,7 +146,9 @@ public sealed partial class AutomationIpc
         foreach (var target in targets)
         {
             if (!rejectedIds.Contains(target.ItemId) && !HasEntryFor(list, target.ItemId))
+            {
                 Reject(target.ItemId, GetItemName(target.ItemId), "Could not add the item to a vendor list.");
+        }
         }
 
         var run = new VendorRun(NewRunId(), name, DateTime.UtcNow, list.Id);
@@ -156,8 +181,10 @@ public sealed partial class AutomationIpc
     private void UpdateVendorRun()
     {
         var run = _vendorRun;
-        if (run == null || GatherBuddy.VendorBuyListManager.IsBusy)
+        if (run == null || GatherBuddy.VendorBuyListManager == null || GatherBuddy.VendorBuyListManager.IsBusy)
+        {
             return;
+        }
 
         FinishVendorRun(run, GatherBuddy.VendorBuyListManager.StatusText);
     }
@@ -165,7 +192,9 @@ public sealed partial class AutomationIpc
     private void FinishVendorRun(VendorRun run, string? reason)
     {
         if (ReferenceEquals(_vendorRun, run))
+        {
             _vendorRun = null;
+        }
 
         var items     = DescribeVendorEntries(run);
         var list      = GetVendorList(run);
@@ -198,7 +227,9 @@ public sealed partial class AutomationIpc
         foreach (var entry in list.Entries)
         {
             if (entry.ItemId == itemId)
+            {
                 return true;
+        }
         }
 
         return false;
@@ -209,7 +240,9 @@ public sealed partial class AutomationIpc
         foreach (var entry in list.Entries)
         {
             if (VendorBuyListManager.GetRemainingQuantity(entry) != 0)
+            {
                 return false;
+        }
         }
 
         return true;
@@ -219,7 +252,9 @@ public sealed partial class AutomationIpc
     {
         var manager = GatherBuddy.VendorBuyListManager;
         if (manager == null || manager.IsBusy || GetVendorList(run) == null)
+        {
             return;
+        }
 
         manager.DeleteList(run.ListId);
     }
@@ -229,13 +264,17 @@ public sealed partial class AutomationIpc
     {
         var manager = GatherBuddy.VendorBuyListManager;
         if (manager == null || manager.IsBusy)
+        {
             return;
+        }
 
         var stale = new List<VendorBuyListDefinition>();
         foreach (var list in VendorBuyListManager.Lists)
         {
             if (list.IsAutomationIpcTemporary)
+            {
                 stale.Add(list);
+        }
         }
 
         foreach (var list in stale)
@@ -249,7 +288,9 @@ public sealed partial class AutomationIpc
     {
         var run = _vendorRun;
         if (run == null)
+        {
             return;
+        }
 
         _vendorRun = null;
         if (GatherBuddy.VendorBuyListManager?.RunningListId == run.ListId)
@@ -261,7 +302,9 @@ public sealed partial class AutomationIpc
         var manager = GatherBuddy.VendorBuyListManager;
         var list    = GetVendorList(run);
         if (manager == null || list == null)
-            return new List<object>();
+        {
+            return [];
+        }
 
         var items = new List<object>(list.Entries.Count);
         foreach (var entry in list.Entries)

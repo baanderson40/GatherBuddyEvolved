@@ -1,22 +1,20 @@
-using System;
-using System.Collections.Generic;
 using GatherBuddy.Crafting;
 using GatherBuddy.Vulcan.Vendors;
 using Lumina.Excel.Sheets;
+using System;
+using System.Collections.Generic;
 
 namespace GatherBuddy.Plugin;
 
 public sealed partial class AutomationIpc
 {
     private VulcanRun? _vulcanRun;
-    private readonly Dictionary<string, string> _vulcanResults     = new();
-    private readonly List<string>               _vulcanResultOrder = new();
+    private readonly Dictionary<string, string> _vulcanResults = [];
+    private readonly List<string> _vulcanResultOrder = [];
 
     /// <summary> Raised once per IPC crafting run with the run's result JSON (same shape as <see cref="VulcanGetResult"/>). </summary>
     [EzIPCEvent("Vulcan.RunFinished")]
     public Action<string> VulcanRunFinished = null!;
-
-#pragma warning disable CA1822 // Mark members as static
 
     /// <summary>
     /// Dry run: resolve a crafting request into final crafts, precrafts and raw materials with bag counts and where each
@@ -27,26 +25,34 @@ public sealed partial class AutomationIpc
         => OnFramework(() =>
         {
             if (!TryBuildCraftingList(requestJson, out var list, out var finals, out var error))
+            {
                 return Error(error);
+            }
 
             var plan = list.CreatePlan();
 
             var finalItems = new List<object>(finals.Count);
             foreach (var final in finals)
+            {
                 finalItems.Add(DescribeFinal(final, plan));
+            }
 
             var precrafts = new List<object>();
             foreach (var recipe in plan.Recipes)
             {
                 if (!recipe.IsOriginalRecipe)
+                {
                     precrafts.Add(DescribePrecraft(recipe));
+            }
             }
 
             var materialIds = new List<uint>(plan.Materials.Keys);
             materialIds.Sort();
             var materials = new List<object>(materialIds.Count);
             foreach (var itemId in materialIds)
+            {
                 materials.Add(DescribeMaterial(itemId, plan.Materials[itemId]));
+            }
 
             return Serialize(new
             {
@@ -79,7 +85,9 @@ public sealed partial class AutomationIpc
         {
             var processor = GetOwnedQueueProcessor();
             if (processor == null || processor.Paused || CraftingGatherBridge.TrackedCancellationPending)
+            {
                 return false;
+            }
 
             CraftingGatherBridge.PauseQueue("Paused through IPC.");
             return processor.Paused;
@@ -92,7 +100,9 @@ public sealed partial class AutomationIpc
         {
             var processor = GetOwnedQueueProcessor();
             if (processor == null || !processor.Paused || CraftingGatherBridge.TrackedCancellationPending)
+            {
                 return false;
+            }
 
             processor.Resume();
             return !processor.Paused;
@@ -104,22 +114,26 @@ public sealed partial class AutomationIpc
         => OnFramework(() =>
         {
             if (GetOwnedQueueProcessor() == null)
+            {
                 return false;
+            }
 
             CraftingGatherBridge.StopQueue();
             return true;
         }, false);
 
-#pragma warning restore CA1822
-
     private string StartVulcanRun(string requestJson)
     {
         if (!TryBuildCraftingList(requestJson, out var list, out var finals, out var error))
+        {
             return Error(error);
+        }
 
         var blocker = GetStartBlocker();
         if (blocker != null)
+        {
             return Error(blocker);
+        }
 
         var run = new VulcanRun(NewRunId(), list.Name, DateTime.UtcNow, list.SkipIfEnough && list.SkipFinalIfEnough);
         foreach (var final in finals)
@@ -141,7 +155,9 @@ public sealed partial class AutomationIpc
             return Error("Vulcan did not start the crafting list.");
         run.Processor = CraftingGatherBridge.ActiveQueueProcessor;
         if (run.Processor == null)
+        {
             return Error("Vulcan did not start the crafting list.");
+        }
 
         _vulcanRun = run;
         return Serialize(new { ok = true, runId = run.RunId, crafts = executionPlan.QueueView.Count, state = "running" });
@@ -150,7 +166,9 @@ public sealed partial class AutomationIpc
     private CraftingQueueProcessor? GetOwnedQueueProcessor()
     {
         if (_vulcanRun?.Processor == null)
+        {
             return null;
+        }
 
         return ReferenceEquals(CraftingGatherBridge.ActiveQueueProcessor, _vulcanRun.Processor)
             ? _vulcanRun.Processor
@@ -159,14 +177,31 @@ public sealed partial class AutomationIpc
 
     private void OnCraftingQueueEnding(CraftingQueueProcessor processor, bool _)
     {
+        if (IsDisposed)
+        {
+            return;
+        }
+
         var run = _vulcanRun;
         if (run == null || !ReferenceEquals(processor, run.Processor))
+        {
             return;
+        }
 
         foreach (var item in processor.Queue)
         {
             if (item.Options.Skipping)
                 run.SkippedRecipeIds.Add(item.RecipeId);
+        }
+    }
+
+    private void DisposeVulcanRun()
+    {
+        var owned = GetOwnedQueueProcessor() != null;
+        _vulcanRun = null;
+        if (owned)
+        {
+            CraftingGatherBridge.StopQueue();
         }
     }
 
@@ -233,7 +268,9 @@ public sealed partial class AutomationIpc
     {
         var processor = CraftingGatherBridge.ActiveQueueProcessor;
         if (processor == null)
+        {
             return new { active = false };
+        }
 
         var owned   = GetOwnedQueueProcessor() != null;
         var current = processor.CurrentRecipeItem;
@@ -252,7 +289,7 @@ public sealed partial class AutomationIpc
             currentRecipeId = current?.RecipeId,
             currentItemName = recipe?.ItemResult.Value.Name.ExtractText(),
             autoGatherStatus = processor.CurrentState == CraftingQueueProcessor.QueueState.WaitingForGather
-                ? GatherBuddy.AutoGather.AutoStatus
+                ? GatherBuddy.AutoGather?.AutoStatus
                 : null,
         };
     }
@@ -261,9 +298,11 @@ public sealed partial class AutomationIpc
         out string error)
     {
         list   = new CraftingListDefinition();
-        finals = new List<FinalTarget>();
+        finals = [];
         if (!TryParse<CraftListRequest>(requestJson, out var request, out error))
+        {
             return false;
+        }
 
         if (request.Recipes == null || request.Recipes.Count == 0)
         {
@@ -287,7 +326,9 @@ public sealed partial class AutomationIpc
         foreach (var entry in request.Recipes)
         {
             if (!TryResolveRecipe(entry, out var recipe, out error))
+            {
                 return false;
+            }
 
             var amountResult = Math.Max(1, (int)recipe.AmountResult);
             var crafts = entry.Crafts > 0
@@ -317,10 +358,14 @@ public sealed partial class AutomationIpc
             var resultItemId = recipe.ItemResult.RowId;
             var finalIndex   = finals.FindIndex(f => f.RecipeId == recipe.RowId);
             if (finalIndex >= 0)
+            {
                 finals[finalIndex] = finals[finalIndex] with { RequestedItems = finals[finalIndex].RequestedItems + crafts * amountResult };
+            }
             else
+            {
                 finals.Add(new FinalTarget(recipe.RowId, resultItemId, GetItemName(resultItemId), GetJobAbbreviation(recipe),
                     crafts * amountResult, 0, 0));
+        }
         }
 
         return true;
@@ -368,11 +413,15 @@ public sealed partial class AutomationIpc
     {
         var classJobId = recipe.CraftType.RowId + 8;
         if (uint.TryParse(job, out var numeric))
+        {
             return numeric == classJobId;
+        }
 
         var sheet = Dalamud.GameData.GetExcelSheet<ClassJob>();
         if (sheet == null || !sheet.TryGetRow(classJobId, out var classJob))
+        {
             return false;
+        }
 
         return string.Equals(classJob.Abbreviation.ExtractText(), job, StringComparison.OrdinalIgnoreCase)
          || string.Equals(classJob.Name.ExtractText(), job, StringComparison.OrdinalIgnoreCase)

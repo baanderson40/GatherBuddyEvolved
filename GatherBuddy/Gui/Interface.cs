@@ -30,7 +30,7 @@ public partial class Interface : M3ShellWindow, IDisposable
     public const string ConfigPresetsPageId = "config_presets";
 
     private static readonly Vector2 DefaultSize = new(1040f, 720f);
-    private static readonly WindowSizeConstraints DefaultConstraints = new()
+    private new static readonly WindowSizeConstraints DefaultConstraints = new()
     {
         MinimumSize = new Vector2(480f, 360f),
         MaximumSize = new Vector2(6000f, 6000f),
@@ -162,30 +162,30 @@ public partial class Interface : M3ShellWindow, IDisposable
         switch (index)
         {
             case 0:
-                OpenDiscord();
-                break;
+            OpenDiscord();
+            break;
             case 1:
-                if (GatherBuddy.VulcanWindow == null)
-                {
-                    M3Snackbar.Show("The Vulcan window isn't available.", severity: M3Severity.Error);
-                }
-                else
-                {
-                    GatherBuddy.VulcanWindow.RestoreWindow();
-                }
+            if (GatherBuddy.VulcanWindow == null)
+            {
+                M3Snackbar.Show("The Vulcan window isn't available.", severity: M3Severity.Error);
+            }
+            else
+            {
+                GatherBuddy.VulcanWindow.RestoreWindow();
+            }
 
-                break;
+            break;
             case 2:
-                if (GatherBuddy.CollectablesWindow == null)
-                {
-                    M3Snackbar.Show("The collectables window isn't available.", severity: M3Severity.Error);
-                }
-                else
-                {
-                    GatherBuddy.CollectablesWindow.Open();
-                }
+            if (GatherBuddy.CollectablesWindow == null)
+            {
+                M3Snackbar.Show("The collectables window isn't available.", severity: M3Severity.Error);
+            }
+            else
+            {
+                GatherBuddy.CollectablesWindow.Open();
+            }
 
-                break;
+            break;
         }
     }
 

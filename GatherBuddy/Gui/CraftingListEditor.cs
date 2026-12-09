@@ -669,7 +669,7 @@ public class CraftingListEditor
         }
 
         var spacing = ImGui.GetStyle().ItemSpacing.Y;
-        var footerHeight = M3Widgets.ButtonHeight * 2f + 8f * M3.Scale + spacing * 4f;
+        var footerHeight = M3Widgets.ButtonHeight * 3f + 8f * M3.Scale + spacing * 6f;
         var queueHeight = MathF.Max(ImGui.GetContentRegionAvail().Y - footerHeight, ImGui.GetTextLineHeightWithSpacing() * 3f);
         using (var queue = ImRaii.Child("QueueList", new Vector2(-1f, queueHeight), false))
         {
@@ -781,6 +781,22 @@ public class CraftingListEditor
             }
 
             DrawConfirmFailedMacrosDialog(hardFails);
+        }
+
+        var gatherRunning = CraftingGatherBridge.IsGatherOnlySessionActive;
+        if (M3Widgets.Button("##queue_start_gather", gatherRunning ? "Stop Gather" : "Start Gather",
+                gatherRunning ? M3ButtonStyle.Danger : M3ButtonStyle.Tonal, gatherRunning ? FontAwesomeIcon.Stop : FontAwesomeIcon.Leaf, width,
+                enabled: gatherRunning || (GatherBuddy.AutoGather?.Enabled != true && !CraftingGatherBridge.LocksGatherWindowActions),
+                tooltip: "Gather the materials for this list without crafting."))
+        {
+            if (gatherRunning)
+            {
+                VulcanGatherPanel.StopGatherFromEditor();
+            }
+            else
+            {
+                VulcanGatherPanel.StartGatherFromEditor(this);
+            }
         }
 
         var gap = M3.Space1;

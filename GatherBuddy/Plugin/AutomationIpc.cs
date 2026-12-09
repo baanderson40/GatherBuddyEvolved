@@ -1,11 +1,12 @@
-using System;
-using System.Collections.Generic;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using GatherBuddy.Crafting;
-using Item = Lumina.Excel.Sheets.Item;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Item = Lumina.Excel.Sheets.Item;
 
 namespace GatherBuddy.Plugin;
 
@@ -13,7 +14,7 @@ namespace GatherBuddy.Plugin;
 /// IPC for plugins that drive GatherBuddy Reborn as one step of a larger automation:
 /// run a Vulcan crafting list, run an auto-gather list, or buy items from NPC vendors, and get told when each run ends.
 /// <para>
-/// Every gate takes at most one argument. Requests and replies are JSON strings (camelCase), and no gate throws:
+/// Run-management gates take at most one argument. Structured requests and replies are JSON strings (camelCase):
 /// failures come back as <c>{"ok":false,"error":"..."}</c>. Runs are tracked by a <c>runId</c>; each subsystem runs one
 /// IPC run at a time and announces its end through its <c>RunFinished</c> event, raised on the framework thread after
 /// GatherBuddy has finished tearing the run down. See docs/AutomationIPC.md for the full contract.
@@ -38,13 +39,18 @@ public sealed partial class AutomationIpc : IDisposable
     };
 
     private readonly GatherBuddy _plugin;
-    private readonly List<Action> _pendingEvents = new();
-    private bool _disposed;
+    private readonly EzIPCDisposalToken[] _ipcTokens;
+    private readonly Lock _pendingEventsLock = new();
+    private readonly List<Action> _pendingEvents = [];
+    private int _disposed;
+
+    private bool IsDisposed
+        => Volatile.Read(ref _disposed) != 0;
 
     public AutomationIpc(GatherBuddy plugin)
     {
         _plugin = plugin;
-        EzIPC.Init(this, GatherBuddy.InternalName);
+        _ipcTokens = EzIPC.Init(this, GatherBuddy.InternalName);
         CraftingGatherBridge.QueueEnding += OnCraftingQueueEnding;
         Dalamud.Framework.Update        += OnFrameworkUpdate;
         RemoveStaleOwnedGatherLists();
@@ -53,20 +59,43 @@ public sealed partial class AutomationIpc : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
             return;
+        }
 
-        _disposed = true;
-        Dalamud.Framework.Update        -= OnFrameworkUpdate;
+        foreach (var token in _ipcTokens)
+        {
+            try
+            {
+                token.Dispose();
+            }
+            catch (Exception ex)
+            {
+                GatherBuddy.Log?.Error($"[AutomationIpc] Error while unregistering IPC provider: {ex}");
+            }
+        }
+
+        Dalamud.Framework.Update -= OnFrameworkUpdate;
         CraftingGatherBridge.QueueEnding -= OnCraftingQueueEnding;
+        lock (_pendingEventsLock)
+        {
+            _pendingEvents.Clear();
+        }
+
+        VulcanRunFinished = null!;
+        AutoGatherRunFinished = null!;
+        VendorRunFinished = null!;
+
         try
         {
+            DisposeVulcanRun();
             DisposeGatherRun();
             DisposeVendorRun();
         }
         catch (Exception ex)
         {
-            GatherBuddy.Log.Error($"[AutomationIpc] Error while cleaning up on dispose: {ex}");
+            GatherBuddy.Log?.Error($"[AutomationIpc] Error while cleaning up on dispose: {ex}");
         }
     }
 
@@ -101,6 +130,11 @@ public sealed partial class AutomationIpc : IDisposable
 
     private void OnFrameworkUpdate(IFramework framework)
     {
+        if (IsDisposed)
+        {
+            return;
+        }
+
         try
         {
             UpdateVulcanRun();
@@ -120,17 +154,47 @@ public sealed partial class AutomationIpc : IDisposable
     /// GatherBuddy's own teardown and may immediately start the next run.
     /// </summary>
     private void QueueEvent(Action raise)
-        => _pendingEvents.Add(raise);
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        lock (_pendingEventsLock)
+        {
+            if (!IsDisposed)
+            {
+                _pendingEvents.Add(raise);
+            }
+        }
+    }
 
     private void FlushPendingEvents()
     {
-        if (_pendingEvents.Count == 0)
+        if (IsDisposed)
+        {
             return;
+        }
 
-        var events = _pendingEvents.ToArray();
+        Action[] events;
+        lock (_pendingEventsLock)
+        {
+            if (_pendingEvents.Count == 0)
+            {
+                return;
+            }
+
+            events = [.. _pendingEvents];
         _pendingEvents.Clear();
+        }
+
         foreach (var raise in events)
         {
+            if (IsDisposed)
+            {
+                return;
+            }
+
             try
             {
                 raise();
@@ -143,18 +207,31 @@ public sealed partial class AutomationIpc : IDisposable
     }
 
     /// <summary> Runs <paramref name="func"/> on the framework thread, so callers on other threads stay safe. </summary>
-    private static T OnFramework<T>(Func<T> func, T fallback)
+    private T OnFramework<T>(Func<T> func, T fallback)
     {
+        if (IsDisposed)
+        {
+            return fallback;
+        }
+
         try
         {
-            if (Dalamud.Framework.IsInFrameworkUpdateThread)
-                return func();
+            T Guarded()
+                => IsDisposed ? fallback : func();
 
-            return Dalamud.Framework.RunOnFrameworkThread(func).GetAwaiter().GetResult();
+            if (Dalamud.Framework.IsInFrameworkUpdateThread)
+            {
+                return Guarded();
+            }
+
+            return Dalamud.Framework.RunOnFrameworkThread(Guarded).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
-            GatherBuddy.Log.Error($"[AutomationIpc] IPC call failed: {ex}");
+            if (!IsDisposed)
+            {
+                GatherBuddy.Log?.Error($"[AutomationIpc] IPC call failed: {ex}");
+            }
             return fallback;
         }
     }
@@ -166,16 +243,22 @@ public sealed partial class AutomationIpc : IDisposable
             || CraftingGatherBridge.TrackedCancellationPending || CraftingGatherBridge.WaitingForGatherComplete
             || CraftingGatherBridge.RecipeToCraft != 0 || CraftingGameInterop.HasPendingHomeTravel)
             return "A Vulcan crafting list is running.";
-        if (_gatherRun != null || GatherBuddy.AutoGather.Enabled || GatherBuddy.AutoGather.TaskManager.IsBusy)
+        if (_gatherRun != null || CraftingGatherBridge.IsGatherOnlySessionActive
+            || GatherBuddy.AutoGather?.Enabled == true || GatherBuddy.AutoGather?.TaskManager.IsBusy == true)
             return "Auto-gather is running.";
         if (_vendorRun != null || GatherBuddy.VendorBuyListManager?.IsBusy == true)
             return "A vendor buy list is running.";
         if (GatherBuddy.VendorPurchaseManager?.IsRunning == true || GatherBuddy.VendorNavigator?.IsActive == true
             || GatherBuddy.VendorPurchaseManager?.AutomationLease.Owner.HasValue == true
             || GatherBuddy.TransientVendorPurchases?.Execution.IsBusy == true)
+        {
             return "A vendor purchase is running.";
+        }
+
         if (GatherBuddy.CollectableManager?.IsRunning == true)
+        {
             return "Collectable turn-ins are running.";
+        }
         if (GatherBuddy.MarketboardTravel?.BlocksAutoRetainerHandoff == true)
             return "A Market Board operation is running.";
         if (RetainerBellNavigator.HasOutstanding || GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true
@@ -191,7 +274,9 @@ public sealed partial class AutomationIpc : IDisposable
     private string? GetStartBlocker()
     {
         if (!IsLoggedIn())
+        {
             return "No character is logged in.";
+        }
 
         var busy = GetBusyReason();
         if (busy != null) return busy;
@@ -258,7 +343,9 @@ public sealed partial class AutomationIpc : IDisposable
     private static string GetStoredResult(Dictionary<string, string> store, string? runId)
     {
         if (string.IsNullOrWhiteSpace(runId))
+        {
             return Error("runId was empty.");
+        }
 
         return store.TryGetValue(runId, out var json)
             ? json
@@ -284,7 +371,9 @@ public sealed partial class AutomationIpc : IDisposable
     {
         var inventory = InventoryManager.Instance();
         if (inventory == null || itemId == 0)
+        {
             return (0, 0);
+        }
 
         var nq = inventory->GetInventoryItemCount(itemId, false, false, false);
         var hq = inventory->GetInventoryItemCount(itemId, true, false, false);
@@ -308,12 +397,16 @@ public sealed partial class AutomationIpc : IDisposable
         foreach (var item in items)
         {
             if (item == null || item.ItemId == 0)
+            {
                 continue;
+            }
 
             if (index.TryGetValue(item.ItemId, out var at))
             {
                 if (item.Quantity > merged[at].Quantity)
+                {
                     merged[at] = (item.ItemId, item.Quantity);
+            }
             }
             else
             {

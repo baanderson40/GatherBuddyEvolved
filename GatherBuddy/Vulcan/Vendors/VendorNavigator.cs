@@ -2023,6 +2023,7 @@ public class VendorNavigator
         if (!GenericHelpers.TryGetAddonByName<AddonSelectYesno>("SelectYesno", out var addon)
          || !addon->AtkUnitBase.IsVisible
          || addon->YesButton == null
+         || !addon->YesButton->IsEnabled
          || !MatchesAnyText(ReadSelectYesnoPrompt(addon), HousingTravelConfirmationTexts))
         {
             return false;
@@ -2033,7 +2034,10 @@ public class VendorNavigator
             return false;
         }
 
-        new AddonMaster.SelectYesno((nint)addon).Yes();
+        if (!new AddonMaster.SelectYesno((nint)addon).TryYes())
+        {
+            return false;
+        }
         _lastHousingEntryActionTime = DateTime.UtcNow;
         return true;
     }
