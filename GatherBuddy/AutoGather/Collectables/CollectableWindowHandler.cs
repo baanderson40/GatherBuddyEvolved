@@ -41,7 +41,7 @@ public unsafe class CollectableWindowHandler
                 new() { Type = ValueType.Int, Int = 12 },
                 new(){Type = ValueType.UInt, UInt = (uint)index}
             };
-            addon->FireCallback(2, selectItem);
+            addon->FireCallback(2, selectItem, true);
         }
     }
 
