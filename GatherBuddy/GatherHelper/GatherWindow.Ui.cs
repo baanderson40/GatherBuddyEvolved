@@ -26,15 +26,21 @@ namespace GatherBuddy.GatherHelper;
 
 public class GatherWindow : Window
 {
+    private const string WindowOptionsPopup = "##gather_window_options";
+    private static readonly Vector2 DefaultExpandedSize = new(340f, 280f);
+    private static readonly M3WindowAction WindowOptionsAction = new("##window_options", FontAwesomeIcon.EllipsisV, "Window options");
     private static readonly M3WindowAction[] CollapseActions =
-        [new("##collapse", FontAwesomeIcon.CaretDown, "Collapse")];
+        [new("##collapse", FontAwesomeIcon.CaretDown, "Collapse"), WindowOptionsAction];
     private static readonly M3WindowAction[] ExpandActions =
-        [new("##expand", FontAwesomeIcon.CaretRight, "Expand")];
+        [new("##expand", FontAwesomeIcon.CaretRight, "Expand"), WindowOptionsAction];
 
     private readonly GatherBuddy _plugin;
     private bool _collapsed;
     private Vector2? _expandedSize;
     private bool _restoreExpandedSize;
+    private Vector2? _resetWindowPosition;
+    private float? _windowOpacity;
+    private float? _backgroundBlur;
 
     private int _deleteSet = -1;
     private int _deleteItemIdx = -1;
@@ -479,6 +485,12 @@ public class GatherWindow : Window
 
     public override void PreDraw()
     {
+        if (_resetWindowPosition is { } resetPosition)
+        {
+            ImGui.SetNextWindowPos(resetPosition, ImGuiCond.Always);
+            _resetWindowPosition = null;
+        }
+
         if (_collapsed)
         {
             Flags |= ImGuiWindowFlags.AlwaysAutoResize;
@@ -490,15 +502,20 @@ public class GatherWindow : Window
             if (_restoreExpandedSize && _expandedSize is { } expandedSize)
                 ImGui.SetNextWindowSize(expandedSize, ImGuiCond.Always);
             else
-                ImGui.SetNextWindowSize(new Vector2(340f, 280f) * M3.Scale, ImGuiCond.FirstUseEver);
+                ImGui.SetNextWindowSize(DefaultExpandedSize * M3.Scale, ImGuiCond.FirstUseEver);
             _restoreExpandedSize = false;
         }
 
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, MaterialUI.WindowBackground(ColorId.GatherWindowBackground));
+        var background = ImGui.ColorConvertU32ToFloat4(MaterialUI.WindowBackground(ColorId.GatherWindowBackground));
+        var blur = AllowBackgroundBlur ? _backgroundBlur.GetValueOrDefault() : 0f;
+        if (blur > 0f && !BgAlpha.HasValue)
+            background.W *= float.Lerp(0.97f, 0.55f, blur);
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, background);
         ImGui.PushStyleColor(ImGuiCol.Border, M3.U32(M3.Scheme.OutlineVariant));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(M3.Space3, M3.Space2));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, M3.ShapeSmall);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 1f * M3.Scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * (_windowOpacity ?? 1f));
         if (GatherBuddy.Config.LockGatherWindow)
         {
             Flags |= ImGuiWindowFlags.NoMove;
@@ -520,7 +537,7 @@ public class GatherWindow : Window
     public override void PostDraw()
     {
         DeleteItem();
-        ImGui.PopStyleVar(3);
+        ImGui.PopStyleVar(4);
         ImGui.PopStyleColor(2);
     }
 
@@ -557,7 +574,7 @@ public class GatherWindow : Window
             titleSize = ImGui.CalcTextSize(title);
             rowHeight = MathF.Max(logoSize, MathF.Max(titleSize.Y, controlsSize.Y));
             ImGui.SetCursorScreenPos(new Vector2(titleX, origin.Y + (rowHeight - titleSize.Y) / 2f));
-            if (actionsLocked)
+            if (actionsLocked || IsClickthrough)
                 ImGui.TextUnformatted(title);
             else
                 HandleGatherToggle(ImGui.Selectable($"{title}###toggle-button", false, ImGuiSelectableFlags.None, titleSize));
@@ -618,6 +635,12 @@ public class GatherWindow : Window
 
     private void DrawWindowControls(Vector2 topRight, ReadOnlySpan<M3WindowAction> actions)
     {
+        if (IsClickthrough)
+        {
+            DrawClickthroughRecovery(topRight);
+            return;
+        }
+
         var pressed = M3Widgets.WindowActions("##gather_window_actions", topRight, actions, out var closed,
             M3.Scheme.SurfaceContainerHigh, "Close Gather Window");
         if (pressed == 0)
@@ -628,6 +651,10 @@ public class GatherWindow : Window
                 _expandedSize = ImGui.GetWindowSize();
             _collapsed = !_collapsed;
         }
+        else if (pressed == 1)
+        {
+            ImGui.OpenPopup(WindowOptionsPopup);
+        }
 
         if (closed)
         {
@@ -637,14 +664,62 @@ public class GatherWindow : Window
         }
     }
 
+    private void DrawClickthroughRecovery(Vector2 topRight)
+    {
+        var size = new Vector2(M3Widgets.IconButtonSize);
+        var position = new Vector2(topRight.X - size.X, topRight.Y);
+        var padding = ImGui.GetStyle().TouchExtraPadding;
+        if (ImGui.IsMouseHoveringRect(position - padding, position + size + padding))
+        {
+            // Match RebornMaterial's recovery control: only this button accepts input.
+            ImGuiP.GetCurrentWindow().Flags &= ~ImGuiWindowFlags.NoInputs;
+            if (!ImGuiHelpers.CheckIsWindowOnMainViewport())
+                ImGui.GetWindowViewport().Flags &= ~ImGuiViewportFlags.NoInputs;
+        }
+
+        ImGui.SetCursorScreenPos(position);
+        using var alpha = ImRaii.PushStyle(ImGuiStyleVar.Alpha, 1f);
+        if (M3Widgets.IconButton("##disable_gather_clickthrough", FontAwesomeIcon.MousePointer, "Disable clickthrough",
+                tint: M3.Scheme.Primary))
+            IsClickthrough = false;
+    }
+
+    private void ResetWindowLayout()
+    {
+        var viewport = ImGui.GetWindowViewport();
+        if (viewport.IsNull)
+            viewport = ImGui.GetMainViewport();
+
+        var size = DefaultExpandedSize * M3.Scale;
+        _resetWindowPosition = viewport.WorkPos + (viewport.WorkSize - size) * 0.5f;
+        _expandedSize = size;
+        _restoreExpandedSize = true;
+        _collapsed = false;
+        _lastSize = Vector2.Zero;
+        _lastDrawCollapsed = false;
+        _newPosition = null;
+    }
+
     public override void Draw()
     {
+        var blur = AllowBackgroundBlur ? _backgroundBlur.GetValueOrDefault() : 0f;
+        if (blur > 0f)
+        {
+            var position = ImGui.GetWindowPos();
+            ImGuiHelpers.PrependBlurBehind(ImGui.GetWindowDrawList(), position, position + ImGui.GetWindowSize(),
+                blur * 3f, M3.ShapeSmall);
+        }
         if (MaterialUI.UsesDefaultWindowBackground(ColorId.GatherWindowBackground))
-            M3Draw.WindowBackdrop(M3.ShapeSmall);
+            M3Draw.WindowBackdrop(M3.ShapeSmall, alpha: BgAlpha ?? float.Lerp(1f, 0.45f, blur));
 
         var actionsLocked = CraftingGatherBridge.LocksGatherWindowActions;
         using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemSpacing with { Y = M3.Space1 / 2f }))
             DrawHeader(actionsLocked);
+        if (M3WindowFold.DrawOptionsPopup(this, WindowOptionsPopup, ref _windowOpacity, ref _backgroundBlur))
+        {
+            ResetWindowLayout();
+            return;
+        }
         if (_collapsed || !IsOpen)
         {
             CheckAnchorPosition();
