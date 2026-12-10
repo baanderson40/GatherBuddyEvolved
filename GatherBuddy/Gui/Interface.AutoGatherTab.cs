@@ -220,12 +220,6 @@ public partial class Interface
           + "Drag lists in the tree to move them, or onto a folder to put them in it.\n"
           + "Drag items by their handle to rearrange them, or onto another list in the tree to move them there.\n"
           + "In the Gather Window, hold Control and right-click an item to delete it from the list it belongs to.");
-        row.Next(M3Widgets.IconButtonSize, M3.Space1);
-        if (M3Widgets.IconButton("##discord", FontAwesomeIcon.Comments, "Open the Auto-Gather support Discord"))
-        {
-            OpenDiscord();
-        }
-
         GatherBuddy.VulcanGatherPanel?.DrawQuickSettingsButton();
     }
 
