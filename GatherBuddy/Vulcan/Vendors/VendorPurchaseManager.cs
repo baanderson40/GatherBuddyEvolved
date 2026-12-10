@@ -769,7 +769,8 @@ public sealed class VendorPurchaseManager : IDisposable
             }
         }
 
-        if (_interactionAttempts < MaxInteractionTries && DateTime.UtcNow - _lastActionTime >= InteractionCooldown)
+        if (!VendorInteractionHelper.IsWaitingForShopMenu(_request.Vendor)
+            && _interactionAttempts < MaxInteractionTries && DateTime.UtcNow - _lastActionTime >= InteractionCooldown)
         {
             AttemptVendorInteraction();
         }

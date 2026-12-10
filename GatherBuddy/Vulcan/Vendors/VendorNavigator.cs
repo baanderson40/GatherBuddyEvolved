@@ -203,9 +203,14 @@ public class VendorNavigator
 
     private bool HandlePendingFirmamentEntry()
     {
-        if (!_pendingFirmamentEntry || !Lifestream.SupportsFirmamentTeleport)
+        if (!_pendingFirmamentEntry)
         {
             return false;
+        }
+        if (!Lifestream.SupportsFirmamentTeleport)
+        {
+            FailAethernetSource("Lifestream Firmament entry is unavailable");
+            return true;
         }
 
         if (_pendingAethernetParentTerritoryId != 0
@@ -214,19 +219,23 @@ public class VendorNavigator
             return true;
         }
 
-        if (!CanIssueTeleportRequest())
+        if (_firmamentEntrySubmitted)
         {
+            if (DateTime.UtcNow - _stateStartTime >= AethernetSourceApproach.ApproachTimeout)
+                FailAethernetSource("Lifestream accepted Firmament entry but the destination did not load");
             return true;
         }
 
-        if (Lifestream.ActiveAetheryteId != FirmamentAetheryteId)
-        {
-            LogHousingEntryStatus($"[VendorNavigator] Waiting to reach Foundation aetheryte {FirmamentAetheryteId} before entering the Firmament (active={Lifestream.ActiveAetheryteId})");
+        if (!CanIssueTeleportRequest() || !PrepareAethernetSource(housing: false, out _, firmament: true))
             return true;
-        }
+        if (DateTime.UtcNow - _lastSourceInteractionAttemptTime < TimeSpan.FromSeconds(1)) return true;
+        _lastSourceInteractionAttemptTime = DateTime.UtcNow;
+        _sourceInteractionAttempts++;
 
         if (Lifestream.TryEnterFirmament())
         {
+            _sourceApproach.Finish();
+            _firmamentEntrySubmitted = true;
             GatherBuddy.Log.Debug("[VendorNavigator] Entering the Firmament from the Foundation aetheryte.");
             _stateStartTime = DateTime.UtcNow;
             _teleportWaitStartTime = _stateStartTime;
@@ -234,8 +243,8 @@ public class VendorNavigator
             return true;
         }
 
-        LogHousingEntryStatus("[VendorNavigator] Lifestream did not accept the Firmament entry request yet; retrying.");
-        _stateStartTime = DateTime.UtcNow;
+        if (_sourceInteractionAttempts >= 4)
+            FailAethernetSource("Lifestream rejected Firmament entry after four attempts from the recognized Foundation aetheryte");
         return true;
     }
 
@@ -646,6 +655,8 @@ public class VendorNavigator
     private bool _pendingAethernetNeedsSourceApproach;
     private bool _pendingHousingEntry;
     private bool _pendingFirmamentEntry;
+    private bool _firmamentEntrySubmitted;
+    private static Vector2? _foundationAetheryteXZ;
     private string? _pendingHousingShardTeleportName;
     private float _pendingHousingShardDistanceToVendor;
     private uint _pendingAethernetParentTerritoryId;
@@ -801,6 +812,7 @@ public class VendorNavigator
         _pendingAethernetNeedsSourceApproach = false;
         _pendingHousingEntry = false;
         _pendingFirmamentEntry = false;
+        _firmamentEntrySubmitted = false;
         _pendingHousingShardTeleportName = null;
         _pendingHousingShardDistanceToVendor = 0f;
         _pendingAethernetParentTerritoryId = 0;
@@ -947,7 +959,7 @@ public class VendorNavigator
         if (requiresFirmamentEntry
          && parentTerritoryId != 0
          && Dalamud.ClientState.TerritoryType == parentTerritoryId
-         && Lifestream.ActiveAetheryteId == FirmamentAetheryteId)
+         && TryGetFoundationAetheryte(out _, out _, out _))
         {
             QueueFirmamentEntry(parentTerritoryId);
             return;
@@ -965,7 +977,7 @@ public class VendorNavigator
         {
             _teleportAttempted = true;
             _pendingAethernetName = aethernetName;
-            _pendingAethernetNeedsSourceApproach = false;
+            _pendingAethernetNeedsSourceApproach = aethernetName != null;
             _pendingHousingEntry = requiresHousingEntry;
             _pendingFirmamentEntry = requiresFirmamentEntry;
             _pendingAethernetParentTerritoryId = parentTerritoryId;
@@ -1030,6 +1042,7 @@ public class VendorNavigator
             _pendingAethernetNeedsSourceApproach = false;
             _pendingHousingEntry = false;
             _pendingFirmamentEntry = false;
+            _firmamentEntrySubmitted = false;
             _pendingAethernetParentTerritoryId = 0;
             _forcedHousingEntryOriginTerritoryId = 0;
             _teleportWaitStartTime = DateTime.MinValue;
@@ -2165,6 +2178,23 @@ public class VendorNavigator
     private static bool TryGetNearestAethernetSource(out IGameObject? aetheryte, out float horizontalDistance, out float distance)
         => TryGetNearestObject(IsAethernetSource, out aetheryte, out horizontalDistance, out distance);
 
+    private static bool TryGetFoundationAetheryte(out IGameObject? aetheryte, out float horizontalDistance, out float distance)
+    {
+        _foundationAetheryteXZ ??= Dalamud.GameData.GetExcelSheet<Aetheryte>()?.GetRowOrDefault(FirmamentAetheryteId) is { } row
+            ? GetAetheryteXZ(row) : null;
+        if (_foundationAetheryteXZ is not { } marker)
+        {
+            aetheryte = null;
+            horizontalDistance = distance = float.MaxValue;
+            return false;
+        }
+
+        // Use the same map-marker proximity Lifestream uses to identify live aetherytes.
+        return TryGetNearestObject(obj => obj.ObjectKind == ObjectKind.Aetheryte && obj.IsTargetable
+                && Vector2.DistanceSquared(new(obj.Position.X, obj.Position.Z), marker) < 100f,
+            out aetheryte, out horizontalDistance, out distance);
+    }
+
     private static bool TryGetNearestObject(Predicate<IGameObject> match, out IGameObject? nearest, out float horizontalDistance, out float distance)
     {
         nearest = null;
@@ -2221,7 +2251,7 @@ public class VendorNavigator
         _lastSourceLog = null;
     }
 
-    private bool PrepareAethernetSource(bool housing, out IGameObject? source)
+    private bool PrepareAethernetSource(bool housing, out IGameObject? source, bool firmament = false)
     {
         source = null;
         if (!Lifestream.Enabled)
@@ -2232,10 +2262,22 @@ public class VendorNavigator
         // Lifestream owns movement while busy. Never issue competing path requests.
         if (Lifestream.IsBusy()) return false;
         var now = DateTime.UtcNow;
-        TryGetNearestAethernetSource(out source, out var horizontal, out _);
+        float horizontal;
+        if (firmament)
+            TryGetFoundationAetheryte(out source, out horizontal, out _);
+        else
+            TryGetNearestAethernetSource(out source, out horizontal, out _);
         var range = source == null ? default : GetAethernetSourceRange(source, horizontal);
         var sourceState = "no live source";
-        var recognized = source != null && IsLifestreamAethernetSourceReady(source, out sourceState);
+        bool recognized;
+        if (firmament)
+        {
+            var active = Lifestream.ActiveAetheryteId;
+            recognized = source != null && active == FirmamentAetheryteId;
+            sourceState = $"active={active}, expected Foundation={FirmamentAetheryteId}";
+        }
+        else
+            recognized = source != null && IsLifestreamAethernetSourceReady(source, out sourceState);
         var sourceId = source?.GameObjectId ?? 0;
         if (_sourceCandidateObjectId != sourceId)
         {
@@ -2654,7 +2696,7 @@ public class VendorNavigator
         StopPathing();
         _sourceApproach.Finish();
         _state = State.Failed;
-        GatherBuddy.Log.Warning($"[VendorNavigator] {reason}; destination={_pendingAethernetName ?? _pendingHousingShardTeleportName ?? "unknown"}");
+        GatherBuddy.Log.Warning($"[VendorNavigator] {reason}; destination={_pendingAethernetName ?? _pendingHousingShardTeleportName ?? (_pendingFirmamentEntry ? "Firmament" : "unknown")}");
     }
 
     private static bool IsAethernetSource(IGameObject obj)

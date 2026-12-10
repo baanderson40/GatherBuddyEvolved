@@ -1,5 +1,6 @@
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Memory;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
@@ -39,10 +40,12 @@ public static class VendorInteractionHelper
     ];
     private static readonly int CustomTalkScriptTypeHash = RowRef.CreateTypeHash(CustomTalkScriptTypes);
     private readonly record struct ShopMenuSelectionKey(uint NpcId, VendorMenuShopType ShopType, uint ShopId);
-    private sealed class ShopMenuSelectionState(IReadOnlyList<int> menuIndices)
+    private sealed class ShopMenuSelectionState(IReadOnlyList<VendorMenuStep> steps)
     {
-        public IReadOnlyList<int> MenuIndices { get; } = menuIndices;
+        public IReadOnlyList<VendorMenuStep> Steps { get; } = steps;
         public int NextStepIndex { get; set; }
+        public nint LastSelectedMenu { get; set; }
+        public string[] LastSelectedLabels { get; set; } = [];
     }
     private static readonly Dictionary<ShopMenuSelectionKey, ShopMenuSelectionState> ShopMenuSelectionStates = [];
     private static readonly DiagnosticThrottleString ConfirmationPromptDiagnostics = new(TimeSpan.FromSeconds(5), 32,
@@ -300,57 +303,78 @@ public static class VendorInteractionHelper
     public static unsafe bool TrySelectShopOption(uint npcId, VendorMenuShopType shopType, uint shopId, out string? error)
     {
         error = null;
+        var key = new ShopMenuSelectionKey(npcId, shopType, shopId);
         var iconMenuVisible = GenericHelpers.TryGetAddonByName<AddonSelectIconString>("SelectIconString", out var iconMenu) && iconMenu->AtkUnitBase.IsVisible;
         var stringMenuVisible = GenericHelpers.TryGetAddonByName<AddonSelectString>("SelectString", out var stringMenu) && stringMenu->AtkUnitBase.IsVisible;
-        if (!iconMenuVisible && !stringMenuVisible)
+        if (iconMenuVisible == stringMenuVisible)
         {
+            if (!iconMenuVisible && ShopMenuSelectionStates.TryGetValue(key, out var previous))
+                previous.LastSelectedMenu = 0;
             return false;
         }
 
+        var addon = iconMenuVisible ? &iconMenu->AtkUnitBase : &stringMenu->AtkUnitBase;
+        var menu = iconMenuVisible ? &iconMenu->PopupMenu.PopupMenu : &stringMenu->PopupMenu.PopupMenu;
+        if (!GenericHelpers.IsAddonReady(addon) || !TryReadVendorMenu(menu, out var entries))
+            return false;
         if (!TryGetOrCreateShopMenuSelectionState(npcId, shopType, shopId, out var selectionState, out error))
         {
             return false;
         }
 
-        if (selectionState.NextStepIndex >= selectionState.MenuIndices.Count)
+        var labels = entries.Select(entry => entry.Label).ToArray();
+        if (selectionState.LastSelectedMenu == (nint)addon && labels.SequenceEqual(selectionState.LastSelectedLabels))
+            return false; // Wait for the selected page to close or change.
+
+        if (selectionState.NextStepIndex >= selectionState.Steps.Count)
         {
             ResetShopSelectionState(npcId, shopType, shopId);
             error = $"{DescribeMenuShopType(shopType)} menu path for vendor {npcId} and shop {shopId} was exhausted before the shop opened.";
             return false;
         }
 
-        var menuIndex = selectionState.MenuIndices[selectionState.NextStepIndex];
-
-        if (iconMenuVisible)
+        var step = selectionState.Steps[selectionState.NextStepIndex];
+        var result = VendorMenuSelection.Resolve(step, entries, out var menuIndex);
+        if (result != VendorMenuSelectionResult.Ready)
         {
-            if (menuIndex >= iconMenu->PopupMenu.PopupMenu.EntryCount)
-            {
-                ResetShopSelectionState(npcId, shopType, shopId);
-                error = $"{DescribeMenuShopType(shopType)} menu option {menuIndex} is not currently available in SelectIconString for vendor {npcId} and shop {shopId}.";
-                return false;
-            }
-
-            Callback.Fire(&iconMenu->AtkUnitBase, true, menuIndex);
-            AdvanceShopMenuSelectionState(npcId, shopType, shopId, selectionState);
-            return true;
+            var option = step.ExpectedLabel ?? $"row {step.FallbackIndex}";
+            var addonName = iconMenuVisible ? "SelectIconString" : "SelectString";
+            error = $"{DescribeMenuShopType(shopType)} menu option '{option}' is {result.ToString().ToLowerInvariant()} in {addonName} for vendor {npcId} and shop {shopId}.";
+            ResetShopSelectionState(npcId, shopType, shopId);
+            return false;
         }
 
-        if (stringMenuVisible)
+        if (!Callback.TryFire(addon, true, menuIndex)) return false;
+        selectionState.NextStepIndex++;
+        selectionState.LastSelectedMenu = (nint)addon;
+        selectionState.LastSelectedLabels = labels;
+        if (menuIndex != step.FallbackIndex)
+            GatherBuddy.Log.Debug($"[VendorInteractionHelper] Matched '{step.ExpectedLabel}' at row {menuIndex} for vendor {npcId}, shop {shopId}.");
+        return true;
+    }
+
+    internal static bool IsWaitingForShopMenu(VendorNpc vendor)
+        => IsAddonVisible("SelectIconString") || IsAddonVisible("SelectString")
+            || ShopMenuSelectionStates.TryGetValue(new(vendor.NpcId, vendor.MenuShopType, vendor.ShopId), out var state)
+            && state.NextStepIndex > 0;
+
+    private static unsafe bool TryReadVendorMenu(PopupMenu* menu, out VendorMenuEntry[] entries)
+    {
+        entries = [];
+        if (menu->EntryCount <= 0 || menu->EntryNames == null || menu->List == null
+            || menu->List->ListLength < menu->EntryCount || menu->List->IsUpdatePending)
+            return false;
+
+        entries = new VendorMenuEntry[menu->EntryCount];
+        for (var i = 0; i < entries.Length; i++)
         {
-            var master = new AddonMaster.SelectString((nint)stringMenu);
-            if (menuIndex >= master.EntryCount)
-            {
-                ResetShopSelectionState(npcId, shopType, shopId);
-                error = $"{DescribeMenuShopType(shopType)} option {menuIndex} is not currently available in SelectString for vendor {npcId} and shop {shopId}.";
-                return false;
-            }
-
-            master.Entries[menuIndex].Select();
-            AdvanceShopMenuSelectionState(npcId, shopType, shopId, selectionState);
-            return true;
+            var text = (nint)menu->EntryNames[i].Value;
+            if (text == 0) return false;
+            var label = MemoryHelper.ReadSeStringNullTerminated(text).TextValue;
+            if (string.IsNullOrWhiteSpace(label)) return false;
+            entries[i] = new(label, menu->List->GetItemDisabledState(i));
         }
-
-        return false;
+        return true;
     }
 
     private static unsafe bool TryConfirmShopExchangeDialog(string addonName)
@@ -1036,62 +1060,82 @@ public static class VendorInteractionHelper
             return true;
         }
 
-        if (!TryBuildShopMenuSelectionPath(npcId, shopType, shopId, out var menuIndices))
+        if (!TryBuildShopMenuSelectionPath(npcId, shopType, shopId, out var steps))
         {
-            error = $"Could not determine the {DescribeMenuShopType(shopType)} menu path for vendor {npcId} and shop {shopId}.";
-            selectionState = null!;
-            return false;
+            var label = GetShopMenuLabel(shopType, shopId);
+            if (label == null)
+            {
+                error = $"Could not determine the {DescribeMenuShopType(shopType)} menu path for vendor {npcId} and shop {shopId}.";
+                selectionState = null!;
+                return false;
+            }
+            steps = [new(-1, label)];
         }
 
-        selectionState = new ShopMenuSelectionState(menuIndices);
+        selectionState = new ShopMenuSelectionState(steps);
         ShopMenuSelectionStates[selectionKey] = selectionState;
         error = null;
         return true;
     }
 
-    private static void AdvanceShopMenuSelectionState(uint npcId, VendorMenuShopType shopType, uint shopId, ShopMenuSelectionState selectionState)
-    {
-        selectionState.NextStepIndex++;
-        if (selectionState.NextStepIndex >= selectionState.MenuIndices.Count)
+    private static string? GetShopMenuLabel(VendorMenuShopType shopType, uint shopId)
+        => NormalizeMenuLabel(shopType switch
         {
-            ShopMenuSelectionStates.Remove(new ShopMenuSelectionKey(npcId, shopType, shopId));
-        }
+            VendorMenuShopType.GilShop => Dalamud.GameData.GetExcelSheet<GilShop>()?.GetRowOrDefault(shopId)?.Name.ExtractText(),
+            VendorMenuShopType.SpecialShop => Dalamud.GameData.GetExcelSheet<SpecialShop>()?.GetRowOrDefault(shopId)?.Name.ExtractText(),
+            VendorMenuShopType.CollectablesShop => Dalamud.GameData.GetExcelSheet<CollectablesShop>()?.GetRowOrDefault(shopId)?.Name.ExtractText(),
+            _ => null,
+        });
+
+    private static string? GetMenuEntryLabel(RowRef entry)
+    {
+        if (entry.Is<GilShop>()) return GetShopMenuLabel(VendorMenuShopType.GilShop, entry.RowId);
+        if (entry.Is<SpecialShop>()) return GetShopMenuLabel(VendorMenuShopType.SpecialShop, entry.RowId);
+        if (entry.Is<CollectablesShop>()) return GetShopMenuLabel(VendorMenuShopType.CollectablesShop, entry.RowId);
+        if (entry.Is<TopicSelect>())
+            return NormalizeMenuLabel(Dalamud.GameData.GetExcelSheet<TopicSelect>()?.GetRowOrDefault(entry.RowId)?.Name.ExtractText());
+
+        // CustomTalk.Name is a script identifier, and wrappers such as FateShop
+        // and PreHandler do not establish the text of their visible menu row.
+        return null;
     }
 
-    private static bool TryBuildShopMenuSelectionPath(uint npcId, VendorMenuShopType shopType, uint shopId, out List<int> menuIndices)
+    private static string? NormalizeMenuLabel(string? label) => string.IsNullOrWhiteSpace(label) ? null : label.Trim();
+
+    private static bool TryBuildShopMenuSelectionPath(uint npcId, VendorMenuShopType shopType, uint shopId, out List<VendorMenuStep> steps)
     {
-        menuIndices = [];
+        steps = [];
         var npcSheet = Dalamud.GameData.GetExcelSheet<ENpcBase>();
         if (npcSheet == null || !npcSheet.TryGetRow(npcId, out var npc))
         {
             return false;
         }
 
-        return TryBuildShopMenuSelectionPath(npcId, [.. npc.ENpcData], shopType, shopId, out menuIndices);
+        return TryBuildShopMenuSelectionPath(npcId, [.. npc.ENpcData], shopType, shopId, out steps);
     }
 
-    private static bool TryBuildShopMenuSelectionPath(uint npcId, IReadOnlyList<RowRef> menuEntries, VendorMenuShopType shopType, uint shopId, out List<int> menuIndices)
+    private static bool TryBuildShopMenuSelectionPath(uint npcId, IReadOnlyList<RowRef> menuEntries, VendorMenuShopType shopType, uint shopId, out List<VendorMenuStep> steps)
     {
         TryGetVisibleMenuRowIds(npcId, menuEntries, out var visibleMenuRowIds);
         for (var index = 0; index < menuEntries.Count; index++)
         {
-            if (!TryBuildShopMenuSelectionPath(npcId, menuEntries[index], shopType, shopId, out var childMenuIndices))
+            if (!TryBuildShopMenuSelectionPath(npcId, menuEntries[index], shopType, shopId, out var childSteps))
             {
                 continue;
             }
 
             var visibleIndex = GetVisibleMenuSelectionIndex(npcId, menuEntries, index, visibleMenuRowIds);
-            menuIndices = [visibleIndex, .. childMenuIndices];
+            steps = [new(visibleIndex, GetMenuEntryLabel(menuEntries[index])), .. childSteps];
             return true;
         }
 
-        menuIndices = [];
+        steps = [];
         return false;
     }
 
-    private static bool TryBuildShopMenuSelectionPath(uint npcId, RowRef menuEntry, VendorMenuShopType shopType, uint shopId, out List<int> menuIndices)
+    private static bool TryBuildShopMenuSelectionPath(uint npcId, RowRef menuEntry, VendorMenuShopType shopType, uint shopId, out List<VendorMenuStep> steps)
     {
-        menuIndices = [];
+        steps = [];
         if (menuEntry.RowId == 0)
         {
             return false;
@@ -1105,13 +1149,13 @@ public static class VendorInteractionHelper
         var preHandlerSheet = Dalamud.GameData.GetExcelSheet<PreHandler>();
         if (menuEntry.Is<PreHandler>() && preHandlerSheet != null && preHandlerSheet.TryGetRow(menuEntry.RowId, out var preHandler))
         {
-            return TryBuildShopMenuSelectionPath(npcId, preHandler.Target, shopType, shopId, out menuIndices);
+            return TryBuildShopMenuSelectionPath(npcId, preHandler.Target, shopType, shopId, out steps);
         }
 
         var topicSelectSheet = Dalamud.GameData.GetExcelSheet<TopicSelect>();
         if (menuEntry.Is<TopicSelect>() && topicSelectSheet != null && topicSelectSheet.TryGetRow(menuEntry.RowId, out var topicSelect))
         {
-            return TryBuildShopMenuSelectionPath(npcId, [.. topicSelect.Shop], shopType, shopId, out menuIndices);
+            return TryBuildShopMenuSelectionPath(npcId, [.. topicSelect.Shop], shopType, shopId, out steps);
         }
 
         var customTalkSheet = Dalamud.GameData.GetExcelSheet<CustomTalk>();
@@ -1132,7 +1176,7 @@ public static class VendorInteractionHelper
                 }
             }
 
-            if (TryBuildShopMenuSelectionPath(npcId, customTalk.SpecialLinks, shopType, shopId, out menuIndices))
+            if (TryBuildShopMenuSelectionPath(npcId, customTalk.SpecialLinks, shopType, shopId, out steps))
             {
                 return true;
             }
@@ -1144,7 +1188,7 @@ public static class VendorInteractionHelper
                     continue;
                 }
 
-                if (!TryBuildShopMenuSelectionPath(npcId, scriptTarget, shopType, shopId, out menuIndices))
+                if (!TryBuildShopMenuSelectionPath(npcId, scriptTarget, shopType, shopId, out steps))
                 {
                     continue;
                 }

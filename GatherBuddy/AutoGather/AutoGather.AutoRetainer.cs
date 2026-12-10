@@ -81,7 +81,7 @@ public partial class AutoGather
 
     internal void SetAutoRetainerStatus(string status)
     {
-        if (!Waiting) _plugin.Ipc.AutoGatherWaiting();
+        if (!Waiting) _plugin.Ipc?.AutoGatherWaiting?.Invoke();
         Waiting = true;
         AutoStatus = status;
     }

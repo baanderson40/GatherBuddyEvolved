@@ -358,7 +358,8 @@ public unsafe class CollectableManager : IDisposable
             return;
         }
 
-        if (VendorInteractionHelper.TryInteractWithTarget(_turnInLocation))
+        if (!VendorInteractionHelper.IsWaitingForShopMenu(_turnInVendor)
+            && VendorInteractionHelper.TryInteractWithTarget(_turnInLocation))
         {
             _lastAction = DateTime.UtcNow;
             return;
