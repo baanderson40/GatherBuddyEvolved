@@ -32,7 +32,7 @@ slash commands and `GatherBuddyReborn.*` IPC endpoints.
 ## Support and Changes
 
 This is a personal development repository, not a supported release channel. Keep fork-specific reports and changes
-in [this repository](https://github.com/baanderson40/GatherBuddyReborn); do not ask upstream maintainers to debug this fork.
+in [this repository](https://github.com/baanderson40/GatherBuddyEvolved); do not ask upstream maintainers to debug this fork.
 When reporting an upstream issue, first reproduce it on an unmodified upstream build and follow upstream's reporting guidance.
 
 ## License and Acknowledgements
