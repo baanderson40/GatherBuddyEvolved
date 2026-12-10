@@ -159,25 +159,17 @@ public class CraftingStatusWindow : M3PanelWindow
         var complete = currentState == CraftingQueueProcessor.QueueState.Complete;
         var paused = _queueProcessor.Paused;
         var totalCount = _queueProcessor.QueueCount;
-        if (currentState is CraftingQueueProcessor.QueueState.PlanningMarketboard
-            or CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval
-            or CraftingQueueProcessor.QueueState.MarketboardTravel
-            or CraftingQueueProcessor.QueueState.MarketboardPurchasing
-            or CraftingQueueProcessor.QueueState.MarketboardCleanup)
+        if (currentState == CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval
+            && _queueProcessor.MarketboardPurchaseProposal is { } proposal)
         {
-            M3Text.Draw(_queueProcessor.AcquisitionStatus, M3TextStyle.Body, true);
-            if (currentState == CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval
-                && _queueProcessor.MarketboardPurchaseProposal is { } proposal)
-            {
-                M3Text.Draw($"{proposal.ItemName} · {(proposal.IsHq ? "HQ" : "NQ")} × {proposal.Quantity:N0} on {proposal.WorldName}",
-                    M3TextStyle.Body, true);
-                M3Text.Draw($"Shortage {proposal.RemainingShortage:N0}; stack limit {proposal.MaximumStackTotal:N0} gil; " +
-                    $"estimated total to cover shortage {proposal.EstimatedPlanTotal:N0} gil including tax.",
-                    M3TextStyle.Muted, true);
-                if (M3Widgets.Button("##approveMarketboardStack", $"Approve stack (up to {proposal.MaximumStackTotal:N0} gil)",
-                        M3ButtonStyle.Filled, FontAwesomeIcon.ShoppingCart))
-                    _queueProcessor.ApproveMarketboardPurchase();
-            }
+            M3Text.Draw($"{proposal.ItemName} · {(proposal.IsHq ? "HQ" : "NQ")} × {proposal.Quantity:N0} on {proposal.WorldName}",
+                M3TextStyle.Body, true);
+            M3Text.Draw($"Shortage {proposal.RemainingShortage:N0}; stack limit {proposal.MaximumStackTotal:N0} gil; " +
+                $"estimated total to cover shortage {proposal.EstimatedPlanTotal:N0} gil including tax.",
+                M3TextStyle.Muted, true);
+            if (M3Widgets.Button("##approveMarketboardStack", $"Approve stack (up to {proposal.MaximumStackTotal:N0} gil)",
+                    M3ButtonStyle.Filled, FontAwesomeIcon.ShoppingCart))
+                _queueProcessor.ApproveMarketboardPurchase();
         }
         var coordinator = GatherBuddy.AutoRetainerIntegration?.Coordinator;
         var handoff = coordinator?.YieldRequested == true ? coordinator : null;

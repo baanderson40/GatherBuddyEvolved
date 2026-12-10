@@ -68,6 +68,7 @@ public partial class CraftingQueueProcessor
         if (_acquisition == null) return;
         _acquisition.Tick(DateTime.UtcNow);
         var previous = _currentState;
+        var previousStatus = AcquisitionStatus;
         AcquisitionStatus = _acquisition.Status;
         _currentState = _acquisition.State switch
         {
@@ -88,6 +89,10 @@ public partial class CraftingQueueProcessor
         {
             GatherBuddy.Log.Information($"[Vulcan Acquisition][{_acquisition.SessionId}][P4][State] {_currentState}: {AcquisitionStatus}");
             StateChanged?.Invoke(_currentState);
+        }
+        else if (IsAcquiringMarketboard && !string.IsNullOrEmpty(AcquisitionStatus) && AcquisitionStatus != previousStatus)
+        {
+            GatherBuddy.Log.Debug($"[Vulcan Acquisition][{_acquisition.SessionId}][P4][Status] {_currentState}: {AcquisitionStatus}");
         }
         if (_acquisition.State == CraftingAcquisitionState.ReadyForGather)
         {
