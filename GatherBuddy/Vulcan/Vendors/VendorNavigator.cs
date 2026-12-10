@@ -641,8 +641,6 @@ public class VendorNavigator
     private bool _sourceApproachUsingVerticalFallback;
     private (uint Territory, ulong Source, Vector3 PlayerPosition)? _lastProjectionFailureKey;
     private DateTime _lastSourceProjectionAttemptTime;
-    private bool _solutionNineAethernetFallbackAvailable;
-    private bool _solutionNineAethernetFallbackAttempted;
     private bool _localAethernetShortcutSuppressed;
     private int _sourceInteractionAttempts;
     private DateTime _lastSourceInteractionAttemptTime;
@@ -657,6 +655,7 @@ public class VendorNavigator
     private bool _pendingFirmamentEntry;
     private bool _firmamentEntrySubmitted;
     private static Vector2? _foundationAetheryteXZ;
+    private static readonly Dictionary<uint, List<(uint Id, Vector2 Position)>> MainAetheryteMarkers = [];
     private string? _pendingHousingShardTeleportName;
     private float _pendingHousingShardDistanceToVendor;
     private uint _pendingAethernetParentTerritoryId;
@@ -1221,28 +1220,8 @@ public class VendorNavigator
         if (!Lifestream.Enabled || Lifestream.IsBusy())
             return true;
 
-        if (!PrepareAethernetSource(false, out _))
-        {
-            if (!_solutionNineAethernetFallbackAvailable || _solutionNineAethernetFallbackAttempted
-                || !AethernetSourceApproach.CanUseSolutionNineInteractionFallback(
-                    Dalamud.ClientState.TerritoryType, housing: false, approachPreparationFailed: true,
-                    alreadyAttempted: _solutionNineAethernetFallbackAttempted) || Lifestream.IsBusy()
-                || !CanIssueTeleportRequest()
-                || !TryGetNearestAethernetSource(out _, out _, out _))
-                return true;
-
-            _solutionNineAethernetFallbackAttempted = true;
-            _solutionNineAethernetFallbackAvailable = false;
-            _sourceInteractionAttempts++;
-            _lastSourceInteractionAttemptTime = DateTime.UtcNow;
-            GatherBuddy.Log.Warning($"[VendorNavigator] Trying one interaction-first fallback for Solution Nine aethernet '{_pendingAethernetName}' after projected approach failed");
-            if (Lifestream.AethernetTeleport(_pendingAethernetName))
-            {
-                _localAethernetShortcutSuppressed = true;
-                CompleteLocalAethernetTeleport();
-            }
+        if (!PrepareAethernetSource(false, out _) || !CanIssueTeleportRequest())
             return true;
-        }
         if (DateTime.UtcNow - _lastSourceInteractionAttemptTime < TimeSpan.FromSeconds(1)) return true;
         _lastSourceInteractionAttemptTime = DateTime.UtcNow;
         _sourceInteractionAttempts++;
@@ -1300,10 +1279,11 @@ public class VendorNavigator
             return false;
         }
 
-        // Without a live source, there is no trustworthy hitbox-relative shortcut estimate.
+        // Without a live source, there is no trustworthy shortcut estimate.
         if (!TryGetNearestAethernetSource(out var sourceAetheryte, out var sourceHorizontalDistance, out _) || sourceAetheryte == null)
             return false;
-        var sourceRange = GetAethernetSourceRange(sourceAetheryte, sourceHorizontalDistance);
+        var sourceRange = GetAethernetSourceRange(sourceAetheryte, sourceHorizontalDistance,
+            GetLocalMainAetheryteId(sourceAetheryte) != 0);
         if (!sourceRange.IsValid) return false;
         var sourceApproachDistance = sourceRange.Remaining;
         var alreadyAtSource = sourceRange.InRange;
@@ -2226,11 +2206,49 @@ public class VendorNavigator
         return nearest != null;
     }
 
-    private static AethernetSourceRange GetAethernetSourceRange(IGameObject source, float horizontalDistance)
+    private static uint GetLocalMainAetheryteId(IGameObject source)
+    {
+        if (source.ObjectKind != ObjectKind.Aetheryte)
+            return 0;
+
+        var territory = Dalamud.ClientState.TerritoryType;
+        if (!MainAetheryteMarkers.TryGetValue(territory, out var markers))
+        {
+            markers = [];
+            var aetherytes = Dalamud.GameData.GetExcelSheet<Aetheryte>();
+            if (aetherytes == null)
+                return 0;
+            foreach (var row in aetherytes)
+            {
+                if (row.IsAetheryte && row.Territory.RowId == territory
+                    && GetAetheryteXZ(row, applyMapOffset: true) is { } position)
+                    markers.Add((row.RowId, position));
+            }
+            MainAetheryteMarkers.Add(territory, markers);
+        }
+
+        // Match Lifestream's same-territory marker tolerance when identifying the live crystal.
+        var sourcePosition = new Vector2(source.Position.X, source.Position.Z);
+        var nearestDistanceSquared = 100f;
+        uint nearestId = 0;
+        foreach (var marker in markers)
+        {
+            var distanceSquared = Vector2.DistanceSquared(sourcePosition, marker.Position);
+            if (distanceSquared < nearestDistanceSquared)
+            {
+                nearestDistanceSquared = distanceSquared;
+                nearestId = marker.Id;
+            }
+        }
+        return nearestId;
+    }
+
+    private static AethernetSourceRange GetAethernetSourceRange(IGameObject source, float horizontalDistance,
+        bool isLocalMainAetheryte)
         => new(source.HitboxRadius, horizontalDistance,
             MathF.Abs((Dalamud.Objects.LocalPlayer?.Position.Y ?? float.NaN) - source.Position.Y),
             source.ObjectKind == ObjectKind.Aetheryte ? 4f : AethernetSourceRange.InteractionMargin,
-            AethernetSourceRange.InteractionMargin);
+            AethernetSourceRange.InteractionMargin, isLocalMainAetheryte);
 
     private void ResetSourceApproach()
     {
@@ -2243,8 +2261,6 @@ public class VendorNavigator
         _sourcePathIsShortRepath = _sourceMovementPending = _sourceMovementWasShortRepath = false;
         _lastProjectionFailureKey = null;
         _lastSourceProjectionAttemptTime = DateTime.MinValue;
-        _solutionNineAethernetFallbackAvailable = false;
-        _solutionNineAethernetFallbackAttempted = false;
         _sourceInteractionAttempts = 0;
         _lastSourceInteractionAttemptTime = DateTime.MinValue;
         _lastSourceActionTime = _lastSourceLogTime = DateTime.MinValue;
@@ -2267,7 +2283,8 @@ public class VendorNavigator
             TryGetFoundationAetheryte(out source, out horizontal, out _);
         else
             TryGetNearestAethernetSource(out source, out horizontal, out _);
-        var range = source == null ? default : GetAethernetSourceRange(source, horizontal);
+        var mainAetheryteId = !housing && !firmament && source != null ? GetLocalMainAetheryteId(source) : 0;
+        var range = source == null ? default : GetAethernetSourceRange(source, horizontal, mainAetheryteId != 0);
         var sourceState = "no live source";
         bool recognized;
         if (firmament)
@@ -2277,7 +2294,7 @@ public class VendorNavigator
             sourceState = $"active={active}, expected Foundation={FirmamentAetheryteId}";
         }
         else
-            recognized = source != null && IsLifestreamAethernetSourceReady(source, out sourceState);
+            recognized = source != null && IsLifestreamAethernetSourceReady(source, mainAetheryteId, out sourceState);
         var sourceId = source?.GameObjectId ?? 0;
         if (_sourceCandidateObjectId != sourceId)
         {
@@ -2294,7 +2311,7 @@ public class VendorNavigator
         var logKey = (sourceId, action);
         if (_lastSourceLog != logKey || now - _lastSourceLogTime >= TimeSpan.FromSeconds(2))
         {
-            GatherBuddy.Log.Debug($"[VendorNavigator] Aethernet source {action}: '{source?.Name.TextValue ?? "missing"}'; sourceId={sourceId}; territory={Dalamud.ClientState.TerritoryType}; radius={range.Radius:F2}m; horizontalMargin={range.HorizontalMargin:F1}m; allowedHorizontal={range.HorizontalLimit:F2}m; horizontal={range.Horizontal:F2}m; vertical={range.Vertical:F2}m; liveVerticalLimit={range.VerticalLimit:F2}m; recognized={recognized}; {sourceState}");
+            GatherBuddy.Log.Debug($"[VendorNavigator] Aethernet source {action}: '{source?.Name.TextValue ?? "missing"}'; sourceId={sourceId}; territory={Dalamud.ClientState.TerritoryType}; radius={range.Radius:F2}m; allowedHorizontal={range.HorizontalLimit:F2}m; horizontal={range.Horizontal:F2}m; vertical={range.Vertical:F2}m; liveVerticalLimit={range.VerticalLimit:F2}m; recognized={recognized}; {sourceState}");
             _lastSourceLog = logKey;
             _lastSourceLogTime = now;
         }
@@ -2403,16 +2420,7 @@ public class VendorNavigator
                 MathF.Round(playerPosition.Z * 2f) * 0.5f));
             if (_lastProjectionFailureKey == failureKey)
             {
-                const string unchangedFailure = "Primary and alternate aethernet approach projections found no valid point; territory, source, and player position remain unchanged, so identical projection retries are skipped.";
-                if (AethernetSourceApproach.CanUseSolutionNineInteractionFallback(
-                    Dalamud.ClientState.TerritoryType, housing, approachPreparationFailed: true,
-                    alreadyAttempted: _solutionNineAethernetFallbackAttempted))
-                {
-                    _solutionNineAethernetFallbackAvailable = true;
-                    GatherBuddy.Log.Warning($"[VendorNavigator] Solution Nine aethernet approach projection failed; allowing one interaction-first fallback. {unchangedFailure}");
-                }
-                else
-                    FailAethernetSource(unchangedFailure);
+                FailAethernetSource("Primary and alternate aethernet approach projections found no valid point; territory, source, and player position remain unchanged, so identical projection retries are skipped.");
                 return false;
             }
 
@@ -2518,7 +2526,8 @@ public class VendorNavigator
                 return;
             }
             var fromSource = GetHorizontalDistance(projected, source.Position);
-            if (fromSource > range.HorizontalLimit || fromSource < source.HitboxRadius + VendorApproachMinimumStandOff)
+            if (!(range with { Horizontal = fromSource, Vertical = verticalDrift }).InRange
+                || fromSource < source.HitboxRadius + VendorApproachMinimumStandOff)
             {
                 rangeRejected++;
                 firstRejection ??= $"{method} interaction distance={fromSource:F2} outside [{source.HitboxRadius + VendorApproachMinimumStandOff:F2},{range.HorizontalLimit:F2}]; point={projected}; source={source.Position}";
@@ -2562,12 +2571,13 @@ public class VendorNavigator
 
     private static bool IsAethernetApproachPoint(Vector3 point, IGameObject source, AethernetSourceRange range,
         bool verticalFallback = false)
-        => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z)
-            && GetHorizontalDistance(point, source.Position) <= range.HorizontalLimit
-            && GetHorizontalDistance(point, source.Position) >= source.HitboxRadius + VendorApproachMinimumStandOff
-            && MathF.Abs(point.Y - source.Position.Y) <= (verticalFallback
-                ? MathF.Min(AethernetFallbackVerticalTolerance, range.VerticalLimit)
-                : AethernetApproachVerticalTolerance);
+    {
+        var horizontal = GetHorizontalDistance(point, source.Position);
+        var vertical = MathF.Abs(point.Y - source.Position.Y);
+        return (range with { Horizontal = horizontal, Vertical = vertical }).InRange
+            && horizontal >= source.HitboxRadius + VendorApproachMinimumStandOff
+            && vertical <= (verticalFallback ? AethernetFallbackVerticalTolerance : AethernetApproachVerticalTolerance);
+    }
 
     private void StartAethernetSourcePath(IGameObject source, AethernetSourceRange range, bool housing,
         Vector3 destination, bool shortRepath)
@@ -2624,8 +2634,7 @@ public class VendorNavigator
             var drift = GetHorizontalDistance(projected, proposed);
             var fromSource = GetHorizontalDistance(projected, source.Position);
             if (drift > VendorApproachMaxHorizontalDrift
-                || MathF.Abs(projected.Y - source.Position.Y) > AethernetApproachVerticalTolerance
-                || fromSource < source.HitboxRadius + VendorApproachMinimumStandOff
+                || !IsAethernetApproachPoint(projected, source, range)
                 || fromSource > range.Limit - AethernetSourceApproach.ShortRepathInset * 0.5f)
             {
                 rejections.Add($"{method}=outside safe target window (drift={drift:F2}, sourceDistance={fromSource:F2})");
@@ -2669,15 +2678,6 @@ public class VendorNavigator
             }
             GatherBuddy.Log.Debug($"[VendorNavigator] Player-floor aethernet fallback found no candidates: source={source.GameObjectId}; {fallbackSummary}");
         }
-        if (AethernetSourceApproach.CanUseSolutionNineInteractionFallback(
-            Dalamud.ClientState.TerritoryType, housing, approachPreparationFailed: true,
-            alreadyAttempted: _solutionNineAethernetFallbackAttempted))
-        {
-            _solutionNineAethernetFallbackAvailable = true;
-            GatherBuddy.Log.Warning($"[VendorNavigator] Solution Nine projected approach candidates failed; allowing one interaction-first fallback. {reason}");
-            return;
-        }
-
         FailAethernetSource(reason);
     }
 
@@ -2707,21 +2707,23 @@ public class VendorNavigator
     private static bool IsKnownAethernetShardDataId(uint dataId)
         => GetKnownAethernetShardDataIds().Contains(dataId);
 
-    private static bool IsLifestreamAethernetSourceReady(IGameObject source, out string state)
+    private static bool IsLifestreamAethernetSourceReady(IGameObject source, uint mainAetheryteId, out string state)
     {
         var activeAetheryteId = Lifestream.ActiveAetheryteId;
         var activeCustomAetheryteId = Lifestream.ActiveCustomAetheryteId;
         var activeResidentialAetheryteId = Lifestream.ActiveResidentialAetheryteId;
 
-        var sourceRecognized = source.ObjectKind == ObjectKind.EventObj
+        state = $"active={activeAetheryteId}, residential={activeResidentialAetheryteId}, custom={activeCustomAetheryteId}";
+        if (mainAetheryteId != 0)
+        {
+            state += $", expectedMain={mainAetheryteId}";
+            return activeAetheryteId == mainAetheryteId;
+        }
+
+        // For other sources, keep the existing source-kind recognition rules.
+        return source.ObjectKind == ObjectKind.EventObj
             ? activeResidentialAetheryteId != 0 || activeCustomAetheryteId != 0
             : activeAetheryteId != 0 || activeResidentialAetheryteId != 0 || activeCustomAetheryteId != 0;
-
-        // These IPCs expose active IDs, not the selected live object's identity mapping.
-        // Keep existing recognition semantics; proximity alone never authorizes a teleport.
-
-        state = $"active={activeAetheryteId}, residential={activeResidentialAetheryteId}, custom={activeCustomAetheryteId}";
-        return sourceRecognized;
     }
 
     private static HashSet<uint> GetKnownAethernetShardDataIds()
@@ -3639,8 +3641,9 @@ public class VendorNavigator
         return (fallbackAetheryteId, fallbackShardName, false, false);
     }
 
-    // Port of Lifestream DataStore.GetTinyAetheryte position logic.
-    private static Vector2? GetAetheryteXZ(Aetheryte shard)
+    // Map marker coordinates match Lifestream's default conversion. Comparing against a live object
+    // also needs the map offset (e.g. Solution Nine's marker is shifted 90y from the crystal).
+    private static Vector2? GetAetheryteXZ(Aetheryte shard, bool applyMapOffset = false)
     {
 
         var mapSheet = Dalamud.GameData.GetExcelSheet<Map>();
@@ -3652,11 +3655,13 @@ public class VendorNavigator
 
         var territoryId = shard.Territory.RowId;
         var scale = 100f;
+        var offset = Vector2.Zero;
         foreach (var m in mapSheet)
         {
             if (m.TerritoryType.RowId == territoryId)
             {
                 scale = m.SizeFactor;
+                if (applyMapOffset) offset = new Vector2(m.OffsetX, m.OffsetY);
                 break;
             }
         }
@@ -3676,7 +3681,7 @@ public class VendorNavigator
                 {
                     var x = (m.X - 1024f) / (scale / 100f);
                     var z = (m.Y - 1024f) / (scale / 100f);
-                    return new Vector2(x, z);
+                    return new Vector2(x, z) - offset;
                 }
             }
         }

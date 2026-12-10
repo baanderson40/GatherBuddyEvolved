@@ -10,16 +10,29 @@ public class AethernetSourceApproachTests
     private static readonly AethernetSourceRange Far = new(1, 5, 0);
 
     [Theory]
-    [InlineData(1185, false, true, false, true)]
-    [InlineData(1185, true, true, false, false)]
-    [InlineData(886, false, true, false, false)]
-    [InlineData(1185, false, false, false, false)]
-    [InlineData(1185, false, true, true, false)]
-    public void InteractionFallbackIsSolutionNineOnlyAndOneShot(uint territoryId, bool housing,
-        bool preparationFailed, bool alreadyAttempted, bool expected)
+    [InlineData(8.93f, 0.54f, true)] // Solution Nine vendor failure
+    [InlineData(9.08f, 0.55f, true)] // Solution Nine manual interaction
+    [InlineData(10.99f, 0f, true)]
+    [InlineData(11f, 0f, false)]
+    [InlineData(10.5f, 4f, false)] // Inside the horizontal and vertical limits, outside the 3D limit
+    [InlineData(3f, 5.01f, false)] // Inside the 3D limit, outside the vertical guard
+    public void MainAetheryteUsesStrictLifestreamDistanceAndVerticalGuard(float horizontal, float vertical,
+        bool inRange)
     {
-        Assert.Equal(expected, AethernetSourceApproach.CanUseSolutionNineInteractionFallback(
-            territoryId, housing, preparationFailed, alreadyAttempted));
+        var range = new AethernetSourceRange(2, horizontal, vertical, HorizontalMargin: 4, IsLocalMainAetheryte: true);
+
+        Assert.Equal(11f, range.HorizontalLimit);
+        Assert.Equal(inRange, range.InRange);
+        Assert.Equal(inRange ? AethernetSourceAction.Ready : AethernetSourceAction.Approach,
+            new AethernetSourceApproach().Evaluate(Now, 1186, 1, range, recognized: true));
+    }
+
+    [Fact]
+    public void WiderRangeStillRequiresLifestreamRecognition()
+    {
+        var range = new AethernetSourceRange(2, 8.93f, 0.54f, IsLocalMainAetheryte: true);
+        Assert.Equal(AethernetSourceAction.Stop,
+            new AethernetSourceApproach().Evaluate(Now, 1186, 1, range, recognized: false));
     }
 
     [Theory]
@@ -39,12 +52,12 @@ public class AethernetSourceApproachTests
     [Fact]
     public void HorizontalAndLiveVerticalLimitsRemainIndependent()
     {
-        var mainCrystal = new AethernetSourceRange(2, 6, 5, HorizontalMargin: 4, VerticalMargin: 3);
+        var firmamentSource = new AethernetSourceRange(2, 6, 5, HorizontalMargin: 4, VerticalMargin: 3);
         var shard = new AethernetSourceRange(1, 4, 3.9f);
 
-        Assert.Equal(6, mainCrystal.HorizontalLimit);
-        Assert.Equal(5, mainCrystal.VerticalLimit);
-        Assert.True(mainCrystal.InRange);
+        Assert.Equal(6, firmamentSource.HorizontalLimit);
+        Assert.Equal(5, firmamentSource.VerticalLimit);
+        Assert.True(firmamentSource.InRange);
         Assert.Equal(4, shard.HorizontalLimit);
         Assert.Equal(4, shard.VerticalLimit);
         Assert.False(new AethernetSourceRange(2, 5, 5.01f, HorizontalMargin: 4, VerticalMargin: 3).InRange);

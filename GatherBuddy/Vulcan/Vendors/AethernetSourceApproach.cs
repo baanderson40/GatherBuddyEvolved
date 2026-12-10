@@ -4,12 +4,15 @@ namespace GatherBuddy.Vulcan.Vendors;
 
 /// <summary>Distances from the live object's center, not from a cached map marker.</summary>
 public readonly record struct AethernetSourceRange(
-    float Radius, float Horizontal, float Vertical, float HorizontalMargin = 3f, float VerticalMargin = 3f)
+    float Radius, float Horizontal, float Vertical, float HorizontalMargin = 3f, float VerticalMargin = 3f,
+    bool IsLocalMainAetheryte = false)
 {
     public const float InteractionMargin = 3f;
+    private const float MainAetheryteInteractionDistance = 11f;
     public float Limit => HorizontalLimit;
-    public float HorizontalLimit => Radius + HorizontalMargin;
+    public float HorizontalLimit => IsLocalMainAetheryte ? MainAetheryteInteractionDistance : Radius + HorizontalMargin;
     public float VerticalLimit => Radius + VerticalMargin;
+    private float DistanceSquared => Horizontal * Horizontal + Vertical * Vertical;
     public bool IsValid => float.IsFinite(Radius) && Radius >= 0
         && float.IsFinite(HorizontalMargin) && HorizontalMargin >= 0
         && float.IsFinite(VerticalMargin) && VerticalMargin >= 0
@@ -17,9 +20,13 @@ public readonly record struct AethernetSourceRange(
         && float.IsFinite(Horizontal) && Horizontal >= 0 && float.IsFinite(Vertical) && Vertical >= 0;
     // Separate vertical guard prevents horizontal proximity on another floor from passing.
     // Scale it with the hitbox too: large source object origins may sit above the ground.
-    public bool InRange => IsValid && Horizontal <= HorizontalLimit && Vertical <= VerticalLimit;
+    public bool InRange => IsValid && Vertical <= VerticalLimit && (IsLocalMainAetheryte
+        ? Horizontal < HorizontalLimit && DistanceSquared < MainAetheryteInteractionDistance * MainAetheryteInteractionDistance
+        : Horizontal <= HorizontalLimit);
     public float Remaining => IsValid
-        ? MathF.Max(0, MathF.Max(Horizontal - HorizontalLimit, Vertical - VerticalLimit))
+        ? MathF.Max(0, MathF.Max(Vertical - VerticalLimit, IsLocalMainAetheryte
+            ? MathF.Sqrt(DistanceSquared) - MainAetheryteInteractionDistance
+            : Horizontal - HorizontalLimit))
         : float.PositiveInfinity;
 }
 
@@ -28,7 +35,6 @@ public enum AethernetSourceAction { Approach, Stop, Wait, CorrectiveApproach, Re
 /// <summary>Game-thread-only, pure approach decisions. Native calls acknowledge submitted actions explicitly.</summary>
 public sealed class AethernetSourceApproach
 {
-    public const uint SolutionNineTerritoryId = 1185;
     public const float ShortRepathInset = 1f;
     public static readonly TimeSpan RecognitionGrace = TimeSpan.FromSeconds(2);
     public static readonly TimeSpan RecognitionTimeout = TimeSpan.FromSeconds(10);
@@ -52,10 +58,6 @@ public sealed class AethernetSourceApproach
         distance = targetDistance;
         return true;
     }
-
-    public static bool CanUseSolutionNineInteractionFallback(uint territoryId, bool housing,
-        bool approachPreparationFailed, bool alreadyAttempted)
-        => territoryId == SolutionNineTerritoryId && !housing && approachPreparationFailed && !alreadyAttempted;
 
     public void Reset()
     {
