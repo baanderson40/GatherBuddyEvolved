@@ -665,15 +665,16 @@ public class VendorNavigator
     private bool _usingLiveNpcDestination;
     private CancellationTokenSource? _pathCancellationTokenSource;
     private Task<List<Vector3>>?     _pathTask;
+    private Task<VendorLandingPlan?>? _landingPlanTask;
+    private readonly VendorLandingApproach _landingApproach = new();
+    private Vector3 _verifiedLandingPoint;
     private DateTime                 _lastMountAttemptTime;
     private DateTime                 _lastLandingAttemptTime;
     private DateTime                 _lastHousingEntryActionTime;
     private DateTime                 _lastHousingEntryStatusLogTime;
     private bool                     _pathUsesFlight;
-    private bool                     _pathUsesCombinedApproach;
     private bool                     _mountingUp;
     private bool                     _waitingForMount;
-    private int                      _landingWaypointCount;
     private bool                     _attemptedHousingShardTeleport;
     private uint                     _forcedHousingEntryOriginTerritoryId;
     private bool                     _awaitingForcedHousingOriginExit;
@@ -826,10 +827,8 @@ public class VendorNavigator
         _lastHousingEntryActionTime = DateTime.MinValue;
         _lastHousingEntryStatusLogTime = DateTime.MinValue;
         _pathUsesFlight = false;
-        _pathUsesCombinedApproach = false;
         _mountingUp = false;
         _waitingForMount = false;
-        _landingWaypointCount = 0;
         _attemptedHousingShardTeleport = false;
         _forcedHousingEntryOriginTerritoryId = 0;
         _awaitingForcedHousingOriginExit     = false;
@@ -1377,7 +1376,6 @@ public class VendorNavigator
         _navigationDestinationTolerance = 0f;
         _lastRepathTime = DateTime.UtcNow;
         _waitingForMount = false;
-        _landingWaypointCount = 0;
 
         var forceGroundApproach = IsGroundApproachStabilizing();
         var liveNpc = FindLiveNpcObject();
@@ -1397,8 +1395,10 @@ public class VendorNavigator
             && ShouldFly(destination);
         _pathUsesFlight = shouldFly && (canMount || Dalamud.Conditions[ConditionFlag.Mounted]);
         _pathUsesFlight |= Dalamud.Conditions[ConditionFlag.Diving];
-        _pathUsesCombinedApproach = false;
         _mountingUp = _pathUsesFlight && !Dalamud.Conditions[ConditionFlag.Mounted] && !Dalamud.Conditions[ConditionFlag.Diving];
+        var useStagedLanding = _pathUsesFlight
+            && !Dalamud.Conditions[ConditionFlag.Diving]
+            && destinationMode == NavigationDestinationMode.SafeStagingPoint;
 
         if (!Dalamud.Conditions[ConditionFlag.Mounted] && canMount)
         {
@@ -1407,7 +1407,7 @@ public class VendorNavigator
                 TryMountUp();
             }
 
-            if (!GatherBuddy.Config.AutoGatherConfig.MoveWhileMounting)
+            if (useStagedLanding || !GatherBuddy.Config.AutoGatherConfig.MoveWhileMounting)
             {
                 _waitingForMount = true;
                 return;
@@ -1416,15 +1416,13 @@ public class VendorNavigator
 
         var destinationTolerance = GetPathfindTolerance(liveNpc, destinationMode);
         var landingDistance = GetVendorLandingDistance(liveNpc, destination, destinationMode);
-        var combinedPathTarget = destination;
-        if (_pathUsesFlight
-         && landingDistance > 0f
-         && !Dalamud.Conditions[ConditionFlag.Diving]
-         && destinationMode == NavigationDestinationMode.SafeStagingPoint)
+        if (useStagedLanding)
         {
-            _pathUsesCombinedApproach = true;
+            _landingApproach.BeginFlight();
             _pathCancellationTokenSource = new CancellationTokenSource();
-            _pathTask = FindCombinedVendorPath(player.Position, combinedPathTarget, landingDistance, Dalamud.Conditions[ConditionFlag.InFlight], _pathCancellationTokenSource.Token);
+            _landingPlanTask = FindVendorLandingPlan(player.Position, destination, landingDistance,
+                Dalamud.Conditions[ConditionFlag.InFlight], _pathCancellationTokenSource.Token);
+            _ = _landingPlanTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
             return;
         }
         if (!_pathUsesFlight && useGroundLiveNpcApproach && destinationTolerance > 0f)
@@ -1450,6 +1448,7 @@ public class VendorNavigator
         if (!IsEquivalentTerritory(Dalamud.ClientState.TerritoryType, _target!.TerritoryId))
         {
             GatherBuddy.Log.Warning("[VendorNavigator] Unexpected territory change during navigation");
+            StopPathing();
             _state = State.Teleporting;
             _teleportAttempted = false;
             return;
@@ -1459,6 +1458,12 @@ public class VendorNavigator
         if (liveNpc != null)
         {
             TryTargetLiveNpc(liveNpc);
+        }
+
+        if (_landingApproach.Phase != VendorLandingPhase.None)
+        {
+            UpdateStagedLanding(playerPos, liveNpc);
+            return;
         }
 
         var destination = GetDesiredNavigationDestination(liveNpc, out var usingLiveNpc, out var destinationMode, out var navigationReason);
@@ -1696,7 +1701,6 @@ public class VendorNavigator
 
         if (_usingLiveNpcDestination
          && !_pathUsesFlight
-         && !_pathUsesCombinedApproach
          && !_mountingUp
          && !_waitingForMount
          && !Dalamud.Conditions[ConditionFlag.InFlight]
@@ -1715,7 +1719,6 @@ public class VendorNavigator
     private bool IsFlightVendorApproachActive(Vector3 destination)
     {
         if (_pathUsesFlight
-         || _pathUsesCombinedApproach
          || _mountingUp
          || _waitingForMount
          || Dalamud.Conditions[ConditionFlag.InFlight]
@@ -1841,29 +1844,6 @@ public class VendorNavigator
 
     private void HandlePathfinding()
     {
-        if (_pathUsesCombinedApproach && _landingWaypointCount > 0 && !Dalamud.Conditions[ConditionFlag.Diving])
-        {
-            var remainingPath = new List<Vector3>(VNavmesh.Path.ListWaypoints());
-            if (remainingPath.Count < _landingWaypointCount)
-            {
-                VNavmesh.Path.Stop();
-                if (remainingPath.Count > 0)
-                {
-                    VNavmesh.Path.MoveTo(remainingPath, false);
-                }
-
-                _pathUsesFlight = false;
-                _pathUsesCombinedApproach = false;
-                _landingWaypointCount = 0;
-                _forceGroundApproachUntil = DateTime.UtcNow.AddSeconds(VendorGroundApproachStabilizationSeconds);
-                if (CanRetryLandingAttempt())
-                {
-                    TryLand();
-                }
-
-                return;
-            }
-        }
         if (_pathTask == null || !_pathTask.IsCompleted)
         {
             return;
@@ -1891,35 +1871,10 @@ public class VendorNavigator
         ClearPathTask();
         if (path.Count == 0)
         {
-            if (_pathUsesCombinedApproach && _pathUsesFlight)
-            {
-                var player = Dalamud.Objects.LocalPlayer;
-                if (player != null)
-                {
-                    _pathUsesCombinedApproach = false;
-                    _landingWaypointCount = 0;
-                    _pathCancellationTokenSource = new CancellationTokenSource();
-                    _pathTask = VNavmesh.Nav.PathfindCancelable(player.Position, _navigationDestination, true, _pathCancellationTokenSource.Token);
-                    GatherBuddy.Log.Debug($"[VendorNavigator] Combined pathfinding failed for {_navigationDestination}, falling back to direct flight path");
-                    return;
-                }
-            }
             GatherBuddy.Log.Error($"[VendorNavigator] VNavmesh failed to find a path to {_navigationDestination}");
             StopPathing();
             _state = State.Failed;
             return;
-        }
-
-        if (_pathUsesCombinedApproach && path.Count > 1)
-        {
-            var landingWaypoint = path[^1];
-            path.RemoveAt(path.Count - 1);
-            var landingIndex = path.FindLastIndex(point => point == landingWaypoint);
-            _landingWaypointCount = landingIndex >= 0 ? System.Math.Max(1, path.Count - landingIndex) : 1;
-        }
-        else
-        {
-            _landingWaypointCount = 0;
         }
 
         if (VNavmesh.Path.IsRunning())
@@ -1937,6 +1892,153 @@ public class VendorNavigator
         VNavmesh.Path.MoveTo(path, _pathUsesFlight && !_mountingUp);
     }
 
+    private void UpdateStagedLanding(Vector3 player, IGameObject? liveNpc)
+    {
+        var now = DateTime.UtcNow;
+        var airborne = Dalamud.Conditions[ConditionFlag.InFlight] || Dalamud.Conditions[ConditionFlag.Diving];
+        var waitingForGroundContact = airborne || Dalamud.Conditions[ConditionFlag.Jumping]
+            || Dalamud.Conditions[ConditionFlag.Jumping61];
+        var mounted = Dalamud.Conditions[ConditionFlag.Mounted];
+        if (_landingApproach.Phase == VendorLandingPhase.Flight)
+        {
+            if (_landingPlanTask is { } task)
+            {
+                if (!task.IsCompleted) return;
+                var plan = task.GetAwaiter().GetResult();
+                _landingPlanTask = null;
+                ClearPathTask();
+                if (plan == null)
+                {
+                    FailStagedLanding($"No usable flight path to a verified landing point or to staging at {_navigationDestination}");
+                    return;
+                }
+                _verifiedLandingPoint = plan.Floor;
+                GatherBuddy.Log.Debug($"[VendorNavigator] Selected landing for {GetDisplayName(liveNpc)}: candidate={plan.Nominal}; floor={plan.Floor}; staging={_navigationDestination}; stagingFallback={plan.AtStaging}");
+                VNavmesh.Path.MoveTo(plan.FlightPath, true);
+                _landingApproach.MarkProgress(now, player);
+                return;
+            }
+
+            var nearLanding = GetHorizontalDistance(player, _verifiedLandingPoint) <= VendorStagingPointArrivalDistance + 0.5f;
+            var flightRunning = VNavmesh.Path.IsRunning();
+            if (!nearLanding && !flightRunning)
+            {
+                FailStagedLanding($"Flight ended away from verified landing point: player={player}; floor={_verifiedLandingPoint}");
+                return;
+            }
+            if (!nearLanding || (airborne && flightRunning && GetVerticalDistance(player, _verifiedLandingPoint) > 5f))
+            {
+                if (_landingApproach.MovementStalled(now, player))
+                    FailStagedLanding($"Flight stalled before reaching verified landing point: player={player}; floor={_verifiedLandingPoint}");
+                return;
+            }
+
+            _landingApproach.BeginTouchdown(now);
+            GatherBuddy.Log.Debug($"[VendorNavigator] Waiting for vendor touchdown: player={player}; floor={_verifiedLandingPoint}; airborne={airborne}");
+        }
+
+        if (_landingApproach.Phase == VendorLandingPhase.Touchdown)
+        {
+            if (_landingApproach.TouchdownTimedOut(now))
+            {
+                FailStagedLanding($"Landing or dismount timed out: player={player}; floor={_verifiedLandingPoint}; airborne={airborne}; mounted={mounted}");
+                return;
+            }
+            if (!waitingForGroundContact && VNavmesh.Path.IsRunning())
+                VNavmesh.Path.Stop();
+            if (!_landingApproach.TryBeginGround(now, player, waitingForGroundContact || mounted))
+            {
+                if ((airborne || mounted) && CanRetryLandingAttempt())
+                {
+                    _lastLandingAttemptTime = now;
+                    TryLand();
+                }
+                return;
+            }
+
+            _pathUsesFlight = false;
+            GatherBuddy.Log.Debug($"[VendorNavigator] Touched down for {GetDisplayName(liveNpc)}: actual={player}; planned={_verifiedLandingPoint}; staging={_navigationDestination}");
+            if (!TryFinishVendorStaging(player, liveNpc))
+                RequestStagingGroundPath(player, now);
+            return;
+        }
+
+        if (airborne)
+        {
+            FailStagedLanding($"Became airborne during ground staging: player={player}; staging={_navigationDestination}");
+            return;
+        }
+        if (TryFinishVendorStaging(player, liveNpc))
+            return;
+        if (_pathTask is { } groundTask)
+        {
+            if (!groundTask.IsCompleted) return;
+            var path = groundTask.GetAwaiter().GetResult();
+            ClearPathTask();
+            if (!VendorLandingApproach.Reaches(path, _navigationDestination, VendorStagingPointArrivalDistance))
+            {
+                FailStagedLanding($"Ground path from touchdown did not reach staging: player={player}; staging={_navigationDestination}");
+                return;
+            }
+            VNavmesh.Path.MoveTo(path, false);
+            _landingApproach.MarkProgress(now, player);
+            return;
+        }
+
+        if (VNavmesh.Path.IsRunning() && !_landingApproach.MovementStalled(now, player))
+            return;
+
+        var waypoints = VNavmesh.Path.ListWaypoints();
+        var next = waypoints.Count > 0 ? waypoints[0].ToString() : "none";
+        if (!_landingApproach.TryRetryGround())
+        {
+            FailStagedLanding($"Ground staging stalled after retry: player={player}; next={next}; staging={_navigationDestination}");
+            return;
+        }
+        GatherBuddy.Log.Warning($"[VendorNavigator] Ground staging stopped making progress; replanning once: player={player}; next={next}; staging={_navigationDestination}");
+        VNavmesh.Path.Stop();
+        RequestStagingGroundPath(player, now);
+    }
+
+    private bool TryFinishVendorStaging(Vector3 player, IGameObject? liveNpc)
+    {
+        var reachedStaging = Vector3.DistanceSquared(player, _navigationDestination)
+            <= VendorStagingPointArrivalDistance * VendorStagingPointArrivalDistance;
+        var closeToNpc = liveNpc != null
+            && GetHorizontalDistance(player, liveNpc.Position) <= VendorDirectLiveNpcApproachDistance
+            && GetVerticalDistance(player, liveNpc.Position) <= VendorApproachMaxVerticalDrift;
+        if (!reachedStaging && !closeToNpc)
+            return false;
+
+        _forceGroundApproachUntil = DateTime.UtcNow.AddSeconds(VendorGroundApproachStabilizationSeconds);
+        if (liveNpc != null)
+        {
+            _forceInteractionRangeApproachUntil = DateTime.UtcNow.AddSeconds(VendorInteractionRangeFallbackDurationSeconds);
+            StartVNavmesh(GetLiveNpcFallbackDestination(liveNpc), true, NavigationDestinationMode.TargetInteractionRange);
+        }
+        else
+        {
+            StartVNavmesh(SnapToMesh(_target!.Position), false, NavigationDestinationMode.TargetInteractionRange);
+        }
+        return true;
+    }
+
+    private void RequestStagingGroundPath(Vector3 player, DateTime now)
+    {
+        _landingApproach.MarkProgress(now, player);
+        GatherBuddy.Log.Debug($"[VendorNavigator] Requesting ground staging path: start={player}; staging={_navigationDestination}");
+        _pathCancellationTokenSource = new CancellationTokenSource();
+        _pathTask = VNavmesh.Nav.PathfindCancelable(player, _navigationDestination, false, _pathCancellationTokenSource.Token);
+        _ = _pathTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    private void FailStagedLanding(string reason)
+    {
+        GatherBuddy.Log.Warning($"[VendorNavigator] {reason}; vendor={_target?.NpcName}");
+        StopPathing();
+        _state = State.Failed;
+    }
+
     private void StopPathing()
     {
         CancelSourcePath();
@@ -1945,8 +2047,8 @@ public class VendorNavigator
             VNavmesh.Path.Stop();
         }
 
-        _landingWaypointCount = 0;
-        _pathUsesCombinedApproach = false;
+        _landingApproach.Reset();
+        _landingPlanTask = null;
         _pathUsesFlight = false;
         _mountingUp = false;
         _waitingForMount = false;
@@ -3436,57 +3538,68 @@ public class VendorNavigator
         return Vector2.Dot(Vector2.Normalize(horizontalOffset), new Vector2(forward.X, forward.Z));
     }
 
-    private static async Task<List<Vector3>> FindCombinedVendorPath(Vector3 player, Vector3 target, float landingDistance, bool flying, CancellationToken token)
+    private static async Task<VendorLandingPlan?> FindVendorLandingPlan(Vector3 player, Vector3 staging,
+        float landingDistance, bool flying, CancellationToken token)
     {
-        var pointOnFloor = flying && VNavmesh.Query.Mesh.PointOnFloor != null
+        var pointOnFloor = flying
             ? VNavmesh.Query.Mesh.PointOnFloor(player, false, 5f)
             : player;
-        if (pointOnFloor == null)
+        var candidates = new List<Vector3>();
+        if (pointOnFloor is { } start)
         {
-            return [];
+            var groundPath = await FindPath(start, staging, false, token);
+            token.ThrowIfCancellationRequested();
+            if (groundPath.Count > 1 && VendorLandingApproach.Reaches(groundPath, staging, VendorStagingPointArrivalDistance))
+            {
+                AddCandidate(landingDistance);
+                AddCandidate(landingDistance - 2f);
+                AddCandidate(landingDistance - 5f);
+            }
+            else
+            {
+                GatherBuddy.Log.Debug($"[VendorNavigator] No ground route for selecting an early landing: start={start}; staging={staging}; waypoints={groundPath.Count}");
+            }
+
+            void AddCandidate(float distance)
+            {
+                if (distance <= VendorStagingPointArrivalDistance) return;
+                var segment = FindIntersection(groundPath, staging, distance);
+                var candidate = GetPointAtRadius(groundPath[segment], groundPath[segment + 1], staging, distance);
+                if (!candidates.Any(previous => Vector3.DistanceSquared(previous, candidate) < 0.25f))
+                    candidates.Add(candidate);
+            }
+        }
+        else
+        {
+            GatherBuddy.Log.Debug($"[VendorNavigator] PointOnFloor found no ground below {player} for selecting an early landing");
         }
 
-        var groundPath = await VNavmesh.Nav.PathfindCancelable(pointOnFloor.Value, target, false, token);
-        if (groundPath.Count == 0)
-        {
-            return [];
-        }
+        return await VendorLandingApproach.FindPlan(player, staging, candidates, VendorStagingPointArrivalDistance,
+            (point, allowUnreachable, extent) => Dalamud.Framework.RunOnFrameworkThread(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                return VNavmesh.Query.Mesh.PointOnFloor(point, allowUnreachable, extent);
+            }),
+            FindPath, token, reason => GatherBuddy.Log.Debug($"[VendorNavigator] {reason}"));
 
-        if (groundPath.Count == 1)
+        static async Task<List<Vector3>> FindPath(Vector3 from, Vector3 to, bool fly, CancellationToken cancellation)
         {
-            return groundPath;
+            var task = await Dalamud.Framework.RunOnFrameworkThread<Task<List<Vector3>>>(() =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                return VNavmesh.Nav.PathfindCancelable(from, to, fly, cancellation);
+            });
+            return await task;
         }
-
-        var intersectionIndex = FindIntersection(groundPath, target, landingDistance);
-        var landingWaypoint = GetPointAtRadius(groundPath[intersectionIndex], groundPath[intersectionIndex + 1], target, landingDistance);
-        var meshLandingWaypoint = VNavmesh.Query.Mesh.NearestPoint(landingWaypoint, landingDistance, 10f);
-        if (meshLandingWaypoint == null || MathF.Abs(target.Y - meshLandingWaypoint.Value.Y) > 10f)
-        {
-            return [];
-        }
-
-        var flyPath = await VNavmesh.Nav.PathfindCancelable(player, meshLandingWaypoint.Value, true, token);
-        if (flyPath.Count == 0)
-        {
-            return [];
-        }
-
-        if (flyPath.Count > 1 && Vector3.DistanceSquared(flyPath[^1], flyPath[^2]) < 0.01f)
-        {
-            flyPath.RemoveAt(flyPath.Count - 1);
-        }
-
-        landingWaypoint = flyPath[^1];
-        flyPath.AddRange(groundPath.GetRange(intersectionIndex + 1, groundPath.Count - intersectionIndex - 1));
-        flyPath.Add(landingWaypoint);
-        return flyPath;
 
         static int FindIntersection(List<Vector3> waypoints, Vector3 destination, float radius)
         {
             var radiusSquared = radius * radius;
+            var destinationXZ = new Vector2(destination.X, destination.Z);
             for (var index = waypoints.Count - 2; index > 0; index--)
             {
-                if (Vector3.DistanceSquared(waypoints[index], destination) > radiusSquared)
+                var waypoint = waypoints[index];
+                if (Vector2.DistanceSquared(new Vector2(waypoint.X, waypoint.Z), destinationXZ) > radiusSquared)
                 {
                     return index;
                 }
@@ -3500,18 +3613,20 @@ public class VendorNavigator
             var direction = new Vector2(second.X - first.X, second.Z - first.Z);
             var relative = new Vector2(first.X - destination.X, first.Z - destination.Z);
             var a = Vector2.Dot(direction, direction);
+            if (a < 0.001f)
+                return second;
             var b = 2 * Vector2.Dot(relative, direction);
             var c = Vector2.Dot(relative, relative) - radius * radius;
             var discriminant = b * b - 4 * a * c;
             if (discriminant < 0)
             {
-                return first;
+                return second;
             }
 
             discriminant = MathF.Sqrt(discriminant);
             var firstT = (-b - discriminant) / (2 * a);
             var secondT = (-b + discriminant) / (2 * a);
-            var t = firstT >= 0f && firstT <= 1f ? firstT : secondT;
+            var t = firstT >= 0f && firstT <= 1f ? firstT : System.Math.Clamp(secondT, 0f, 1f);
             return first + (second - first) * t;
         }
     }

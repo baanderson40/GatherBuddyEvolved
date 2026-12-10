@@ -67,6 +67,7 @@
     <Compile Include="../../GatherBuddy/Vulcan/Vendors/VendorExchangeReadiness.cs" Link="Production/VendorExchangeReadiness.cs" />
     <Compile Include="../../GatherBuddy/Vulcan/Vendors/LiveVendorExchange.cs" Link="Production/LiveVendorExchange.cs" />
     <Compile Include="../../GatherBuddy/Vulcan/Vendors/AethernetSourceApproach.cs" Link="Production/AethernetSourceApproach.cs" />
+    <Compile Include="../../GatherBuddy/Vulcan/Vendors/VendorLandingApproach.cs" Link="Production/VendorLandingApproach.cs" />
     <Compile Include="../../GatherBuddy/Vulcan/Vendors/VendorMenuSelection.cs" Link="Production/VendorMenuSelection.cs" />
     <Compile Include="../../GatherBuddy/Crafting/MaterialAcquisitionModels.cs" Link="Production/MaterialAcquisitionModels.cs" />
     <Compile Include="../../GatherBuddy/Crafting/MaterialAcquisitionPlan.cs" Link="Production/MaterialAcquisitionPlan.cs" />
