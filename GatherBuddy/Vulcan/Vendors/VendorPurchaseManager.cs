@@ -1518,7 +1518,7 @@ public sealed class VendorPurchaseManager : IDisposable
         }
 
         GatherBuddy.Log.Information($"[VendorPurchaseManager] {message}");
-        Communicator.Print($"[GatherBuddyReborn] {message}");
+        Communicator.Print($"[{GatherBuddy.DisplayName}] {message}");
         var result = new PurchaseResult(
             CompletionState.Completed,
             _request.ItemId,
@@ -1547,7 +1547,7 @@ public sealed class VendorPurchaseManager : IDisposable
         else
         {
             GatherBuddy.Log.Error($"[VendorPurchaseManager] {message}");
-            Communicator.PrintError($"[GatherBuddyReborn] {message}");
+            Communicator.PrintError($"[{GatherBuddy.DisplayName}] {message}");
         }
         var result = new PurchaseResult(
             CompletionState.PartiallyCompleted,
@@ -1593,7 +1593,7 @@ public sealed class VendorPurchaseManager : IDisposable
         }
 
         GatherBuddy.Log.Error($"[VendorPurchaseManager] {message}");
-        Communicator.PrintError($"[GatherBuddyReborn] {message}");
+        Communicator.PrintError($"[{GatherBuddy.DisplayName}] {message}");
         var result = new PurchaseResult(
             CompletionState.Failed,
             _request.ItemId,

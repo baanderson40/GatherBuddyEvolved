@@ -11,7 +11,7 @@ using Item = Lumina.Excel.Sheets.Item;
 namespace GatherBuddy.Plugin;
 
 /// <summary>
-/// IPC for plugins that drive GatherBuddy Reborn as one step of a larger automation:
+/// IPC for plugins that drive Gather Buddy Evolved as one step of a larger automation:
 /// run a Vulcan crafting list, run an auto-gather list, or buy items from NPC vendors, and get told when each run ends.
 /// <para>
 /// Run-management gates take at most one argument. Structured requests and replies are JSON strings (camelCase):
@@ -50,7 +50,7 @@ public sealed partial class AutomationIpc : IDisposable
     public AutomationIpc(GatherBuddy plugin)
     {
         _plugin = plugin;
-        _ipcTokens = EzIPC.Init(this, GatherBuddy.InternalName);
+        _ipcTokens = EzIPC.Init(this, GatherBuddy.IpcNamespace);
         CraftingGatherBridge.QueueEnding += OnCraftingQueueEnding;
         Dalamud.Framework.Update        += OnFrameworkUpdate;
         RemoveStaleOwnedGatherLists();

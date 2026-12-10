@@ -38,7 +38,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
 
     private static readonly M3WindowAction[] VulcanWindowActions =
     [
-        new("##vulcan_open_gbr", FontAwesomeIcon.Seedling, "Open GatherBuddy Reborn"),
+        new("##vulcan_open_gbr", FontAwesomeIcon.Seedling, $"Open {GatherBuddy.DisplayName}"),
         new("##vulcan_open_collectables", FontAwesomeIcon.BoxOpen, "Open the collectables turn-in and purchase window"),
         new("##vulcan_open_craft_status", FontAwesomeIcon.Tasks, "Reopen the Craft Status window for the active crafting queue"),
     ];

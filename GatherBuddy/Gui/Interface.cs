@@ -15,7 +15,7 @@ namespace GatherBuddy.Gui;
 
 public partial class Interface : M3ShellWindow, IDisposable
 {
-    private const string PluginName = "GatherBuddy Reborn";
+    private const string PluginName = GatherBuddy.DisplayName;
     private const string DiscordUrl = "https://discord.gg/p54TZMPnC9";
 
     private const string SectionBrowse = "Browse";

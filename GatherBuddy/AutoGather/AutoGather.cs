@@ -421,7 +421,7 @@ namespace GatherBuddy.AutoGather
                 if (value && (GatherBuddy.VendorPurchaseManager?.AutomationLease.Owner.HasValue == true
                     || global::GatherBuddy.Crafting.CraftingGatherBridge.HasAcquisitionOwnership))
                 {
-                    Communicator.PrintError("[GatherBuddyReborn] Stop transient vendor execution before starting AutoGather.");
+                    Communicator.PrintError($"[{GatherBuddy.DisplayName}] Stop transient vendor execution before starting AutoGather.");
                     return;
                 }
                 if (!value) GatherBuddy.AutoRetainerIntegration?.Completion.Cancel($"AutoGather:{AutomationRunId}");
@@ -986,7 +986,7 @@ namespace GatherBuddy.AutoGather
                 if (!AutoHook.Enabled)
                 {
                     Communicator.PrintError(
-                        "[GatherBuddyReborn] You have fish on your auto-gather list but AutoHook is not installed or enabled. Auto-gather cannot continue. Please install and enable AutoHook or remove fish from your auto-gather lists.");
+                        $"[{GatherBuddy.DisplayName}] You have fish on your auto-gather list but AutoHook is not installed or enabled. Auto-gather cannot continue. Please install and enable AutoHook or remove fish from your auto-gather lists.");
                     AbortAutoGather();
                     return;
                 }

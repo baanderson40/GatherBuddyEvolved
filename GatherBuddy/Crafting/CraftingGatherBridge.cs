@@ -573,7 +573,7 @@ public static partial class CraftingGatherBridge
             || GatherBuddy.VendorPurchaseManager.IsRunning || GatherBuddy.VendorBuyListManager.IsBusy
             || GatherBuddy.VendorNavigator.IsActive || GatherBuddy.AutoGather.Enabled || GatherBuddy.CollectableManager.IsRunning)
         {
-            Communicator.PrintError("[GatherBuddyReborn] Stop existing crafting, gathering, shopping, or collectable automation before starting Gather + Craft.");
+            Communicator.PrintError($"[{GatherBuddy.DisplayName}] Stop existing crafting, gathering, shopping, or collectable automation before starting Gather + Craft.");
             return;
         }
         _isQueueMode = false;
@@ -600,7 +600,7 @@ public static partial class CraftingGatherBridge
     {
         if (!CanStartCraftingQueue() || _folderRun is { } folder && !ReferenceEquals(folder.Inventory, executionPlan.FolderInventory))
         {
-            Communicator.PrintError("[GatherBuddyReborn] Stop existing crafting, gathering, shopping, or collectable automation before starting Gather + Craft.");
+            Communicator.PrintError($"[{GatherBuddy.DisplayName}] Stop existing crafting, gathering, shopping, or collectable automation before starting Gather + Craft.");
             return false;
         }
         _isQueueMode = true;

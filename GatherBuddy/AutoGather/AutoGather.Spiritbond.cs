@@ -43,7 +43,7 @@ public partial class AutoGather
         if (!QuestManager.IsQuestComplete(66174))
         {
             GatherBuddy.Config.AutoGatherConfig.DoMaterialize = false;
-            Communicator.PrintError("[GatherBuddy Reborn] Materia extraction is enabled, but the relevant quest has not been completed yet. The feature has been disabled.");
+            Communicator.PrintError($"[{GatherBuddy.DisplayName}] Materia extraction is enabled, but the relevant quest has not been completed yet. The feature has been disabled.");
             return;
         }
         if (MaterializeAddon == null)

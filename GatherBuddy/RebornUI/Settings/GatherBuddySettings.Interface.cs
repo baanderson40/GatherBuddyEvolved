@@ -14,7 +14,7 @@ internal sealed partial class GatherBuddySettings
 {
     private M3SettingsPage BuildInterfacePage()
         => new(InterfacePageId, "Interface settings", FontAwesomeIcon.Palette, "Theme, windows, overlays and colors",
-            new M3SettingsGroup("theme", "Theme", FontAwesomeIcon.Palette, "Applies to every GatherBuddy Reborn and Vulcan window.",
+            new M3SettingsGroup("theme", "Theme", FontAwesomeIcon.Palette, $"Applies to every {GatherBuddy.DisplayName} and Vulcan window.",
                 Custom("Accent color color theme scheme", DrawAccentColor),
                 Custom("Text size scale font", () => SettingRows.Slider("Text size", "Scales the text, on top of Dalamud's own font size.",
                     Config.UiTextScale, 0.75f, 2f, "%.2fx", v => Config.UiTextScale = MathF.Round(v, 2), 0.05f)),

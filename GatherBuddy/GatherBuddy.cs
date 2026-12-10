@@ -30,7 +30,11 @@ namespace GatherBuddy;
 
 public partial class GatherBuddy : IDalamudPlugin
 {
-    public const string InternalName = "GatherBuddyReborn";
+    public const string InternalName = "GatherBuddyEvolved";
+    internal const string DisplayName = "Gather Buddy Evolved";
+    // Keep existing automation clients and persisted window IDs working across the rebrand.
+    internal const string IpcNamespace = "GatherBuddyReborn";
+    private const string WindowSystemNamespace = "GatherBuddyReborn";
 
     public static string Name
         => InternalName;
@@ -196,7 +200,7 @@ public partial class GatherBuddy : IDalamudPlugin
             CollectableManager = new AutoGather.Collectables.CollectableManager(Dalamud.Framework, Dalamud.Conditions, Config);
             global::GatherBuddy.AutoGather.Collectables.CollectableInventoryHelper.InitializeAsync();
             CraftingGatherBridge.BindCollectableManager(CollectableManager);
-            WindowSystem = new WindowSystem(Name);
+            WindowSystem = new WindowSystem(WindowSystemNamespace);
             Interface = new Interface(this);
             MainInterface = Interface;
             _vulcanWindow = new VulcanWindow(Interface);
@@ -308,7 +312,7 @@ public partial class GatherBuddy : IDalamudPlugin
             {
                 Log.Error("First Party GatherBuddy detected. Please uninstall it to use this version.");
                 Communicator.PrintError(
-                    "[GatherBuddy Reborn] The original GatherBuddy plugin is installed. Please uninstall it and restart your game to use GatherBuddy Reborn.");
+                    $"[{DisplayName}] The original GatherBuddy plugin is installed. Please uninstall it and restart your game to use {DisplayName}.");
                 break;
             }
         }

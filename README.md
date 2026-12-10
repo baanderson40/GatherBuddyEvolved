@@ -1,4 +1,4 @@
-# GatherBuddyReborn — Personal Development Fork
+# Gather Buddy Evolved — Personal Development Fork
 
 > **This is a personal, experimental fork, not an official upstream release.**
 > Maintained by [baanderson40](https://github.com/baanderson40) for personal builds and testing.
@@ -18,6 +18,16 @@ The fork inherits upstream gathering, resource-list, and navigation functionalit
 [vnavmesh](https://github.com/awgil/ffxiv_navmesh).
 
 See the [fork documentation](docs/README.md) for commands, IPC, setup, and feature guides.
+
+### Upgrade a local Reborn build
+
+Unload the old dev plugin and run `.\tools\Migrate-EvolvedConfig.ps1` in Windows
+PowerShell before the first launch. It copies the config and saved data from
+`%APPDATA%\XIVLauncher\pluginConfigs`, updates the saved assembly references,
+and refuses to overwrite existing Evolved files.
+Update the Dalamud dev-plugin entry to `GatherBuddy\bin\Debug\GatherBuddyEvolved.dll`
+in your checkout. Load only one build at a time; Evolved keeps the existing
+slash commands and `GatherBuddyReborn.*` IPC endpoints.
 
 ## Support and Changes
 

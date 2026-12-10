@@ -48,10 +48,10 @@ jobs:
         shell: powershell
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = Resolve-Path -LiteralPath '.\GatherBuddy\bin\Release\GatherBuddyReborn\latest.zip'
+          $archive = Resolve-Path -LiteralPath '.\GatherBuddy\bin\Release\GatherBuddyEvolved\latest.zip'
           $zip = [System.IO.Compression.ZipFile]::OpenRead($archive.Path)
           try {
-            foreach ($name in @('GatherBuddyReborn.dll', 'GatherBuddyReborn.json', 'raphael-cli.exe', 'raphael-LICENSE.txt', 'raphael-build.json')) {
+            foreach ($name in @('GatherBuddyEvolved.dll', 'GatherBuddyEvolved.json', 'raphael-cli.exe', 'raphael-LICENSE.txt', 'raphael-build.json')) {
               $entry = $zip.GetEntry($name)
               if ($null -eq $entry -or $entry.Length -eq 0) {
                 throw "Release archive is missing a nonempty $name at its root."
@@ -61,11 +61,11 @@ jobs:
           finally {
             $zip.Dispose()
           }
-          Copy-Item -LiteralPath $archive.Path -Destination '.\GatherBuddy\bin\Release\GatherBuddyReborn\GatherbuddyReborn.zip'
+          Copy-Item -LiteralPath $archive.Path -Destination '.\GatherBuddy\bin\Release\GatherBuddyEvolved\GatherBuddyEvolved.zip'
 
       - name: Publish Plugin
         uses: softprops/action-gh-release@v3
         with:
-          files: ./GatherBuddy/bin/Release/GatherBuddyReborn/GatherbuddyReborn.zip
+          files: ./GatherBuddy/bin/Release/GatherBuddyEvolved/GatherBuddyEvolved.zip
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}

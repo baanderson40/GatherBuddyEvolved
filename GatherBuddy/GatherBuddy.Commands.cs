@@ -131,6 +131,14 @@ public partial class GatherBuddy
             ShowInHelp = true,
         };
 
+#if DEBUG
+        _commands["/ktkdebug_GatherBuddyReborn"] = new CommandInfo((_, _) =>
+            Dalamud.Commands.ProcessCommand($"/ktkdebug_{InternalName}"))
+        {
+            ShowInHelp = false,
+        };
+#endif
+
         foreach (var (command, info) in _commands)
         {
             Dalamud.Commands.AddHandler(command, info);

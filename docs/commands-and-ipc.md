@@ -1,6 +1,6 @@
-# GatherBuddy Reborn slash commands and IPC
+# Gather Buddy Evolved slash commands and IPC
 
-This reference covers commands registered by GatherBuddy Reborn and IPC endpoints it provides to other plugins. IPCs from dependencies such as Lifestream, vnavmesh, and AutoRetainer are separate APIs.
+This reference covers commands registered by Gather Buddy Evolved and IPC endpoints it provides to other plugins. Evolved uses the existing `GatherBuddyReborn.*` namespace for compatibility. IPCs from dependencies such as Lifestream, vnavmesh, and AutoRetainer are separate APIs.
 
 ## Slash commands
 
@@ -91,7 +91,7 @@ Market Board purchases require the global Market Board purchase setting to be en
 | `/gatherdebug repairstop` | Stop the test queue and its navigation. |
 | `/gatherdebug repairpopulate` | Populate repair NPC data. |
 | `/gatherdebug repairnpcs` | List loaded repair NPCs; run `repairpopulate` first if none are loaded. |
-| `/ktkdebug_GatherBuddyReborn` | Toggle the bundled KamiToolKit debug window when its debug helpers are enabled. |
+| `/ktkdebug_GatherBuddyEvolved`, `/ktkdebug_GatherBuddyReborn` | Toggle the bundled KamiToolKit debug window when its debug helpers are enabled. The Reborn name is a compatibility alias in Debug builds. |
 
 ## IPC endpoints
 

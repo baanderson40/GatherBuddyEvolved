@@ -1,6 +1,6 @@
 # Local Raphael CLI dependency
 
-Pure Raphael needs `raphael-cli.exe` beside the loaded `GatherBuddyReborn.dll`.
+Pure Raphael needs `raphael-cli.exe` beside the loaded `GatherBuddyEvolved.dll`.
 The upstream Raphael release executable is the GUI, not this CLI. Rust is needed
 to build the CLI, not to run the resulting executable.
 

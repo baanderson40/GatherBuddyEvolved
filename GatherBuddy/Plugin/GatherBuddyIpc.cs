@@ -24,7 +24,7 @@ public sealed class GatherBuddyIpc : IDisposable
     {
         _plugin = plugin;
         VendorPurchases = new(payload => VendorPurchaseCompleted?.Invoke(payload));
-        _ipcTokens = EzIPC.Init(this, GatherBuddy.InternalName);
+        _ipcTokens = EzIPC.Init(this, GatherBuddy.IpcNamespace);
         Debug.Assert(AutoGatherWaiting != null);
         Debug.Assert(AutoGatherEnabledChanged != null);
         Debug.Assert(VendorPurchaseCompleted != null);

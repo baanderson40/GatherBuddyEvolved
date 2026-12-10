@@ -791,7 +791,7 @@ public unsafe class CollectableManager : IDisposable
             _config.Save();
         }
 
-        Communicator.PrintError($"[GatherBuddyReborn] {hardFailMessage}");
+        Communicator.PrintError($"[{GatherBuddy.DisplayName}] {hardFailMessage}");
         Fail(hardFailMessage);
     }
 
