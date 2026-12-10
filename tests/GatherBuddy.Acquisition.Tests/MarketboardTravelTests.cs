@@ -6,6 +6,7 @@ namespace GatherBuddy.Acquisition.Tests;
 public class MarketboardTravelTests
 {
     private static readonly MarketTravelDestination Target = new(40, "Jenova", "Aether", 5057, "Electrum Ingot", false);
+    private const uint CongestionLogMessageId = 9427;
     private static TimeSpan At(double seconds) => TimeSpan.FromSeconds(seconds);
     private sealed class Port : IMarketTravelPort
     {
@@ -22,7 +23,8 @@ public class MarketboardTravelTests
             set => _conflictReason = value;
         }
         public bool Available = true, Eligible = true, Accepted = true, ThrowChange, ThrowMarket, SearchAccepted = true;
-        public int Changes, Markets, Searches;
+        public int Changes, Markets, Searches, Aborts;
+        public bool ThrowAbort;
         public uint RequestedWorld;
         public MarketTravelDestination? SearchedDestination;
         public string SearchFailure = "Search unavailable";
@@ -42,6 +44,11 @@ public class MarketboardTravelTests
             Markets++;
             if (ThrowMarket) throw new InvalidOperationException("Shortcut IPC failed");
         }
+        public void AbortWorldVisit()
+        {
+            Aborts++;
+            if (ThrowAbort) throw new InvalidOperationException("Abort failed");
+        }
         public bool TrySearchItem(MarketTravelDestination destination, out string reason)
         {
             Searches++;
@@ -51,6 +58,99 @@ public class MarketboardTravelTests
         }
         public void Log(string message) => Logs.Add(message);
         public void Notify(string message, bool error) => Notices.Add((message, error));
+    }
+
+    [Fact]
+    public void CongestionAbortsOnceAfterDialogClosesAndBlocksTheNextWorldUntilStableIdle()
+    {
+        var port = new Port();
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Observation = port.Observation with { Busy = true, Ready = false };
+        coordinator.ObserveWorldVisitLogMessage(CongestionLogMessageId);
+        coordinator.Tick(At(1));
+        coordinator.Tick(At(2));
+        Assert.Equal(0, port.Aborts);
+        Assert.Equal(MarketTravelState.SettlingCongestion, coordinator.State);
+
+        port.Observation = port.Observation with { Ready = true };
+        coordinator.Tick(At(3));
+        coordinator.ObserveWorldVisitLogMessage(CongestionLogMessageId);
+        coordinator.Tick(At(4));
+        Assert.Equal(1, port.Aborts);
+        var fallback = Target with { WorldId = 73, WorldName = "Adamantoise" };
+        Assert.False(coordinator.Start(fallback, At(4), out _));
+        Assert.Equal(1, port.Changes);
+
+        port.Observation = port.Observation with { Busy = false };
+        coordinator.Tick(At(5));
+        Assert.True(coordinator.BlocksAutomation);
+        coordinator.Tick(At(5.5));
+        Assert.Equal(Target.WorldId, coordinator.SettledCongestedWorldId);
+        Assert.Equal(0, port.Markets);
+        Assert.Equal(0, port.Searches);
+        Assert.True(coordinator.Start(fallback, At(6), out _));
+        Assert.Equal(2, port.Changes);
+        Assert.Equal(fallback.WorldId, port.RequestedWorld);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedOrUnsettledCongestionAbortKeepsTheMovementLock(bool throwAbort)
+    {
+        var port = new Port { ThrowAbort = throwAbort };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Observation = port.Observation with { Busy = true };
+        coordinator.ObserveWorldVisitLogMessage(CongestionLogMessageId);
+        coordinator.Tick(At(1));
+        coordinator.Tick(At(2));
+        coordinator.Tick(At(32));
+        Assert.Equal(1, port.Aborts);
+        Assert.Equal(MarketTravelState.Failed, coordinator.State);
+        Assert.Equal(0u, coordinator.SettledCongestedWorldId);
+        Assert.True(coordinator.BlocksAutomation);
+    }
+
+    [Fact]
+    public void OrdinaryTimeoutDoesNotAbortOrAllowAnOverlappingVisit()
+    {
+        var port = new Port();
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Observation = port.Observation with { Busy = true };
+        coordinator.ObserveWorldVisitLogMessage(9426); // A different congestion notice.
+        coordinator.Tick(At(1));
+        Assert.Equal(MarketTravelState.ChangingWorld, coordinator.State);
+        coordinator.StopFollowup(At(1.5), "Guided travel timed out.");
+        coordinator.Tick(At(2));
+        Assert.False(coordinator.Start(Target, At(2), out _));
+        Assert.Equal(0, port.Aborts);
+        Assert.Equal(1, port.Changes);
+
+        port.Observation = port.Observation with { Busy = false };
+        coordinator.Tick(At(3));
+        coordinator.Tick(At(3.5));
+        Assert.False(coordinator.BlocksAutomation);
+        Assert.False(coordinator.SearchStarted);
+    }
+
+    [Fact]
+    public void CongestionDoesNotAbortAfterAnotherCharacterLogsIn()
+    {
+        var port = new Port();
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Observation = port.Observation with { Busy = true };
+        coordinator.ObserveWorldVisitLogMessage(CongestionLogMessageId);
+        coordinator.Tick(At(1));
+        port.Observation = port.Observation with { ContentId = 18 };
+        coordinator.Tick(At(2));
+
+        Assert.Equal(0, port.Aborts);
+        Assert.Equal(MarketTravelState.Failed, coordinator.State);
+        Assert.True(coordinator.BlocksAutomation);
     }
 
     [Theory]

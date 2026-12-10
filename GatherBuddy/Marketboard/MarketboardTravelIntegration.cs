@@ -5,6 +5,7 @@ using System.Linq;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.Chat;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
@@ -17,7 +18,7 @@ using Lumina.Excel.Sheets;
 
 namespace GatherBuddy.Marketboard;
 
-/// <summary>Framework-thread adapter. Uses public IPC only; never calls Lifestream.Abort.</summary>
+/// <summary>Framework-thread adapter using public IPC.</summary>
 public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposable
 {
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -68,7 +69,14 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         || IsAddonVisible("ItemSearch") || IsAddonVisible("ItemSearchResult")
         || CraftingPurchaseCleanupState == MarketboardPurchaseCleanupState.Failed && IsAddonVisible("ItemDetail");
     public MarketboardTravelCoordinator Coordinator { get; }
-    public MarketboardTravelIntegration() => Coordinator = new(this);
+    public MarketboardTravelIntegration()
+    {
+        Coordinator = new(this);
+        Dalamud.Chat.LogMessage += OnWorldVisitLogMessage;
+    }
+
+    private void OnWorldVisitLogMessage(ILogMessage message)
+        => Coordinator.ObserveWorldVisitLogMessage(message.LogMessageId);
 
     public static bool CanStartAutomation()
     {
@@ -190,7 +198,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
                 ConditionFlag.Gathering, ConditionFlag.Fishing, ConditionFlag.OccupiedSummoningBell }.Any(flag => Dalamud.Conditions[flag]);
         if (!marketOpen && new[] { ConditionFlag.Occupied, ConditionFlag.Occupied39, ConditionFlag.OccupiedInEvent,
                 ConditionFlag.OccupiedInQuestEvent }.Any(flag => Dalamud.Conditions[flag])) ready = false;
-        foreach (var name in new[] { "SelectYesno", "SelectString", "SelectIconString", "Talk", "Shop", "RecipeNote" })
+        foreach (var name in new[] { "SelectYesno", "SelectString", "SelectIconString", "Talk", "Shop", "RecipeNote", "WorldTravelSelect" })
             if (GenericHelpers.TryGetAddonByName<AtkUnitBase>(name, out var dialog) && dialog->IsVisible) ready = false;
         if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress())) ready = false;
         return new(loggedIn ? Dalamud.PlayerState.ContentId : 0, loggedIn ? player!.HomeWorld.RowId : 0,
@@ -208,6 +216,12 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             || Dalamud.PluginInterface.GetIpcSubscriber<string, bool>("Lifestream.CanVisitCrossDC").InvokeFunc(destination.WorldName);
     }
     public bool ChangeWorld(uint worldId) => Dalamud.PluginInterface.GetIpcSubscriber<uint, bool>("Lifestream.ChangeWorldById").InvokeFunc(worldId);
+    public void AbortWorldVisit()
+    {
+        var abort = Dalamud.PluginInterface.GetIpcSubscriber<object>("Lifestream.Abort");
+        if (!abort.HasAction) throw new InvalidOperationException("Lifestream.Abort is unavailable.");
+        abort.InvokeAction();
+    }
     public void GoToMarketboard() => Dalamud.PluginInterface.GetIpcSubscriber<string, object>("Lifestream.ExecuteCommand").InvokeAction("mb");
 
     public unsafe bool TrySearchItem(MarketTravelDestination destination, out string reason)
@@ -655,6 +669,14 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     }
 
     public void StopFollowup() => Coordinator.StopFollowup(_clock.Elapsed);
+    internal bool DeferTimedOutPurchaseReview()
+    {
+        if (!_purchaseReviewPending || _purchaseReviewRequestId != Coordinator.RequestId
+            || !Coordinator.BlocksAutomation) return false;
+        if (Coordinator.State != MarketTravelState.Failed)
+            Coordinator.StopFollowup(_clock.Elapsed, "Guided travel trace timed out; submitted travel has settled.");
+        return true;
+    }
     public bool Recover() => Coordinator.Recover(_clock.Elapsed);
     public void Update()
     {
@@ -696,7 +718,13 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             FailPurchaseReview("Travel request changed; guided purchase review cancelled.");
             return;
         }
-        if (Coordinator.State == MarketTravelState.Failed || Coordinator.State == MarketTravelState.StoppingFollowup)
+        if (Coordinator.BlocksAutomation) return;
+        if (Coordinator.SettledCongestedWorldId is > 0 and var congestedWorldId)
+        {
+            FailPurchaseReview(Coordinator.Status, reportToOwner: true, congestedWorldId: congestedWorldId);
+            return;
+        }
+        if (Coordinator.State == MarketTravelState.Failed)
         {
             FailPurchaseReview("Travel did not complete; guided purchase review was not opened.");
             return;
@@ -704,7 +732,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         if (Coordinator.State != MarketTravelState.Complete) return;
         if (!Coordinator.SearchStarted)
         {
-            FailPurchaseReview("Marketboard search could not be started; guided purchase review cancelled.");
+            FailPurchaseReview(Coordinator.Status);
             return;
         }
         if (!_purchaseSearchWaitStarted)
@@ -1054,7 +1082,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         return texts;
     }
 
-    private void FailPurchaseReview(string message, bool reportToOwner = false)
+    private void FailPurchaseReview(string message, bool reportToOwner = false, uint congestedWorldId = 0)
     {
         var wasPending = _purchaseReviewPending || _purchaseReviewReady;
         _purchaseReviewPending = false;
@@ -1065,7 +1093,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         if (wasPending && _craftingPurchaseOwner != Guid.Empty
             && _craftingTravelRequestId == _purchaseReviewRequestId
             && (reportToOwner || Coordinator.State == MarketTravelState.Complete || HasStandalonePurchase)
-            && GatherBuddy.VulcanWindow?.ReportOwnedMarketboardReviewFailure(message) == true)
+            && GatherBuddy.VulcanWindow?.ReportOwnedMarketboardReviewFailure(message, congestedWorldId) == true)
             return;
         Communicator.PrintError(message);
     }
@@ -1083,6 +1111,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     public void Dispose()
     {
         _disposed = true;
+        Dalamud.Chat.LogMessage -= OnWorldVisitLogMessage;
         StopSellerResultsObservation();
     } // No follow-up and no global Lifestream abort on unload.
 }

@@ -182,11 +182,11 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 
     internal ulong LastSettledCraftingListingId => _lastSettledCraftingListingId;
 
-    internal bool ReportGuidedReviewFailure(string reason)
+    internal bool ReportGuidedReviewFailure(string reason, uint congestedWorldId = 0)
     {
         if (!_guidedTravelTrace || _guidedPurchaseOperationId == Guid.Empty) return false;
         StopGuidedTravelTrace(reason);
-        RecordGuidedPurchaseAttempt(false, true, 0, 0, 0, reason);
+        RecordGuidedPurchaseAttempt(false, true, 0, 0, 0, reason, congestedWorldId: congestedWorldId);
         return true;
     }
 
@@ -320,7 +320,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
                 if (!_guidedAwaitingPlayer)
                     Add("Player temporarily unavailable during travel/logout; guided trace remains armed.");
                 _guidedAwaitingPlayer = true;
-                if (now > _deadline)
+                if (now > _deadline && GatherBuddy.MarketboardTravel?.DeferTimedOutPurchaseReview() != true)
                 {
                     ReportGuidedReviewFailure("Guided travel trace reached its deadline.");
                     _status = "Guided travel trace timed out";
@@ -354,6 +354,7 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 
             if (now > _deadline)
             {
+                if (GatherBuddy.MarketboardTravel?.DeferTimedOutPurchaseReview() == true) return;
                 ReportGuidedReviewFailure("Guided travel trace reached its deadline.");
                 _status = "Guided travel trace timed out";
                 return;
@@ -1409,13 +1410,14 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 
     private void RecordGuidedPurchaseAttempt(bool purchased, bool certain, uint itemId, uint quantity, ulong total, string reason,
         IReadOnlyList<MarketListing>? replacementOffers = null, MarketListing? purchasedListing = null,
-        ulong unavailableListingId = 0)
+        ulong unavailableListingId = 0, uint congestedWorldId = 0)
     {
         if (_guidedPurchaseOperationId == Guid.Empty) return;
         _lastGuidedPurchaseAttempt = new(_guidedPurchaseOperationId, purchased, certain, itemId, quantity, total, reason, replacementOffers)
         {
             PurchasedListing = purchasedListing,
             UnavailableListingId = unavailableListingId,
+            CongestedWorldId = congestedWorldId,
         };
     }
 

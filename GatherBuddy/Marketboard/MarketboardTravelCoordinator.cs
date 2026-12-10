@@ -13,7 +13,7 @@ public static class MarketTravelConflictPolicy
 
 }
 
-public enum MarketTravelState { Idle, Validating, ChangingWorld, WaitingForReadiness, GoingToMarketboard, StoppingFollowup, Complete, Failed }
+public enum MarketTravelState { Idle, Validating, ChangingWorld, WaitingForReadiness, GoingToMarketboard, StoppingFollowup, Complete, Failed, SettlingCongestion }
 public enum MarketboardPurchaseCleanupState { None, Waiting, Complete, Failed }
 public sealed record MarketboardPurchaseAuthorization(uint Quantity, uint MaximumUnitPrice, ulong? GilCap,
     ulong? MaximumStackTotal = null)
@@ -31,6 +31,7 @@ public sealed record MarketboardPurchaseAttempt(Guid OperationId, bool Purchased
 {
     public MarketListing? PurchasedListing { get; init; }
     internal ulong UnavailableListingId { get; init; }
+    internal uint CongestedWorldId { get; init; }
 }
 public sealed record MarketTravelDestination(uint WorldId, string WorldName, string DataCenter, uint ItemId, string ItemName, bool IsHq,
     MarketboardPurchaseAuthorization? PurchaseAuthorization = null);
@@ -43,27 +44,35 @@ public interface IMarketTravelPort
     string? ConflictReason { get; }
     bool CanVisit(MarketTravelDestination destination);
     bool ChangeWorld(uint worldId);
+    void AbortWorldVisit();
     void GoToMarketboard();
     bool TrySearchItem(MarketTravelDestination destination, out string reason);
     void Log(string message);
     void Notify(string message, bool error);
 }
 
-/// <summary>Observation-based travel. Never aborts Lifestream or purchases anything.</summary>
+/// <summary>Observation-based travel. Only aborts an owned world visit after confirmed congestion.</summary>
 public sealed class MarketboardTravelCoordinator
 {
     private readonly IMarketTravelPort _port;
     private ulong _character;
     private uint _homeWorld;
+    private uint _originWorld;
     private TimeSpan _deadline, _ackDeadline;
     private TimeSpan? _readySince;
     private bool _sawBusy;
     private bool _submitted;
     private bool _returningHome;
+    private bool _congestionReported;
+    private bool _congestionAbortSent;
+    private bool _worldVisitBecameIdle;
+    private string? _stopReason;
+    private const uint WorldVisitCongestionLogMessageId = 9427;
     public MarketTravelState State { get; private set; }
     public MarketTravelState? FailedStage { get; private set; }
     public MarketTravelDestination? Destination { get; private set; }
     public bool SearchStarted { get; private set; }
+    internal uint SettledCongestedWorldId { get; private set; }
     public Guid RequestId { get; private set; }
     public bool BlocksAutomation { get; private set; }
     public string Status { get; private set; } = "No marketboard travel requested.";
@@ -118,8 +127,14 @@ public sealed class MarketboardTravelCoordinator
         LastObservation = observation;
         _character = observation.ContentId;
         _homeWorld = observation.HomeWorldId;
+        _originWorld = observation.WorldId;
         _returningHome = returningHome;
         _submitted = _sawBusy = false;
+        _congestionReported = false;
+        _congestionAbortSent = false;
+        _worldVisitBecameIdle = false;
+        _stopReason = null;
+        SettledCongestedWorldId = 0;
         SearchStarted = false;
         _readySince = null;
         BlocksAutomation = true;
@@ -156,6 +171,12 @@ public sealed class MarketboardTravelCoordinator
         }
     }
 
+    internal void ObserveWorldVisitLogMessage(uint logMessageId)
+    {
+        if (logMessageId == WorldVisitCongestionLogMessageId && State == MarketTravelState.ChangingWorld && _submitted)
+            _congestionReported = true;
+    }
+
     public void Tick(TimeSpan now)
     {
         if (!BlocksAutomation) return;
@@ -170,17 +191,59 @@ public sealed class MarketboardTravelCoordinator
             if (State == MarketTravelState.Failed) return;
             if (observed.ContentId != 0 && !sameCharacter) throw new InvalidOperationException("A different character is logged in; no follow-up will be submitted.");
             if (_port.ConflictReason is { } conflict) throw new InvalidOperationException(conflict);
+            if (State == MarketTravelState.SettlingCongestion)
+            {
+                var destination = Destination!;
+                if (IsStable(now))
+                {
+                    SettledCongestedWorldId = destination.WorldId;
+                    _submitted = false;
+                    Fail($"{destination.WorldName} is congested. World visit settled without opening a Market Board.");
+                }
+                else if (now >= _deadline)
+                    throw new TimeoutException($"{destination.WorldName} is congested and Lifestream did not settle. Stop Lifestream manually if needed, then recover.");
+                // Let Lifestream close its world-selection dialog before aborting its retry.
+                else if (!_congestionAbortSent && !_worldVisitBecameIdle && sameCharacter && observed.WorldId == _originWorld
+                    && observed.Busy && observed.Ready && !observed.MarketboardOpen)
+                {
+                    _congestionAbortSent = true;
+                    try { _port.AbortWorldVisit(); }
+                    catch (Exception ex)
+                    {
+                        Fail($"Could not abort the congested visit to {destination.WorldName}: {ex.GetBaseException().Message}. Stop Lifestream manually if needed, then recover.");
+                    }
+                }
+                if (!observed.Busy) _worldVisitBecameIdle = true;
+                return;
+            }
             if (State == MarketTravelState.StoppingFollowup)
             {
-                if (IsStable(now)) Finish("Follow-up stopped; submitted Lifestream travel was not aborted.");
+                if (IsStable(now)) Finish(_stopReason ?? "Follow-up stopped; submitted Lifestream travel was not aborted.");
                 else if (now >= _deadline) throw new TimeoutException("Waiting for submitted travel to settle. Stop Lifestream manually if needed, then recover.");
                 return;
             }
             if (now >= _deadline) throw new TimeoutException("Travel timed out. No further commands will be submitted; inspect Lifestream and recover.");
             if (State == MarketTravelState.ChangingWorld)
             {
+                var destination = Destination!;
+                _worldVisitBecameIdle |= _sawBusy && !observed.Busy && sameCharacter && observed.WorldId == _originWorld;
+                if (_congestionReported)
+                {
+                    _congestionReported = false;
+                    if (sameCharacter && _originWorld != 0 && observed.WorldId == _originWorld
+                        && observed.WorldId != destination.WorldId && !observed.MarketboardOpen)
+                    {
+                        _readySince = null;
+                        _deadline = now + TimeSpan.FromSeconds(30);
+                        _worldVisitBecameIdle |= !observed.Busy;
+                        SetState(MarketTravelState.SettlingCongestion, $"{destination.WorldName} is congested; waiting for Lifestream to settle.");
+                        return;
+                    }
+                    if (!sameCharacter || observed.WorldId != destination.WorldId)
+                        throw new InvalidOperationException($"Reported congestion for {destination.WorldName}, but the active world visit could not be verified. Inspect Lifestream travel and recover.");
+                }
                 _sawBusy |= observed.Busy;
-                if (sameCharacter && observed.WorldId == Destination!.WorldId)
+                if (sameCharacter && observed.WorldId == destination.WorldId)
                 {
                     _readySince = null;
                     SetState(MarketTravelState.WaitingForReadiness, "Waiting for destination readiness");
@@ -222,9 +285,10 @@ public sealed class MarketboardTravelCoordinator
         catch (Exception ex) { _readySince = null; Fail(ex.GetBaseException().Message); }
     }
 
-    public void StopFollowup(TimeSpan now)
+    public void StopFollowup(TimeSpan now, string? reason = null)
     {
-        if (!BlocksAutomation || State == MarketTravelState.StoppingFollowup) return;
+        if (!BlocksAutomation || State is MarketTravelState.StoppingFollowup or MarketTravelState.SettlingCongestion) return;
+        _stopReason = reason;
         _readySince = null;
         _deadline = now + TimeSpan.FromMinutes(5);
         SetState(MarketTravelState.StoppingFollowup, "Follow-up stopped; waiting for submitted travel to settle");

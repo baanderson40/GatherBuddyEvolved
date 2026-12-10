@@ -21,6 +21,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     private readonly Dictionary<uint, ulong> _marketboardSpendByItem = new();
     private readonly HashSet<(uint ItemId, bool IsHq)> _marketboardFinishedTargets = new();
     private readonly HashSet<(uint ItemId, bool IsHq, string World)> _marketboardSkippedWorlds = new();
+    private readonly HashSet<string> _marketboardCongestedWorlds = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<uint> _marketboardFreshItems = new();
     private MarketboardPurchaseProposal? _marketboardProposal;
     private MarketTravelDestination? _marketboardDestination;
@@ -249,6 +250,13 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
 
         if (_marketboardAttemptActive)
         {
+            var travel = GatherBuddy.MarketboardTravel;
+            if (travel?.Coordinator.BlocksAutomation == true)
+            {
+                _marketboardStatus = travel.Coordinator.Status;
+                return travel.Coordinator.State == MarketTravelState.Failed
+                    ? MarketboardAcquisitionProgress.Failed : MarketboardAcquisitionProgress.Travelling;
+            }
             var window = GatherBuddy.VulcanWindow;
             if (window?.TryTakeOwnedMarketboardPurchase(_marketboardOperationId, out var attempt) == true)
             {
@@ -259,7 +267,21 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                     return MarketboardAcquisitionProgress.Failed;
                 }
 
-                if (attempt.Purchased)
+                if (attempt.CongestedWorldId != 0)
+                {
+                    if (attempt.Purchased || attempt.Quantity != 0 || attempt.TotalGil != 0
+                        || _marketboardDestination is not { } congested || congested.WorldId != attempt.CongestedWorldId)
+                    {
+                        _marketboardStatus = "Market Board congestion did not match the active unsubmitted purchase.";
+                        return MarketboardAcquisitionProgress.Failed;
+                    }
+
+                    _marketboardCongestedWorlds.Add(congested.WorldName);
+                    _marketboardFreshItems.Remove(_marketboardActiveItemId);
+                    GatherBuddy.MarketboardTravel?.ReleaseCraftingPurchaseOwner(input.SessionId, stopTravel: false);
+                    _marketboardStatus = attempt.Reason;
+                }
+                else if (attempt.Purchased)
                 {
                     _marketboardSpendByItem[_marketboardActiveItemId] = checked(
                         _marketboardSpendByItem.GetValueOrDefault(_marketboardActiveItemId) + attempt.TotalGil);
@@ -290,26 +312,23 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                     }
                 }
 
-                _marketboardSettledDestination = _marketboardDestination;
+                _marketboardSettledDestination = attempt.CongestedWorldId == 0 ? _marketboardDestination : null;
                 _marketboardDestination = null;
                 _marketboardPlannedOffer = null;
                 _marketboardProposal = null;
                 _marketboardStatus += " Replanning from current inventory.";
                 return MarketboardAcquisitionProgress.NeedsReconciliation;
             }
-            else if (GatherBuddy.MarketboardTravel?.Coordinator.State == MarketTravelState.Failed)
+            else if (travel?.Coordinator.State == MarketTravelState.Failed)
             {
-                _marketboardStatus = "Market Board travel failed: " + GatherBuddy.MarketboardTravel.Coordinator.Status;
+                _marketboardStatus = travel.Coordinator.Status;
                 return MarketboardAcquisitionProgress.Failed;
             }
             else
             {
-                _marketboardStatus = window?.OwnedMarketboardPurchaseStatus(_marketboardOperationId)
-                    ?? GatherBuddy.MarketboardTravel?.PurchaseReviewStatus
+                _marketboardStatus = window?.OwnedMarketboardPurchaseStatus(_marketboardOperationId) ?? travel?.PurchaseReviewStatus
                     ?? "Waiting for the authorized Market Board purchase.";
-                return GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true
-                    ? MarketboardAcquisitionProgress.Travelling
-                    : MarketboardAcquisitionProgress.Purchasing;
+                return MarketboardAcquisitionProgress.Purchasing;
             }
         }
 
@@ -462,7 +481,8 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                     localReplacementWorld = key.World;
             }
 
-            offers.RemoveAll(listing => _marketboardSkippedWorlds.Contains((material.ItemId, isHq, listing.WorldName.ToUpperInvariant())));
+            offers.RemoveAll(listing => _marketboardCongestedWorlds.Contains(listing.WorldName)
+                || _marketboardSkippedWorlds.Contains((material.ItemId, isHq, listing.WorldName.ToUpperInvariant())));
             var gil = GetCurrentGil();
             var remainingCap = _marketboardSettings.GilCapPerShortage is { } cap
                 ? cap > _marketboardSpendByItem.GetValueOrDefault(material.ItemId)

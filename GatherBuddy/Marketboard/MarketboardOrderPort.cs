@@ -147,7 +147,7 @@ internal sealed class MarketboardOrderPort : IMarketboardOrderPort
         var coordinator = travel.Coordinator;
         if (cancel) travel.StopStandalonePurchaseFollowup(id);
         _travelStopped |= coordinator.State == MarketTravelState.StoppingFollowup;
-        if (coordinator.State == MarketTravelState.Failed)
+        if (coordinator.State == MarketTravelState.Failed && coordinator.SettledCongestedWorldId == 0)
             return new(MarketboardOrderPhase.Travelling, coordinator.Status, TravelFailed: true);
         if (coordinator.BlocksAutomation)
             return new(MarketboardOrderPhase.Travelling, coordinator.Status);
@@ -159,6 +159,8 @@ internal sealed class MarketboardOrderPort : IMarketboardOrderPort
         if (_travelStopped)
             return new(MarketboardOrderPhase.Cancelling, coordinator.Status,
                 new(_attemptId, false, true, 0, 0, 0, "Travel stopped before purchase."));
+        if (coordinator.State == MarketTravelState.Failed)
+            return new(MarketboardOrderPhase.Travelling, coordinator.Status, TravelFailed: true);
 
         var capture = window.OwnedMarketboardPurchaseStatus(_attemptId);
         return capture != null

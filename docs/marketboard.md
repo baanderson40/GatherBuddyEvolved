@@ -107,6 +107,15 @@ work to continue; it releases only after original-character idle/readiness settl
 Wrong-character, missing-IPC, or conflicting-automation cases remain gated. Stop
 settlement has a 5-minute observation deadline; timeouts never abort Lifestream.
 
+World visit congestion is detected by `LogMessage` ID `9427`, independent of client
+language. During a GatherBuddy-owned visit, GatherBuddy lets Lifestream close the
+world-selection dialog, then sends one `Lifestream.Abort` if the visit is still busy on the origin
+world. A new visit waits for Lifestream idle and stable original-character readiness.
+Standalone orders and Vulcan acquisition exclude that destination for the rest of
+the order or acquisition run and replan within the original scope and remaining
+budget. Exact-world requests and required home-world returns do not substitute a
+different world. An uncertain or unsettled abort requires manual recovery.
+
 The framework updates travel before other automation. Shared start guards cover
 gather/fishing, queue starts/resumes, direct crafts, vendor navigation/purchases,
 vendor lists, transient vendor ownership, and collectables. The shared AR

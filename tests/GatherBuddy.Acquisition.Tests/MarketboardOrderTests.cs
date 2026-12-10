@@ -123,6 +123,78 @@ public sealed class MarketboardOrderTests
     }
 
     [Fact]
+    public void ReplansWithinScopeOnlyAfterSettledCongestionAndUsesRemainingBudget()
+    {
+        var first = Offer(1, 50, 9, world: Home.Name);
+        var congested = Offer(2, 49, 10);
+        var fallback = Offer(3, 49, 11, world: SameDc.Name);
+        var port = new Port(first, congested, fallback, Offer(4, 99, 1, world: OtherRegion.Name)) { World = Home.Name };
+        var order = Start(port, "dc", maximumGil: 1100);
+        Assert.Equal(Home.Name, Assert.Single(port.Started).WorldName);
+        port.Settle(first);
+        Tick(order, 4);
+        Assert.Equal(OtherDc.Name, port.Started[1].WorldName);
+        port.Travelling = true;
+        Tick(order, 3); // No terminal attempt while the visit is still draining.
+        Assert.Equal(2, port.Started.Count);
+        port.Travelling = false;
+        port.World = Home.Name;
+        port.Attempt = CongestedAttempt();
+        Tick(order, 2);
+
+        Assert.Equal(3, port.Started.Count);
+        Assert.Equal(SameDc.Name, port.Started[2].WorldName);
+        Assert.Equal(628ul, port.Started[2].PurchaseAuthorization!.GilCap);
+        Assert.Equal(50u, order.View.ConfirmedQuantity);
+        Assert.Equal(472ul, order.View.ConfirmedGil);
+    }
+
+    [Fact]
+    public void ExactWorldStopsWithCongestionWithoutWideningTheScope()
+    {
+        var port = new Port(Offer(1, 99, 10), Offer(2, 99, 10, world: Home.Name));
+        var order = Start(port, "Lamia");
+        port.Attempt = CongestedAttempt();
+        Tick(order, 2);
+        Assert.Equal("WorldCongested", order.View.ReasonCode);
+        Assert.Equal(MarketboardOrderOutcome.Failed, order.View.Outcome);
+        Assert.Equal(OtherDc.Name, Assert.Single(port.Started).WorldName);
+    }
+
+    [Fact]
+    public void CancellationDuringCongestionDoesNotStartAnotherVisit()
+    {
+        var port = new Port(Offer(1, 99, 10), Offer(2, 99, 11, world: Home.Name));
+        var order = Start(port, "dc");
+        order.Cancel();
+        Tick(order, 1);
+        Assert.True(port.CancellationObserved);
+        Assert.Null(order.View.Outcome);
+        port.Attempt = CongestedAttempt();
+        Tick(order, 2);
+        Assert.Equal(MarketboardOrderOutcome.Cancelled, order.View.Outcome);
+        Assert.Single(port.Started);
+    }
+
+    [Fact]
+    public void CongestionCannotDiscardAPurchaseAlreadyAwaitingSettlement()
+    {
+        var port = new Port(Offer(1, 99, 10), Offer(2, 99, 11, world: Home.Name));
+        var order = Start(port, "dc");
+        Assert.True(Assert.Single(port.Started).PurchaseAuthorization!.CanSubmit!());
+        port.Attempt = CongestedAttempt();
+        Tick(order, 2);
+        Assert.Equal(MarketboardOrderOutcome.Uncertain, order.View.Outcome);
+        Assert.Single(port.Started);
+    }
+
+    private static MarketboardPurchaseAttempt CongestedAttempt()
+        => new(Guid.NewGuid(), false, true, 0, 0, 0, $"{OtherDc.Name} is congested.")
+        {
+            CongestedWorldId = OtherDc.Id,
+        };
+
+    [Fact]
     public void CheaperListingSpendWinsEvenWithAnotherBoardTrip()
     {
         var port = new Port(Offer(1, 99, 10, world: Home.Name), Offer(2, 99, 9));
@@ -382,7 +454,7 @@ public sealed class MarketboardOrderTests
         public bool CancellationObserved;
         public int CleanupCalls;
         private bool _boardOpen;
-        private string _world = OtherDc.Name;
+        public string World { get; set; } = OtherDc.Name;
 
         public bool TryPrepare(Guid id, MarketboardOrderRequest request, out MarketboardOrderContext? context, out string code, out string reason)
         {
@@ -398,12 +470,12 @@ public sealed class MarketboardOrderTests
                 new MarketTargetStatus(target, new MarketItemData { ItemId = Item.ItemId, Listings = offers.ToList() },
                     DateTimeOffset.UtcNow, Pending: false, target.Name == FailedTarget ? "Network failure" : null, Stale: false)).ToArray();
 
-        public MarketboardOrderPosition Observe() => new(_world, _boardOpen, 50_000);
+        public MarketboardOrderPosition Observe() => new(World, _boardOpen, 50_000);
 
         public bool TryStartStack(Guid id, MarketTravelDestination destination, out string reason)
         {
             Started.Add(destination);
-            _world = destination.WorldName;
+            World = destination.WorldName;
             _boardOpen = true;
             reason = string.Empty;
             return true;

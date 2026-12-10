@@ -226,10 +226,30 @@ internal sealed class MarketboardOrder
         }
 
         _plannedStack = null;
-        Interlocked.And(ref _submissionGate, ~SubmissionAdmitted);
+        var submissionAdmitted = (Interlocked.And(ref _submissionGate, ~SubmissionAdmitted) & SubmissionAdmitted) != 0;
         if (!attempt.Certain)
         {
             Stop(MarketboardOrderOutcome.Uncertain, "UncertainPurchase", attempt.Reason);
+            return;
+        }
+
+        if (attempt.CongestedWorldId != 0)
+        {
+            var scopeWorlds = _context!.Scope.Worlds;
+            if (submissionAdmitted || attempt.Purchased || attempt.Quantity != 0 || attempt.TotalGil != 0
+                || !scopeWorlds.Any(world => world.Id == attempt.CongestedWorldId
+                    && string.Equals(world.Name, next.WorldName, StringComparison.OrdinalIgnoreCase)))
+            {
+                Stop(MarketboardOrderOutcome.Uncertain, "InvalidSettlement", "Congestion did not match the active unsubmitted purchase.");
+                return;
+            }
+
+            _skippedWorlds.Add(next.WorldName);
+            _lastBoardWorld = null; // No board was reached on this visit.
+            if (!CancelRequested && scopeWorlds.All(world => _skippedWorlds.Contains(world.Name)))
+                Stop(FailureOutcome(), "WorldCongested", attempt.Reason);
+            else
+                Publish(MarketboardOrderPhase.Planning, attempt.Reason);
             return;
         }
 
