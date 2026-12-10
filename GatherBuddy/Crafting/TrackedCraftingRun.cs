@@ -12,6 +12,7 @@ internal sealed class TrackedCraftingRun(Guid id)
 {
     private CraftingRunStatus _status = new(id, "Queued", "Queued", null, 1, 1, 0, 0, 0, 0, null);
     private int _cancelRequested;
+    private volatile bool _hasStarted;
     private long _confirmedCrafts;
     private long _skippedCrafts;
     private int _batchesCompleted;
@@ -22,6 +23,8 @@ internal sealed class TrackedCraftingRun(Guid id)
     public CraftingRunStatus Status => Volatile.Read(ref _status);
     public bool CancelRequested => Volatile.Read(ref _cancelRequested) != 0;
     public bool IsTerminal => Status.AccountingCertain.HasValue;
+    internal bool HasStarted => _hasStarted;
+    internal void MarkStarted() => _hasStarted = true;
     public void RequestCancel() => Volatile.Write(ref _cancelRequested, 1);
 
     public void Observe(CraftingQueueProgress? progress, int batchCount, string state, string phase, string? message)

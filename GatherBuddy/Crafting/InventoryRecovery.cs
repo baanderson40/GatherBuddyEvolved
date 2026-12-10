@@ -7,6 +7,31 @@ namespace GatherBuddy.Crafting;
 
 public enum PlayerInventoryAvailability { Ready, Transitioning, Unavailable }
 public enum InventoryRecoveryResult { Waiting, Ready, TimedOut, Cancelled }
+internal enum FolderInventoryCheck { Verified, Unreadable, Missing }
+
+internal sealed class QueuedCraftInventoryPoll(ulong characterId)
+{
+    internal const int IntervalMs = 1000;
+    private long? _nextPoll;
+    private bool _finished;
+
+    internal bool IsOwner(ulong currentCharacterId) => characterId != 0 && currentCharacterId == characterId;
+
+    internal bool TryClaim(long now, ulong currentCharacterId, bool cancelled, Func<bool> canStart)
+    {
+        _finished |= cancelled;
+        if (_finished || !IsOwner(currentCharacterId) || now < _nextPoll) return false;
+        _nextPoll = now + IntervalMs;
+        return _finished = canStart();
+    }
+}
+
+internal static class FolderHandoffRetry
+{
+    internal static bool IsDue(long now, long? retryAt) => retryAt is { } retry && now >= retry;
+
+    internal static bool CanCheck(long now, bool blocked, long? retryAt) => !blocked || IsDue(now, retryAt);
+}
 
 /// <summary>Only observed non-transition recovery time consumes the timeout. No native side effects.</summary>
 public sealed class InventoryRecovery

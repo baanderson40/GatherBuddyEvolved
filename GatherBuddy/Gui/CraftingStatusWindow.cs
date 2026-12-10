@@ -54,7 +54,7 @@ public class CraftingStatusWindow : M3PanelWindow
     {
         _queueProcessor = processor;
         ResetRemainingEstimateCache();
-        if (processor == null && !CraftingGatherBridge.HasFolderRun)
+        if (!HasActiveQueue)
         {
             IsOpen = false;
             _pendingCollapseState = null;
@@ -66,7 +66,7 @@ public class CraftingStatusWindow : M3PanelWindow
     }
 
     public bool HasActiveQueue
-        => _queueProcessor != null || CraftingGatherBridge.HasFolderRun;
+        => _queueProcessor != null || CraftingGatherBridge.HasFolderRun || CraftingGatherBridge.HasPendingCraftingStart;
 
     public void OpenOrRestore()
     {
@@ -115,6 +115,14 @@ public class CraftingStatusWindow : M3PanelWindow
 
     protected override void DrawContents()
     {
+        if (CraftingGatherBridge.PendingCraftingStartMessage is { } pending)
+        {
+            ReportFocus();
+            M3Text.Draw(pending, M3TextStyle.Body, true);
+            if (M3Widgets.Button("##cancel_pending_craft", "Cancel queued craft", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
+                CraftingGatherBridge.StopQueue();
+            return;
+        }
         if (CraftingGatherBridge.FolderHeader is { } folderHeader)
         {
             M3Text.Draw(folderHeader, M3TextStyle.Body, true);
@@ -128,9 +136,12 @@ public class CraftingStatusWindow : M3PanelWindow
         {
             ReportFocus();
             M3Text.Draw(reason, M3TextStyle.Warning, true);
-            if (M3Widgets.Button("##resume_folder", "Resume", M3ButtonStyle.Filled, FontAwesomeIcon.Play))
-                CraftingGatherBridge.ResumeFolder();
-            ImGui.SameLine(0, M3.Space1);
+            if (!CraftingGatherBridge.FolderRetryPending)
+            {
+                if (M3Widgets.Button("##resume_folder", "Resume", M3ButtonStyle.Filled, FontAwesomeIcon.Play))
+                    CraftingGatherBridge.ResumeFolder();
+                ImGui.SameLine(0, M3.Space1);
+            }
             if (M3Widgets.Button("##stop_folder", CraftingGatherBridge.IsRepeatingList ? "Stop repeats" : "Stop folder",
                     M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
                 CraftingGatherBridge.StopQueue();

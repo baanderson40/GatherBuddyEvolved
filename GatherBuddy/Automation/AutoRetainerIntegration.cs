@@ -100,33 +100,35 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
             Require(Dalamud.PluginInterface.GetIpcSubscriber<ulong, bool?>(Prefix + "AreAnyEnabledVesselsReady"));
     }
 
-    public bool CanStartAutomation()
+    public bool CanStartAutomation(bool reportError = true)
     {
-        if (!Coordinator.PausedOwnerCanResume)
-        { Communicator.PrintError($"This Vulcan queue belongs to its original character. {Coordinator.Status}"); return false; }
-        if (Completion.Pending || Completion.State == AutoRetainerCompletionState.Submitted)
-        { Communicator.PrintError("Completion AutoRetainer handoff pending. Turn off Enable AutoRetainer Multi-mode when finished to cancel it before starting new work."); return false; }
-        if (!Marketboard.MarketboardTravelIntegration.CanStartAutomation()) return false;
-        if (Withdrawal.Owner.HasValue)
-        { Communicator.PrintError($"Wait for Vulcan retainer cleanup. {Withdrawal.Status}"); return false; }
-        if (Coordinator.YieldRequested)
+        bool Reject(string reason)
         {
-            Communicator.PrintError(Coordinator.IsStopping
-                ? $"Stopping AutoRetainer; wait for cleanup and original-character return. {Coordinator.Status}"
-                : "Finish/recover the AutoRetainer handoff before starting automation.");
+            if (reportError) Communicator.PrintError(reason);
             return false;
         }
+
+        if (!Coordinator.PausedOwnerCanResume)
+            return Reject($"This Vulcan queue belongs to its original character. {Coordinator.Status}");
+        if (Completion.Pending || Completion.State == AutoRetainerCompletionState.Submitted)
+            return Reject("Completion AutoRetainer handoff pending. Turn off Enable AutoRetainer Multi-mode when finished to cancel it before starting new work.");
+        if (!Marketboard.MarketboardTravelIntegration.CanStartAutomation(reportError)) return false;
+        if (Withdrawal.Owner.HasValue)
+            return Reject($"Wait for Vulcan retainer cleanup. {Withdrawal.Status}");
+        if (Coordinator.YieldRequested)
+            return Reject(Coordinator.IsStopping
+                ? $"Stopping AutoRetainer; wait for cleanup and original-character return. {Coordinator.Status}"
+                : "Finish/recover the AutoRetainer handoff before starting automation.");
         if (!IPCSubscriber.IsReady("AutoRetainer")) return true;
         try
         {
             if (!MultiModeEnabled && !Busy) return true;
-            Communicator.PrintError("AutoRetainer/travel is active. Wait or stop it before starting automation.");
-            return false;
+            return Reject("AutoRetainer/travel is active. Wait or stop it before starting automation.");
         }
         catch (Exception)
         {
             if (CompletionEnabled || Completion.SubmissionAttempted)
-            { Communicator.PrintError("Cannot verify AutoRetainer mode/tasks after completion handoff. Restore its IPC and stop AR before starting new work."); return false; }
+                return Reject("Cannot verify AutoRetainer mode/tasks after completion handoff. Restore its IPC and stop AR before starting new work.");
             return true; // Preserve legacy behavior when terminal handoff was not requested.
         }
     }

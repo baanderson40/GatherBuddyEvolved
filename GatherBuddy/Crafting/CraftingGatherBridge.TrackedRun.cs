@@ -24,10 +24,20 @@ public static partial class CraftingGatherBridge
     private static bool StartTrackedRun(TrackedCraftingRun run, Func<bool> start)
     {
         var character = Dalamud.PlayerState.ContentId;
-        if (character == 0 || _trackedCraftingRun != null || _queueProcessor != null || _folderRun != null
-            || _waitingForGatherComplete || _recipeIdToCraft != 0 || CraftingGameInterop.HasPendingHomeTravel
-            || !start()) return false;
+        if (character == 0 || run.CancelRequested || _trackedCraftingRun != null || HasPendingCraftingStart || _queueProcessor != null || _folderRun != null
+            || _waitingForGatherComplete || _recipeIdToCraft != 0 || CraftingGameInterop.HasPendingHomeTravel)
+            return false;
         _trackedCraftingRun = run;
+        var accepted = false;
+        try
+        {
+            accepted = start();
+        }
+        finally
+        {
+            if (!accepted) _trackedCraftingRun = null;
+        }
+        if (!accepted) return false;
         _trackedCharacter = character;
         _trackedQueueCleared = false;
         _trackedStopCertain = true;
@@ -49,6 +59,14 @@ public static partial class CraftingGatherBridge
                     _nextTrackedObservation = now.AddMilliseconds(250);
                     ObserveTrackedRun(run);
                 }
+                return;
+            }
+            if (!run.HasStarted && _queueProcessor == null)
+            {
+                _pendingCraftingStart = null;
+                _folderRun = null;
+                GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
+                FinishTrackedCraftingRun("Cancelled", "Cancelled before crafting began.");
                 return;
             }
             var batchCount = _folderRun?.Count ?? run.Status.BatchCount;
@@ -101,6 +119,12 @@ public static partial class CraftingGatherBridge
     private static void ObserveTrackedRun(TrackedCraftingRun run)
     {
         var queue = _queueProcessor;
+        if (!run.HasStarted)
+        {
+            run.Observe(null, _folderRun?.Count ?? 1, "Queued", "WaitingForInventory",
+                PendingCraftingStartMessage ?? _folderRun?.BlockedReason);
+            return;
+        }
         var waiting = queue?.Paused == true || _folderRun?.BlockedReason != null
             || queue?.CurrentState is CraftingQueueProcessor.QueueState.AcquisitionFailed or CraftingQueueProcessor.QueueState.BlockedByMaterials;
         var reason = _folderRun?.BlockedReason;
@@ -113,7 +137,7 @@ public static partial class CraftingGatherBridge
             return;
         }
         run.Observe(queue?.Progress, _folderRun?.Count ?? 1, waiting ? "Paused" : "Running",
-            queue?.CurrentState.ToString() ?? "BetweenBatches", reason);
+            _folderRun?.WaitingForInventory == true ? "WaitingForInventory" : queue?.CurrentState.ToString() ?? "BetweenBatches", reason);
     }
 
     private static void FinishTrackedCraftingRun(string state, string message, bool certain = true)

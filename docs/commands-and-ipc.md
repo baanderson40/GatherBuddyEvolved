@@ -135,6 +135,10 @@ the call. Use `IsAutoGatherEnabled` to read the current state separately.
 
 Start states are `Queued`, `Starting`, `Started`, and `Rejected`. `GetStartStatus` tracks admission only; pass the same saved-list operation ID to `CraftingRun` to track completion. One run ID covers all repeats. A paused run is still active.
 
+An accepted command or IPC start remains `Queued` with a wait message while the original character's inventory is unreadable. Vulcan checks once per second and plans from current inventory when ready. Cancel during the wait with `/vulcan cancel` for command starts or `CraftingRun.Cancel` for IPC starts. A folder or repeat also waits at handoff when inventory is unreadable; a confirmed missing reservation requires restoring the deliverable and resuming.
+
+The synchronous `Vulcan.StartList` returns a retryable error when player inventory is unreadable. It does not enqueue a deferred start.
+
 The `status` and `result` objects contain `operationId`, `state`, and `phase` (`string`), `message` (`string` or `null`), `batch`, `batchCount`, `completedBatches`, and `currentBatchRemaining` (`int`), `confirmedCrafts` and `explicitSkips` (`long`), and `accountingCertain` (`bool` or `null`). Craft counts include precrafts and count confirmed synthesis operations, not output units. `accountingCertain` is `null` until terminal; `false` indicates that in-flight work or cleanup could not be fully verified. Terminal states are `Completed`, `Cancelled`, and `Rejected`.
 
 ### Crafting material gather lists

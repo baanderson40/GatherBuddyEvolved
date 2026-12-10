@@ -92,10 +92,10 @@ public static partial class CraftingGatherBridge
         && queue.CurrentState is not (CraftingQueueProcessor.QueueState.Idle or CraftingQueueProcessor.QueueState.Complete or CraftingQueueProcessor.QueueState.Cancelled)
         ? $"Vulcan:{_activeExecutionPlan?.AcquisitionRunId}" : null;
     public static bool IsAcquiringMaterials => _isQueueMode && _queueProcessor?.IsAcquiringMaterials == true;
-    public static bool HasActiveCraftingLogQueue => _isQueueMode && _queueProcessor != null
+    public static bool HasActiveCraftingLogQueue => HasPendingCraftingStart || _isQueueMode && _queueProcessor != null
         && _queueProcessor.CurrentState is not (CraftingQueueProcessor.QueueState.Idle or CraftingQueueProcessor.QueueState.Complete or CraftingQueueProcessor.QueueState.Cancelled);
     internal static bool LocksGatherWindowActions => HasActiveCraftingLogQueue || _recipeIdToCraft != 0 || HasFolderRun;
-    public static bool HasAcquisitionOwnership => IsAcquiringMaterials || (_activeExecutionPlan?.PurchasePolicy.Enabled == true
+    public static bool HasAcquisitionOwnership => HasPendingCraftingStart || FolderRetryPending || IsAcquiringMaterials || (_activeExecutionPlan?.PurchasePolicy.Enabled == true
          && _queueProcessor?.CurrentState is CraftingQueueProcessor.QueueState.NavigatingToRetainerBell
             or CraftingQueueProcessor.QueueState.WithdrawingFromRetainer or CraftingQueueProcessor.QueueState.WaitingForRetainerTravel);
     public static bool IsAcquiringMaterialsFor(Guid session)
@@ -103,7 +103,7 @@ public static partial class CraftingGatherBridge
 
     /// <summary> True while a crafting list (queue mode) is running, paused or finishing up. </summary>
     public static bool IsQueueActive
-        => _isQueueMode && _queueProcessor != null;
+        => HasPendingCraftingStart || _isQueueMode && _queueProcessor != null;
 
     /// <summary> The processor of the crafting list that is currently running, or null. </summary>
     public static CraftingQueueProcessor? ActiveQueueProcessor
@@ -461,8 +461,10 @@ public static partial class CraftingGatherBridge
     public static void Update()
     {
         if (TrackedCancellationPending) return;
-        if (_queueProcessor == null && _folderRun?.RetryAt is { } retryAt && DateTime.UtcNow >= retryAt)
+        UpdatePendingCraftingStart();
+        if (_queueProcessor == null && FolderHandoffRetry.IsDue(Environment.TickCount64, _folderRun?.RetryAt))
             TryStartFolderList();
+        if (TrackedCancellationPending) return;
         if (!_isQueueMode && _waitingForGatherComplete && !_waitingForJobSwitch
             && !GatherBuddy.AutoGather.Enabled && _singleHomeTravel != null && IsGatheringComplete())
             OnGatherComplete();
@@ -482,7 +484,9 @@ public static partial class CraftingGatherBridge
              && !_waitingForCollectables
              && !_waitingForCollectablesHomeReturn)
             {
-                if (_folderRun is { } folder && (folder.BlockedReason != null || !CheckFolderHandoff(folder)))
+                if (_folderRun is { } folder && (!FolderHandoffRetry.CanCheck(Environment.TickCount64,
+                        folder.BlockedReason != null, folder.RetryAt)
+                    || !CheckFolderHandoff(folder)))
                     return;
                 var completion = _queueProcessor.SuccessfulCompletionTicket;
                 GatherBuddy.Log.Information("[CraftingGatherBridge] All completion tasks done, cleaning up");
@@ -561,10 +565,11 @@ public static partial class CraftingGatherBridge
             || GatherBuddy.Config.AutoGatherConfig.EnableAutoRetainerWhenFinished)
         {
             var list = new CraftingListDefinition { ID = -1, Name = "Quick Gather + Craft", Recipes = [new(recipeId, 1)] };
-            StartQueueCraftAndGather(CraftingExecutionPlan.Create(list));
+            QueueCraftingList(list);
             return;
         }
-        if (HasFolderRun || IsGatherOnlySessionActive || GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || _activeExecutionPlan != null
+        if (HasFolderRun || HasPendingCraftingStart || IsGatherOnlySessionActive
+            || GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || _activeExecutionPlan != null
             || GatherBuddy.VendorPurchaseManager.IsRunning || GatherBuddy.VendorBuyListManager.IsBusy
             || GatherBuddy.VendorNavigator.IsActive || GatherBuddy.AutoGather.Enabled || GatherBuddy.CollectableManager.IsRunning)
         {
@@ -579,16 +584,21 @@ public static partial class CraftingGatherBridge
         CreateGatherListForMissingIngredients(missing);
     }
 
+    private static bool CanStartCraftingQueue(bool ignorePendingStart = false, bool reportError = true)
+        => !TrackedCancellationPending && (ignorePendingStart || !HasPendingCraftingStart)
+            && _queueProcessor == null && _activeExecutionPlan == null && !_waitingForGatherComplete && _recipeIdToCraft == 0
+            && !CraftingGameInterop.HasPendingHomeTravel
+            && GatherBuddy.AutoRetainerIntegration?.CanStartAutomation(reportError) != false
+            && GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation != true
+            && !RetainerBellNavigator.HasOutstanding
+            && GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue != true
+            && !IsGatherOnlySessionActive && !GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue
+            && !GatherBuddy.VendorPurchaseManager.IsRunning && !GatherBuddy.VendorBuyListManager.IsBusy
+            && !GatherBuddy.VendorNavigator.IsActive && !GatherBuddy.AutoGather.Enabled && !GatherBuddy.CollectableManager.IsRunning;
+
     public static bool StartQueueCraftAndGather(CraftingExecutionPlan executionPlan, CraftingListConsumableSettings? listConsumables = null, int? ephemeralListId = null)
     {
-        if (TrackedCancellationPending || GatherBuddy.AutoRetainerIntegration?.CanStartAutomation() == false
-            || GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true
-            || RetainerBellNavigator.HasOutstanding
-            || GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true) return false;
-        if (_folderRun is { } folder && !ReferenceEquals(folder.Inventory, executionPlan.FolderInventory)) return false;
-        if (IsGatherOnlySessionActive || GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || _activeExecutionPlan != null
-            || GatherBuddy.VendorPurchaseManager.IsRunning || GatherBuddy.VendorBuyListManager.IsBusy
-            || GatherBuddy.VendorNavigator.IsActive || GatherBuddy.AutoGather.Enabled || GatherBuddy.CollectableManager.IsRunning)
+        if (!CanStartCraftingQueue() || _folderRun is { } folder && !ReferenceEquals(folder.Inventory, executionPlan.FolderInventory))
         {
             Communicator.PrintError("[GatherBuddyReborn] Stop existing crafting, gathering, shopping, or collectable automation before starting Gather + Craft.");
             return false;
@@ -617,6 +627,7 @@ public static partial class CraftingGatherBridge
         }
 
         GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(_queueProcessor);
+        _trackedCraftingRun?.MarkStarted();
         return true;
     }
 
@@ -640,8 +651,7 @@ public static partial class CraftingGatherBridge
             CraftSettings = GatherBuddy.RecipeBrowserSettings.Get(recipeId)?.Clone(),
         });
 
-        StartQueueCraftAndGather(CraftingExecutionPlan.Create(list, inventoryOnly: true));
-        return true;
+        return QueueCraftingList(list, inventoryOnly: true);
     }
 
     public static void CreateGatherListForMissingIngredients(Dictionary<uint, int> missing)
@@ -1230,6 +1240,12 @@ public static partial class CraftingGatherBridge
 
     internal static void StopQueueImmediately()
     {
+        if (HasPendingCraftingStart)
+        {
+            _pendingCraftingStart = null;
+            GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
+            return;
+        }
         if (_folderRun != null) GatherBuddy.CraftingMaterialsWindow?.ReleaseFolderList();
         _folderRun = null;
         ClearQueue();

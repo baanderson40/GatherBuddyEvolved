@@ -14,6 +14,7 @@ internal sealed class CraftingListIpcOperations : IDisposable
     private readonly Dictionary<Guid, StartOperation> _operations = [];
     private readonly Queue<Guid> _order = [];
     private StartOperation? _lastCommand;
+    private ulong _characterId;
     private bool _disposed;
 
     private sealed class StartOperation(int? listId, uint? recipeId = null, int quantity = 1)
@@ -23,6 +24,8 @@ internal sealed class CraftingListIpcOperations : IDisposable
         public int? ListId { get; } = listId;
         public uint? RecipeId { get; } = recipeId;
         public int Quantity { get; } = quantity;
+        public ulong CharacterId { get; set; }
+        public bool Admitted { get; set; }
         public string State { get; set; } = "Queued";
         public string? Message { get; set; }
     }
@@ -61,13 +64,14 @@ internal sealed class CraftingListIpcOperations : IDisposable
             }
 
             Prune();
-            if (_operations.Values.Any(candidate => candidate.State == "Queued") || _operations.Count >= MaximumHistory)
+            if (_operations.Values.Any(candidate => candidate.State is "Queued" or "Starting") || _operations.Count >= MaximumHistory)
             {
                 code = "Busy";
                 reason = "A crafting start request is already queued or run history is full.";
                 return false;
             }
 
+            operation.CharacterId = _characterId;
             _operations.Add(operation.Id, operation);
             _order.Enqueue(operation.Id);
             if (fromCommand) _lastCommand = operation;
@@ -131,7 +135,7 @@ internal sealed class CraftingListIpcOperations : IDisposable
                 operationId = operation.Id,
                 listId = operation.ListId,
                 state = operation.State,
-                message = operation.Message,
+                message = operation.State == "Queued" ? operation.Run.Status.Message : operation.Message,
             }, JsonOptions);
         }
     }
@@ -142,8 +146,28 @@ internal sealed class CraftingListIpcOperations : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
+            _characterId = Dalamud.PlayerState.ContentId;
             operation = _operations.Values.FirstOrDefault(candidate => candidate.State == "Queued");
             if (operation == null) return;
+            if (operation.Admitted)
+            {
+                if (operation.Run.HasStarted)
+                {
+                    operation.State = "Started";
+                    operation.Message = "Gather + Craft started using the saved list's settings.";
+                }
+                else if (operation.Run.IsTerminal)
+                {
+                    operation.State = "Rejected";
+                    operation.Message = operation.Run.Status.Message;
+                }
+                return;
+            }
+            if (!operation.Run.CancelRequested && operation.CharacterId != 0 && operation.CharacterId != _characterId)
+            {
+                operation.Run.Observe(null, 1, "Queued", "WaitingForInventory", "Waiting for the character that queued this list.");
+                return;
+            }
             operation.State = "Starting";
         }
 
@@ -152,6 +176,11 @@ internal sealed class CraftingListIpcOperations : IDisposable
             if (operation.Run.CancelRequested)
             {
                 Finish(operation, "Rejected", "Cancelled before crafting began.", "Cancelled");
+                return;
+            }
+            if (operation.CharacterId == 0 || operation.CharacterId != _characterId)
+            {
+                Finish(operation, "Rejected", "The character that queued crafting is unavailable.");
                 return;
             }
             var list = operation.ListId is { } listId
@@ -172,11 +201,21 @@ internal sealed class CraftingListIpcOperations : IDisposable
 
             if (!CraftingGatherBridge.StartTrackedList(operation.Run, list))
             {
-                Finish(operation, "Rejected", "Gather + Craft could not start; another automation may be active or prerequisites are unavailable.");
+                if (operation.Run.CancelRequested)
+                    Finish(operation, "Rejected", "Cancelled before crafting began.", "Cancelled");
+                else
+                    Finish(operation, "Rejected", "Gather + Craft could not start; another automation may be active or prerequisites are unavailable.");
                 return;
             }
 
-            Finish(operation, "Started", "Gather + Craft started using the saved list's settings.");
+            lock (_gate)
+            {
+                if (_disposed) return;
+                operation.Admitted = true;
+                operation.State = operation.Run.HasStarted ? "Started" : "Queued";
+                if (operation.Run.HasStarted)
+                    operation.Message = "Gather + Craft started using the saved list's settings.";
+            }
         }
         catch (Exception ex)
         {

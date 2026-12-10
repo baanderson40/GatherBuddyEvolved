@@ -194,9 +194,9 @@ public partial class VulcanWindow
     {
         var settings = GatherBuddy.RecipeBrowserSettings.Get(recipe.RowId);
         var retainerRestock = _browserRetainerRestock && AllaganTools.Enabled;
-        var executionPlan = CreateBrowserExecutionPlan(recipe, quantity, settings, true, retainerRestock);
+        var list = CreateBrowserCraftingList(recipe, quantity, settings, true, retainerRestock);
         GatherBuddy.Log.Information($"[VulcanWindow] Browser quick synth: {recipe.ItemResult.Value.Name.ExtractText()} x{quantity}");
-        CraftingGatherBridge.StartQueueCraftAndGather(executionPlan);
+        CraftingGatherBridge.QueueCraftingList(list);
     }
 
     private static void StartBrowserCraft(Recipe recipe, int quantity)
@@ -226,13 +226,13 @@ public partial class VulcanWindow
         }
 
         var retainerRestock = _browserRetainerRestock && AllaganTools.Enabled;
-        var executionPlan = CreateBrowserExecutionPlan(recipe, quantity, craftSettings, false, retainerRestock);
+        var list = CreateBrowserCraftingList(recipe, quantity, craftSettings, false, retainerRestock);
 
         GatherBuddy.Log.Information($"[VulcanWindow] Browser craft: {recipe.ItemResult.Value.Name.ExtractText()} x{quantity}");
-        CraftingGatherBridge.StartQueueCraftAndGather(executionPlan);
+        CraftingGatherBridge.QueueCraftingList(list);
     }
 
-    private static CraftingExecutionPlan CreateBrowserExecutionPlan(Recipe recipe, int quantity, RecipeCraftSettings? craftSettings, bool nqOnly, bool retainerRestock)
+    private static CraftingListDefinition CreateBrowserCraftingList(Recipe recipe, int quantity, RecipeCraftSettings? craftSettings, bool nqOnly, bool retainerRestock)
     {
         var list = new CraftingListDefinition
         {
@@ -253,10 +253,7 @@ public partial class VulcanWindow
             },
         });
 
-        var executionPlan = CraftingExecutionPlan.Create(list);
-        GatherBuddy.Log.Debug(
-            $"[VulcanWindow] Browser execution plan for recipe {recipe.RowId}: quantity={quantity}, nqOnly={nqOnly}, queue={executionPlan.QueueView.Count}, materials={executionPlan.MaterialsView.Count}, precrafts={executionPlan.PrecraftsView.Count}, skipIfEnough={executionPlan.SkipIfEnough}, skipFinalIfEnough={executionPlan.SkipFinalIfEnough}");
-        return executionPlan;
+        return list;
     }
 
 }

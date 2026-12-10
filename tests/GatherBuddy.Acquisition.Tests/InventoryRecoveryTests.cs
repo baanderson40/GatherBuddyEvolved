@@ -8,6 +8,64 @@ public sealed class InventoryRecoveryTests
     private static TimeSpan S(double seconds) => TimeSpan.FromSeconds(seconds);
 
     [Fact]
+    public void QueuedStartWaitsWithoutPlanningAndClaimsReadinessOnlyOnce()
+    {
+        var poll = new QueuedCraftInventoryPoll(41);
+        var ready = false;
+        var checks = 0;
+        bool InventoryReady()
+        {
+            checks++;
+            return ready;
+        }
+
+        Assert.False(poll.TryClaim(0, 41, false, InventoryReady));
+        ready = true;
+        Assert.False(poll.TryClaim(999, 41, false, InventoryReady));
+        Assert.True(poll.TryClaim(1000, 41, false, InventoryReady));
+        Assert.False(poll.TryClaim(2000, 41, false, InventoryReady));
+        Assert.Equal(2, checks);
+    }
+
+    [Fact]
+    public void QueuedStartDoesNotReadInventoryForAnotherCharacterOrAfterCancellation()
+    {
+        var poll = new QueuedCraftInventoryPoll(41);
+        Assert.False(poll.TryClaim(0, 41, false, () => false));
+        Assert.False(poll.TryClaim(1000, 42, false, () => throw new InvalidOperationException()));
+        Assert.False(poll.TryClaim(2000, 0, false, () => throw new InvalidOperationException()));
+        Assert.False(poll.TryClaim(3000, 41, true, () => throw new InvalidOperationException()));
+        Assert.False(poll.TryClaim(4000, 41, false, () => throw new InvalidOperationException()));
+    }
+
+    [Fact]
+    public void CompletedBatchRechecksAfterTemporaryWaitButNotAfterConfirmedShortage()
+    {
+        Assert.True(FolderHandoffRetry.CanCheck(0, blocked: false, retryAt: null));
+        Assert.False(FolderHandoffRetry.CanCheck(999, blocked: true, retryAt: 1000));
+        Assert.True(FolderHandoffRetry.CanCheck(1000, blocked: true, retryAt: 1000));
+        Assert.False(FolderHandoffRetry.CanCheck(10000, blocked: true, retryAt: null));
+        Assert.True(FolderHandoffRetry.CanCheck(10000, blocked: false, retryAt: null));
+    }
+
+    [Fact]
+    public void FolderReservationDistinguishesUnreadableFromMissingAndVerified()
+    {
+        var inventory = new CraftingFolderInventory();
+        Assert.True(inventory.TryReserve(10, 3, 3, default, new(1, 2)));
+        inventory.ReserveCollectables(20, 4);
+
+        Assert.Equal(FolderInventoryCheck.Unreadable, inventory.CheckItem(10, null, out _));
+        Assert.Equal(FolderInventoryCheck.Unreadable, inventory.CheckCollectables(20, null, out _));
+        Assert.Equal(FolderInventoryCheck.Missing, inventory.CheckItem(10, new(3, 1), out var materialShortage));
+        Assert.Equal(new AcquisitionInventory(0, 1), materialShortage);
+        Assert.Equal(FolderInventoryCheck.Missing, inventory.CheckCollectables(20, 2, out var collectableShortage));
+        Assert.Equal(2, collectableShortage);
+        Assert.Equal(FolderInventoryCheck.Verified, inventory.CheckItem(10, new(1, 2), out _));
+        Assert.Equal(FolderInventoryCheck.Verified, inventory.CheckCollectables(20, 4, out _));
+    }
+
+    [Fact]
     public void LongApartmentLoadingDoesNotConsumeRecoveryWindow()
     {
         var wait = new InventoryRecovery(S(0));

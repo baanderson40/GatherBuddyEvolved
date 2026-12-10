@@ -14,6 +14,8 @@ public partial class CraftingQueueProcessor
     private PlayerInventoryAvailability? _lastInventoryAvailability;
     private bool _inventoryRecoveryTimedOut;
     private bool _resumeGatherAfterInventory;
+    private TimeSpan _nextFolderInventoryRecoveryPoll;
+    private bool _folderInventoryRecoveryReadable;
 
     internal static unsafe PlayerInventoryAvailability GetPlayerInventoryAvailability()
     {
@@ -23,6 +25,20 @@ public partial class CraftingQueueProcessor
             return PlayerInventoryAvailability.Transitioning;
         return Dalamud.Objects.LocalPlayer == null || InventoryManager.Instance() == null
             ? PlayerInventoryAvailability.Unavailable : PlayerInventoryAvailability.Ready;
+    }
+
+    internal static unsafe bool IsCraftPlanningInventoryReady()
+    {
+        if (GetPlayerInventoryAvailability() != PlayerInventoryAvailability.Ready) return false;
+        var manager = InventoryManager.Instance();
+        if (manager == null) return false;
+        for (var bag = InventoryType.Inventory1; bag <= InventoryType.Inventory4; bag++)
+        {
+            var container = manager->GetInventoryContainer(bag);
+            if (container == null || !container->IsLoaded || container->Size <= 0 || container->Size > 140)
+                return false;
+        }
+        return true;
     }
 
     private void WaitForInventory(QueueState continuation)
@@ -40,6 +56,8 @@ public partial class CraftingQueueProcessor
         _inventoryContinuation = continuation;
         _inventoryWaitStarted = _runClock.Elapsed;
         _lastInventoryAvailability = null;
+        _nextFolderInventoryRecoveryPoll = _inventoryWaitStarted;
+        _folderInventoryRecoveryReadable = false;
         _currentState = QueueState.WaitingForPlayerInventory;
         StateChanged?.Invoke(_currentState);
         UpdateInventoryRecovery();
@@ -56,6 +74,17 @@ public partial class CraftingQueueProcessor
     {
         if (_paused || _inventoryRecovery == null) return;
         var availability = GetPlayerInventoryAvailability();
+        if (availability == PlayerInventoryAvailability.Ready && _executionPlan?.FolderInventory is { } folder
+            && _inventoryContinuation == QueueState.WaitingForJobSwitch)
+        {
+            if (_runClock.Elapsed >= _nextFolderInventoryRecoveryPoll)
+            {
+                _nextFolderInventoryRecoveryPoll = _runClock.Elapsed + InventoryRecovery.PollInterval;
+                _folderInventoryRecoveryReadable = ValidateFolderInventory(folder, out _) != FolderInventoryCheck.Unreadable;
+            }
+            if (!_folderInventoryRecoveryReadable)
+                availability = PlayerInventoryAvailability.Unavailable;
+        }
         AcquisitionStatus = availability == PlayerInventoryAvailability.Transitioning
             ? "Waiting for zone transition; queue retained." : "Waiting for player inventory; queue retained.";
         if (_lastInventoryAvailability != availability)

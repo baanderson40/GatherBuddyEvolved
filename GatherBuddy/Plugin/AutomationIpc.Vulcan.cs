@@ -134,6 +134,8 @@ public sealed partial class AutomationIpc
         {
             return Error(blocker);
         }
+        if (!CraftingQueueProcessor.IsCraftPlanningInventoryReady())
+            return Error("Player inventory is not ready. Retry Vulcan.StartList when inventory is available.");
 
         var run = new VulcanRun(NewRunId(), list.Name, DateTime.UtcNow, list.SkipIfEnough && list.SkipFinalIfEnough);
         foreach (var final in finals)

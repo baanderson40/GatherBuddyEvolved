@@ -25,6 +25,7 @@ public static class CraftingGameInterop
         MissingIngredientsUnableToSelect,
         MissingMaterialsUnableToQuickSynth,
         FolderReservation,
+        FolderInventoryUnavailable,
     }
 
     private static string GetItemName(uint itemId)
@@ -1010,8 +1011,9 @@ public static class CraftingGameInterop
 
     private static unsafe bool ValidateFolderIngredientAssignment(CraftingFolderInventory folder)
     {
-        if (!CraftingQueueProcessor.ValidateFolderInventory(folder, out var reason))
-            return RefuseFolderCraft(reason);
+        var inventory = CraftingQueueProcessor.ValidateFolderInventory(folder, out var reason);
+        if (inventory != FolderInventoryCheck.Verified)
+            return RefuseFolderCraft(reason, inventory);
         var note = FFXIVClientStructs.FFXIV.Client.Game.UI.RecipeNote.Instance();
         if (note == null || note->RecipeList == null || note->RecipeList->SelectedRecipe == null
             || note->RecipeList->SelectedRecipe->RecipeId != _currentRecipeId || !AreIngredientsAssigned())
@@ -1039,9 +1041,11 @@ public static class CraftingGameInterop
         return true;
     }
 
-    private static bool RefuseFolderCraft(string reason)
+    private static bool RefuseFolderCraft(string reason, FolderInventoryCheck? inventory = null)
     {
-        SetPreparationFailure(CraftPreparationFailureReason.FolderReservation, 0, 0, 0, 0, reason);
+        SetPreparationFailure(inventory == FolderInventoryCheck.Unreadable
+            ? CraftPreparationFailureReason.FolderInventoryUnavailable
+            : CraftPreparationFailureReason.FolderReservation, 0, 0, 0, 0, reason);
         return false;
     }
 
@@ -1253,10 +1257,11 @@ public static class CraftingGameInterop
             var synthesizeNQOnly = qualityPolicy?.OverrideMode == CraftingQualityOverrideMode.RequireNQOnly;
             if (CraftingGatherBridge.FolderInventory is { } folder)
             {
-                var valid = CraftingQueueProcessor.ValidateFolderInventory(folder, out var reason);
+                var inventory = CraftingQueueProcessor.ValidateFolderInventory(folder, out var reason);
+                var valid = inventory == FolderInventoryCheck.Verified;
                 if (!valid || qualityPolicy == null || LimitFolderQuickSynth(folder, qualityPolicy, clampedQuantity) != clampedQuantity)
                 {
-                    RefuseFolderCraft(valid ? "Quick Synthesis can no longer start without risking reserved folder stock." : reason);
+                    RefuseFolderCraft(valid ? "Quick Synthesis can no longer start without risking reserved folder stock." : reason, inventory);
                     dialogUnit->Close(true);
                     return true;
                 }

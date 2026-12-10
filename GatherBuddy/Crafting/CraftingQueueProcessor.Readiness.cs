@@ -79,27 +79,30 @@ public partial class CraftingQueueProcessor
         return true;
     }
 
-    internal static bool ValidateFolderInventory(CraftingFolderInventory folder, out string reason)
+    internal static FolderInventoryCheck ValidateFolderInventory(CraftingFolderInventory folder, out string reason)
     {
         reason = "Waiting for inventory to verify reserved folder deliverables.";
-        if (!TryCaptureCraftInventory(folder.ItemIds, out var inventory)) return false;
-        foreach (var (id, owned) in inventory)
+        if (!IsCraftPlanningInventoryReady() || !TryCaptureCraftInventory(folder.ItemIds, out var inventory))
+            return FolderInventoryCheck.Unreadable;
+        foreach (var id in folder.ItemIds)
         {
-            var reserved = folder.Reserved(id);
-            if (owned.NQ >= reserved.NQ && owned.HQ >= reserved.HQ) continue;
-            reason = $"Reserved deliverable {FolderItemName(id)} is missing. Restore {Math.Max(0, reserved.NQ - owned.NQ)} NQ"
-                + $" and {Math.Max(0, reserved.HQ - owned.HQ)} HQ to inventory before continuing.";
-            return false;
+            var result = folder.CheckItem(id, inventory.TryGetValue(id, out var owned) ? owned : null, out var missing);
+            if (result == FolderInventoryCheck.Verified) continue;
+            if (result == FolderInventoryCheck.Missing)
+                reason = $"Reserved deliverable {FolderItemName(id)} is missing. Restore {missing.NQ} NQ"
+                    + $" and {missing.HQ} HQ to inventory before continuing.";
+            return result;
         }
-        foreach (var (id, reserved) in folder.Collectables)
+        foreach (var id in folder.Collectables.Keys)
         {
-            if (!TryCaptureCraftOutputCount(id, true, out var owned)) return false;
-            if (owned >= reserved) continue;
-            reason = $"Reserved deliverable {FolderItemName(id)} is missing. Restore {reserved - owned} collectable(s) before continuing.";
-            return false;
+            var result = folder.CheckCollectables(id, TryCaptureCraftOutputCount(id, true, out var owned) ? owned : null, out var missing);
+            if (result == FolderInventoryCheck.Verified) continue;
+            if (result == FolderInventoryCheck.Missing)
+                reason = $"Reserved deliverable {FolderItemName(id)} is missing. Restore {missing} collectable(s) before continuing.";
+            return result;
         }
         reason = string.Empty;
-        return true;
+        return FolderInventoryCheck.Verified;
     }
 
     private static string FolderItemName(uint id)
@@ -108,10 +111,13 @@ public partial class CraftingQueueProcessor
 
     private bool CheckFolderDeliverables()
     {
-        if (_executionPlan?.FolderInventory is not { } folder || ValidateFolderInventory(folder, out var reason))
-            return true;
-        Pause(reason);
-        return false;
+        if (_executionPlan?.FolderInventory is not { } folder) return true;
+        var result = ValidateFolderInventory(folder, out var reason);
+        if (result == FolderInventoryCheck.Unreadable)
+            WaitForInventory(QueueState.WaitingForJobSwitch);
+        else if (result == FolderInventoryCheck.Missing)
+            Pause(reason);
+        return result == FolderInventoryCheck.Verified;
     }
 
     internal static unsafe bool TryCaptureCraftOutputCount(uint itemId, bool collectable, out int count)

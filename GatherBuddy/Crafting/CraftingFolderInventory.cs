@@ -13,6 +13,23 @@ internal sealed class CraftingFolderInventory
 
     public AcquisitionInventory Reserved(uint itemId) => _reserved.GetValueOrDefault(itemId);
 
+    internal FolderInventoryCheck CheckItem(uint itemId, AcquisitionInventory? owned, out AcquisitionInventory missing)
+    {
+        missing = default;
+        if (owned is not { } observed) return FolderInventoryCheck.Unreadable;
+        var reserved = Reserved(itemId);
+        missing = new(Math.Max(0, reserved.NQ - observed.NQ), Math.Max(0, reserved.HQ - observed.HQ));
+        return missing == default ? FolderInventoryCheck.Verified : FolderInventoryCheck.Missing;
+    }
+
+    internal FolderInventoryCheck CheckCollectables(uint itemId, int? owned, out int missing)
+    {
+        missing = 0;
+        if (owned is not { } observed) return FolderInventoryCheck.Unreadable;
+        missing = Math.Max(0, _collectables.GetValueOrDefault(itemId) - observed);
+        return missing == 0 ? FolderInventoryCheck.Verified : FolderInventoryCheck.Missing;
+    }
+
     public AcquisitionInventory Available(uint itemId, AcquisitionInventory owned)
     {
         var reserved = Reserved(itemId);

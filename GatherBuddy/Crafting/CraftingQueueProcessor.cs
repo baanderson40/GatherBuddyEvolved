@@ -1025,6 +1025,12 @@ public partial class CraftingQueueProcessor
         }
 
         _craftHangSince = DateTime.MinValue;
+        if (failure.Reason == CraftingGameInterop.CraftPreparationFailureReason.FolderInventoryUnavailable)
+        {
+            _craftTimingAttempt = null;
+            WaitForInventory(QueueState.WaitingForJobSwitch);
+            return true;
+        }
         if (failure.Reason == CraftingGameInterop.CraftPreparationFailureReason.FolderReservation)
         {
             _currentState = QueueState.WaitingForJobSwitch;

@@ -21,7 +21,8 @@ public static partial class CraftingGatherBridge
         public CraftingFolderInventory Inventory { get; } = new();
         public int Index { get; set; }
         public string? BlockedReason { get; set; }
-        public DateTime? RetryAt { get; set; }
+        public long? RetryAt { get; set; }
+        public bool WaitingForInventory { get; set; }
     }
 
     private static SequentialRun? _folderRun;
@@ -34,6 +35,7 @@ public static partial class CraftingGatherBridge
             : $"{run.Name} · List {run.Index + 1} of {run.Count} · {run.CurrentList.Name}"
         : null;
     internal static string? FolderBlockedReason => _folderRun?.BlockedReason;
+    internal static bool FolderRetryPending => _folderRun?.RetryAt.HasValue == true;
     internal static bool CaptureFolderSubmission(uint recipeId)
         => _folderRun is { } run && Dalamud.PlayerState.ContentId == run.CharacterId
             && _queueProcessor?.CaptureFolderSubmission(recipeId) == true;
@@ -57,11 +59,11 @@ public static partial class CraftingGatherBridge
     internal static bool StartSavedList(CraftingListDefinition list)
         => list.RepeatCount > 1
             ? StartSequentialRun(list.Name, [list], list.RepeatCount)
-            : StartQueueCraftAndGather(CraftingExecutionPlan.Create(list), list.Consumables, list.Ephemeral ? list.ID : null);
+            : QueueCraftingList(list, ephemeralListId: list.Ephemeral ? list.ID : null);
 
     private static bool StartSequentialRun(string name, IEnumerable<CraftingListDefinition> lists, int? repeatCount)
     {
-        if (_folderRun != null || _queueProcessor != null || _waitingForGatherComplete || _recipeIdToCraft != 0)
+        if (!CanStartCraftingQueue() || _folderRun != null)
         {
             Communicator.PrintError("[Vulcan] Stop the active crafting run before starting another queue.");
             return false;
@@ -76,6 +78,11 @@ public static partial class CraftingGatherBridge
 
         _folderRun = new(name, snapshots, Dalamud.PlayerState.ContentId, repeatCount);
         if (TryStartFolderList()) return true;
+        if (FolderRetryPending)
+        {
+            GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
+            return true;
+        }
         Communicator.PrintError($"[Vulcan] {_folderRun.BlockedReason}");
         _folderRun = null;
         GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
@@ -88,33 +95,52 @@ public static partial class CraftingGatherBridge
         if (_folderRun is not { } run) return;
         if (_queueProcessor == null) TryStartFolderList();
         else if (_queueProcessor.CurrentState == CraftingQueueProcessor.QueueState.Complete)
-            CheckFolderHandoff(run);
+        {
+            // Let the update loop retry the entire handoff once, including cleanup.
+            run.BlockedReason = null;
+        }
     }
 
     private static bool CheckFolderHandoff(SequentialRun run)
     {
+        run.RetryAt = null;
+        run.WaitingForInventory = false;
         if (Dalamud.PlayerState.ContentId != run.CharacterId)
         {
             run.BlockedReason = "Return to the character that started this queue.";
+            ScheduleFolderInventoryRetry(run);
             return false;
         }
-        var ready = CraftingQueueProcessor.ValidateFolderInventory(run.Inventory, out var reason);
-        run.BlockedReason = ready ? null : reason;
-        return ready;
+        var result = CraftingQueueProcessor.ValidateFolderInventory(run.Inventory, out var reason);
+        run.BlockedReason = result == FolderInventoryCheck.Verified ? null : reason;
+        if (result == FolderInventoryCheck.Unreadable)
+            ScheduleFolderInventoryRetry(run);
+        return result == FolderInventoryCheck.Verified;
+    }
+
+    private static void ScheduleFolderInventoryRetry(SequentialRun run)
+    {
+        run.WaitingForInventory = true;
+        run.RetryAt = Environment.TickCount64 + QueuedCraftInventoryPoll.IntervalMs;
     }
 
     private static bool TryStartFolderList()
     {
         if (_folderRun is not { } run) return false;
         run.RetryAt = null;
-        if (run.Index > 0 && (GatherBuddy.AutoGather.TaskManager.IsBusy
-                || CraftingQueueProcessor.GetPlayerInventoryAvailability() != PlayerInventoryAvailability.Ready))
+        if (run.Index > 0 && GatherBuddy.AutoGather.TaskManager.IsBusy)
         {
             run.BlockedReason = "Waiting for the previous run's game interactions to settle.";
-            run.RetryAt = DateTime.UtcNow.AddSeconds(1);
+            run.WaitingForInventory = false;
+            run.RetryAt = Environment.TickCount64 + QueuedCraftInventoryPoll.IntervalMs;
             return false;
         }
         if (!CheckFolderHandoff(run)) return false;
+        if (!CanStartCraftingQueue(reportError: false))
+        {
+            run.BlockedReason = "Waiting for crafting, travel or other automation to settle. Resume when ready.";
+            return false;
+        }
         try
         {
             var list = run.CurrentList;

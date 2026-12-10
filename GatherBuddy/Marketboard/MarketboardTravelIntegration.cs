@@ -78,16 +78,21 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     private void OnWorldVisitLogMessage(ILogMessage message)
         => Coordinator.ObserveWorldVisitLogMessage(message.LogMessageId);
 
-    public static bool CanStartAutomation()
+    public static bool CanStartAutomation(bool reportError = true)
     {
+        bool Reject(string message)
+        {
+            if (reportError) Communicator.PrintError(message);
+            return false;
+        }
+
         if (Crafting.RetainerBellNavigator.CleanupPending)
-        { Communicator.PrintError("Wait for Vulcan bell movement to settle before starting automation."); return false; }
+            return Reject("Wait for Vulcan bell movement to settle before starting automation.");
         if (GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true)
-        { Communicator.PrintError("Wait for Vulcan retainer interaction cleanup before starting other automation."); return false; }
+            return Reject("Wait for Vulcan retainer interaction cleanup before starting other automation.");
         if (GatherBuddy.MarketboardTravel is not { } travel
             || !travel.Coordinator.BlocksAutomation && !travel.HasStandalonePurchase) return true;
-        Communicator.PrintError("Finish, stop follow-up, or recover Marketboard travel before starting automation.");
-        return false;
+        return Reject("Finish, stop follow-up, or recover Marketboard travel before starting automation.");
     }
 
     public MarketTravelDestination? ResolveDestination(MarketListing listing, uint itemId, string name, out string reason)
