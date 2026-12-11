@@ -347,7 +347,7 @@ public partial class VulcanWindow
                     }
                 }
                 if (!purchaseSettings.Enabled && ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Enable automatic Market Board purchases under Vulcan > Settings > Automatic purchases.");
+                    ImGui.SetTooltip("Enable automatic Market Board purchases under Vulcan > Settings > Material acquisition.");
                 if (ImGui.MenuItem("Copy world name")) ImGui.SetClipboardText(_mbTravelMenuWorld);
                 ImGui.Separator();
                 var currentDc = Dalamud.Objects.LocalPlayer?.CurrentWorld.ValueNullable?.DataCenter.ValueNullable?.Name.ExtractText();

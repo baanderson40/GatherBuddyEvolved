@@ -7,7 +7,8 @@ namespace GatherBuddy.Crafting;
 public enum CraftingAcquisitionState
 {
     Planning, WaitingForVendorData, Purchasing, WaitingForCleanup, PlanningMarketboard,
-    AwaitingMarketboardApproval, MarketboardTravel, MarketboardPurchasing, MarketboardCleanup, ReadyForGather, Failed, Cancelled
+    AwaitingMarketboardApproval, MarketboardTravel, MarketboardPurchasing, MarketboardCleanup, ReadyForGather, Failed, Cancelled,
+    Hunting
 }
 
 public enum MarketboardAcquisitionProgress { NotRequired, Loading, AwaitingApproval, Travelling, Purchasing, CleaningUp, NeedsReconciliation, Complete, Failed }
@@ -22,6 +23,13 @@ public interface ICraftingAcquisitionPort
     TransientVendorState PurchaseState { get; }
     TransientVendorResult? PurchaseResult { get; }
     string PurchaseStatus { get; }
+    IReadOnlyList<MobDropSource> FollowupSources => [MobDropSource.MarketBoard];
+    MaterialAcquisitionPlanningInput? CaptureGemstones(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
+        => Capture(session, policy, allowPurchasing);
+    bool MobHuntActive => false;
+    string MobHuntStatus => string.Empty;
+    bool TryStartMobHunt(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan) => false;
+    void StopMobHunt(Guid session) { }
     bool MarketboardPurchasesEnabled => false;
     string MarketboardPurchaseStatus => string.Empty;
     MarketboardPurchaseProposal? MarketboardProposal => null;
@@ -51,7 +59,12 @@ public sealed class CraftingAcquisitionCoordinator
     private MaterialAcquisitionPlanningInput? _marketboardInput;
     private MaterialAcquisitionPlan? _marketboardPlan;
     private bool _marketboardNeedsCapture;
+    private IReadOnlyList<MobDropSource> _followupSources;
+    private int _followupIndex;
+    private bool _gemstonePass;
+    private Guid _gemstoneSession;
     public Guid SessionId { get; }
+    internal Guid VendorSessionId => _gemstonePass ? _gemstoneSession : SessionId;
     public CraftingAcquisitionState State { get; private set; } = CraftingAcquisitionState.Planning;
     public string Status { get; private set; } = "Planning material acquisition";
     public MaterialAcquisitionPlan? PurchasePlan { get; private set; }
@@ -68,12 +81,15 @@ public sealed class CraftingAcquisitionCoordinator
         SessionId = session;
         _policy = policy;
         _port = port;
+        _followupSources = port.FollowupSources;
         _waitingSince = now;
     }
 
     internal void BeginTimedFallback(DateTime now)
     {
         _reconciling = true;
+        _followupSources = [MobDropSource.MarketBoard];
+        _followupIndex = 0;
         _marketboardNeedsCapture = true;
         _waitingSince = _nextCapture = now;
         State = CraftingAcquisitionState.PlanningMarketboard;
@@ -85,6 +101,13 @@ public sealed class CraftingAcquisitionCoordinator
         if (_pausedAt.HasValue || State is CraftingAcquisitionState.ReadyForGather or CraftingAcquisitionState.Failed or CraftingAcquisitionState.Cancelled) return;
         try
         {
+            if (State == CraftingAcquisitionState.Hunting)
+            {
+                Status = _port.MobHuntStatus;
+                if (_port.MobHuntActive) return;
+                _waitingSince = _nextCapture = now;
+                State = CraftingAcquisitionState.Planning;
+            }
             if ((State is CraftingAcquisitionState.PlanningMarketboard
                     or CraftingAcquisitionState.AwaitingMarketboardApproval
                     or CraftingAcquisitionState.MarketboardTravel
@@ -125,6 +148,9 @@ public sealed class CraftingAcquisitionCoordinator
                         return;
                     case MarketboardAcquisitionProgress.Complete:
                     case MarketboardAcquisitionProgress.NotRequired:
+                        _marketboardInput = null;
+                        _marketboardPlan = null;
+                        _followupIndex++;
                         break;
                 }
             }
@@ -136,7 +162,7 @@ public sealed class CraftingAcquisitionCoordinator
                     ? CraftingAcquisitionState.WaitingForCleanup : CraftingAcquisitionState.Purchasing;
                 if (_port.PurchaseState != TransientVendorState.Finished) return;
                 var result = _port.PurchaseResult;
-                if (result == null || result.SessionId != SessionId)
+                if (result == null || result.SessionId != VendorSessionId)
                 { Fail("Vendor result did not match the owning crafting session"); return; }
                 if (!result.AccountingCertain || !result.CleanupSucceeded)
                 { Fail("Vendor accounting or cleanup uncertain; reconcile manually before continuing"); return; }
@@ -151,21 +177,24 @@ public sealed class CraftingAcquisitionCoordinator
             if (now < _nextCapture) return;
             _nextCapture = now.AddMilliseconds(500);
             var expired = now - _waitingSince >= DataTimeout;
-            var input = _port.Capture(SessionId, _policy, !_reconciling && !expired);
+            var allowPurchasing = !_reconciling && !expired;
+            var input = _gemstonePass
+                ? _port.CaptureGemstones(VendorSessionId, _policy, allowPurchasing)
+                : _port.Capture(SessionId, _policy, allowPurchasing);
             if (input == null)
             {
                 if (expired) Fail("Player inventory unavailable for acquisition reconciliation");
                 else { State = CraftingAcquisitionState.WaitingForVendorData; Status = "Waiting for player inventory"; }
                 return;
             }
-            if (input.SessionId != SessionId) { Fail("Acquisition capture belongs to another session"); return; }
-            if (!_reconciling) PurchaseInput = input;
+            if (input.SessionId != VendorSessionId) { Fail("Acquisition capture belongs to another session"); return; }
+            if (!_reconciling && !_gemstonePass) PurchaseInput = input;
             var plan = MaterialAcquisitionPlanner.Plan(input);
             if (plan.Status == AcquisitionPlanningStatus.WaitingForVendorData)
             { State = CraftingAcquisitionState.WaitingForVendorData; Status = "Waiting for vendor caches (30 second limit)"; return; }
             if (!_reconciling)
             {
-                if (!expired || PurchasePlan == null) PurchasePlan = plan;
+                if (!_gemstonePass && (!expired || PurchasePlan == null)) PurchasePlan = plan;
                 if (expired) PurchaseFailureReason ??= "Vendor data or purchase availability timed out; no further purchase attempt made.";
                 if (plan.Allocations.Count > 0)
                 {
@@ -185,8 +214,43 @@ public sealed class CraftingAcquisitionCoordinator
                 _nextCapture = now;
                 return;
             }
-            if (_port.MarketboardPurchasesEnabled)
+            if (_gemstonePass)
             {
+                _gemstonePass = _startedPurchases = false;
+                _nextCapture = now;
+                return; // Restore the main session for Hunter, Market Board, and final reconciliation.
+            }
+            while (_followupIndex < _followupSources.Count)
+            {
+                var source = _followupSources[_followupIndex];
+                if (source == MobDropSource.BicolorGemstones)
+                {
+                    _followupIndex++;
+                    _gemstoneSession = Guid.NewGuid();
+                    _gemstonePass = true;
+                    _reconciling = false;
+                    _startedPurchases = false;
+                    _waitingSince = _nextCapture = now;
+                    State = CraftingAcquisitionState.Planning;
+                    Status = "Checking remaining Bicolor Gemstone exchanges.";
+                    return;
+                }
+                if (source == MobDropSource.Hunter)
+                {
+                    if (_port.TryStartMobHunt(input, plan))
+                    {
+                        State = CraftingAcquisitionState.Hunting;
+                        Status = _port.MobHuntStatus;
+                        return;
+                    }
+                    _followupIndex++;
+                    continue;
+                }
+                if (!_port.MarketboardPurchasesEnabled)
+                {
+                    _followupIndex++;
+                    continue;
+                }
                 _marketboardInput = input;
                 _marketboardPlan = plan;
                 _marketboardNeedsCapture = false;
@@ -219,6 +283,9 @@ public sealed class CraftingAcquisitionCoordinator
                         return;
                     case MarketboardAcquisitionProgress.Complete:
                     case MarketboardAcquisitionProgress.NotRequired:
+                        _marketboardInput = null;
+                        _marketboardPlan = null;
+                        _followupIndex++;
                         break;
                 }
             }
@@ -230,8 +297,9 @@ public sealed class CraftingAcquisitionCoordinator
         }
         catch (Exception ex)
         {
-            if (_startedPurchases) _port.Cancel(SessionId);
+            if (_startedPurchases) _port.Cancel(VendorSessionId);
             _port.CancelMarketboard(SessionId);
+            _port.StopMobHunt(SessionId);
             Fail($"Acquisition failed: {ex.Message}");
         }
     }
@@ -258,21 +326,23 @@ public sealed class CraftingAcquisitionCoordinator
     {
         if (_pausedAt.HasValue) return;
         _pausedAt = now;
-        if (_startedPurchases) _port.Pause(SessionId);
+        if (_startedPurchases) _port.Pause(VendorSessionId);
         _port.PauseMarketboard(SessionId);
+        _port.StopMobHunt(SessionId);
     }
     public void Resume(DateTime now)
     {
         if (_pausedAt is not { } since) return;
         _waitingSince += now - since;
         _pausedAt = null;
-        if (_startedPurchases) _port.Resume(SessionId);
+        if (_startedPurchases) _port.Resume(VendorSessionId);
         _port.ResumeMarketboard(SessionId);
     }
     public void Cancel()
     {
-        if (_startedPurchases) _port.Cancel(SessionId);
+        if (_startedPurchases) _port.Cancel(VendorSessionId);
         _port.CancelMarketboard(SessionId);
+        _port.StopMobHunt(SessionId);
         State = CraftingAcquisitionState.Cancelled;
         Status = "Material acquisition cancelled; no gathering/crafting transition authorized";
     }

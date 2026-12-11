@@ -180,6 +180,8 @@ public class CraftingStatusWindow : M3PanelWindow
         M3Widgets.Pill("##craft_state", header, stateTone, stateIcon);
         if (handoff != null && ImGui.IsItemHovered())
             M3Tooltip.Hovered(handoff.Status);
+        if (currentState == CraftingQueueProcessor.QueueState.HuntingMaterials)
+            M3Text.Draw(_queueProcessor.AcquisitionStatus, M3TextStyle.Muted, true);
 
         var progress = _queueProcessor.Progress;
         using (M3Card.Begin("##craftProgress", "Craft progress", FontAwesomeIcon.Tasks, M3.AccentFor(0)))
@@ -327,6 +329,7 @@ public class CraftingStatusWindow : M3PanelWindow
             CraftingQueueProcessor.QueueState.Idle => "Idle",
             CraftingQueueProcessor.QueueState.NavigatingToRetainerBell => "Retainer bell",
             CraftingQueueProcessor.QueueState.WaitingForGather => "Gathering materials",
+            CraftingQueueProcessor.QueueState.HuntingMaterials => "Hunting materials",
             CraftingQueueProcessor.QueueState.PlanningMarketboard => "Checking Market Board",
             CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval => "Market Board approval",
             CraftingQueueProcessor.QueueState.MarketboardTravel => "Market Board travel",

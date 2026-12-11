@@ -21,6 +21,8 @@
     <Compile Include="../../GatherBuddy/AutoGather/GatherNodeApproachRules.cs" Link="Production/GatherNodeApproachRules.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/Lists/GatherInventoryDemand.cs" Link="Production/GatherInventoryDemand.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/FeeshTrip.cs" Link="Production/FeeshTrip.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/MobHuntSettings.cs" Link="Production/MobHuntSettings.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/MobHuntRun.cs" Link="Production/MobHuntRun.cs" />
     <Compile Include="../../GatherBuddy/FishTimer/Parser/HookInitialization.cs" Link="Production/HookInitialization.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardModels.cs" Link="Production/MarketboardModels.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardOrder.cs" Link="Production/MarketboardOrder.cs" />

@@ -6,6 +6,15 @@ This reference covers commands registered by Gather Buddy Evolved and IPC endpoi
 
 Use Feesh exclusively during an Evolved trip. Evolved calls `WahTools.Feesh.Stop()` for its accepted request when stopped, paused, or asked to yield to AutoRetainer, and calls `WahTools.Feesh.ReleaseHeldFish()` after settlement. These stock calls affect all Feesh activity or all IPC-owner holds, respectively. Evolved waits for the completion event, a stowed rod, and stable travel and inventory before starting other work. If a request cannot be confirmed, Evolved parks the run; stop Feesh and confirm the character is idle before reloading to recover any unresolved handoff.
 
+**Optional mob hunting:** In **Vulcan → Settings → Material acquisition**, enable **Enable mob hunting** and order the mob-drop sources (default: Bicolor Gemstones → WahTools Hunter → Market Board). Existing vendor and Market Board policies still apply, including Market Board fallback restrictions for items sold by non-gil vendors. Craft Only, explicit source choices, and gatherable NQ materials keep their existing rules. To select a specific mob instead, open the material's drop details and use **Hunt with WahTools**.
+
+In the materials window, **Acquire** shows **Hunt** when Hunter is the only eligible automatic source. If several sources apply, **Auto** lists their order on hover.
+For eligible mob drops, the **Acquire** picker offers **Auto**, **Prefer Bicolor Gemstones** when the list allows the exchange, and **Hunt** when Hunter is available and enabled for the list. **Auto** uses the configured source order. Explicit currency and Hunt choices skip other mob-drop sources and report any remaining shortage. A saved choice blocked by policy can be reset to **Auto**.
+
+In a crafting list's **Material acquisition** settings, **Use global settings** inherits the global policy. **Custom settings** can override the Hunter toggle and priority for that list. **Disabled** turns off automatic purchases and hunts while keeping normal gathering. Saved changes apply to the next run.
+
+Enable Hunter in WahTools and configure its navigation and combat dependencies. Evolved sends one `WahTools.Hunter.Hunt` request per material, capped at 999 kills. It checks inventory, waits for combat to clear, and calls `Stop` once for loot completion, pause, cancel, or AutoRetainer handoff. Treat Hunter as exclusive while Evolved owns a hunt. Evolved verifies the matching `HuntDone`, idle Hunter, and settled movement and inventory before continuing; an uncertain hunt blocks fallback.
+
 ## Slash commands
 
 `<…>` marks a required argument; `[…]` marks an optional argument.

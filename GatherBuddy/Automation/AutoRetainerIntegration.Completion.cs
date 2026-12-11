@@ -24,7 +24,7 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCompletionPor
         {
             if (ActiveOwner != null || Coordinator.YieldRequested || Withdrawal.Owner.HasValue
                 || IsSuppressedForHandoff()
-                || RetainerBellNavigator.HasOutstanding || GatherBuddy.AutoGather.Enabled
+                || RetainerBellNavigator.HasOutstanding || GatherBuddy.AutoGather.Enabled || GatherBuddy.MobHunt.Active
                 || CraftingGatherBridge.WaitingForGatherComplete || CraftingGameInterop.HasPendingHomeTravel
                 || GatherBuddy.AutoGather.TaskManager.IsBusy || !CharacterReady
                 || GatherBuddy.CollectableManager.IsRunning || GatherBuddy.VendorBuyListManager.IsBusy

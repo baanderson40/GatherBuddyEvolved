@@ -12,8 +12,8 @@ public partial class CraftingQueueProcessor
     private CraftingAcquisitionPort? _acquisitionPort;
     private TimeSpan _nextTimedFallbackCheck;
     public string AcquisitionStatus { get; private set; } = string.Empty;
-    public string? ActivePurchaseItemName => _currentState == QueueState.PurchasingMaterials && _executionPlan != null
-        ? GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_executionPlan.AcquisitionSessionId) : null;
+    public string? ActivePurchaseItemName => _currentState == QueueState.PurchasingMaterials && _acquisition != null
+        ? GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_acquisition.VendorSessionId) : null;
     public MarketboardPurchaseProposal? MarketboardPurchaseProposal => _acquisition?.MarketboardProposal;
     public IReadOnlyList<string> AcquisitionShortages { get; private set; } = Array.Empty<string>();
     public bool CanRetryMaterialAcquisition => _executionPlan?.InventoryOnly != true;
@@ -24,7 +24,8 @@ public partial class CraftingQueueProcessor
         or QueueState.AwaitingMarketboardApproval or QueueState.MarketboardTravel or QueueState.MarketboardPurchasing
         or QueueState.MarketboardCleanup;
     public bool IsAcquiringMaterials => IsAcquiringMarketboard || _currentState is QueueState.PlanningAcquisition
-        or QueueState.WaitingForVendorData or QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup;
+        or QueueState.WaitingForVendorData or QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup
+        or QueueState.HuntingMaterials;
 
     private void BeginMaterialAcquisition()
     {
@@ -76,6 +77,7 @@ public partial class CraftingQueueProcessor
             CraftingAcquisitionState.WaitingForVendorData => QueueState.WaitingForVendorData,
             CraftingAcquisitionState.Purchasing => QueueState.PurchasingMaterials,
             CraftingAcquisitionState.WaitingForCleanup => QueueState.WaitingForVendorCleanup,
+            CraftingAcquisitionState.Hunting => QueueState.HuntingMaterials,
             CraftingAcquisitionState.PlanningMarketboard => QueueState.PlanningMarketboard,
             CraftingAcquisitionState.AwaitingMarketboardApproval => QueueState.AwaitingMarketboardApproval,
             CraftingAcquisitionState.MarketboardTravel => QueueState.MarketboardTravel,

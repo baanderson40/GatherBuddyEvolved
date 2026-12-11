@@ -176,6 +176,12 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
 
     public bool TryYield(out string reason)
     {
+        if (GatherBuddy.MobHunt.Active)
+        {
+            GatherBuddy.MobHunt.RequestStop();
+            reason = GatherBuddy.MobHunt.Status;
+            return false;
+        }
         if (GatherBuddy.AutoGather.HasFeeshTrip)
             return GatherBuddy.AutoGather.TryYieldToAutoRetainer(out reason);
         reason = "Waiting for safe player state";

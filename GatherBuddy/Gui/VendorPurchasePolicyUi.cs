@@ -34,7 +34,8 @@ internal static class VendorPurchasePolicyUi
         ImGui.Separator();
     }
 
-    public static void DrawListSettings(VendorPurchaseListSettings settings, ref Marketboard.MarketboardPurchaseSettings? marketboard)
+    public static void DrawListSettings(VendorPurchaseListSettings settings, ref Marketboard.MarketboardPurchaseSettings? marketboard,
+        ref MobHuntSettings? mobHunting)
     {
         var mode = (int)settings.Mode;
         ImGui.SetNextItemWidth(VulcanUiScaling.Scaled(220f));
@@ -49,15 +50,21 @@ internal static class VendorPurchasePolicyUi
             ImGui.Separator();
             marketboard ??= GatherBuddy.Config.AutomaticMarketboardPurchases.Clone();
             MarketboardPurchaseSettingsUi.Draw(marketboard, "ListMarketboardPurchases");
+            // Existing custom purchase lists inherit Hunter until a list-specific edit is saved.
+            var huntSettings = mobHunting ?? GatherBuddy.Config.MobHunting.Snapshot();
+            if (MobHuntSettingsUi.Draw(huntSettings))
+                mobHunting = huntSettings;
         }
         else if (settings.Mode == VendorPurchaseOverrideMode.Disabled)
-            ImGui.TextWrapped("This list will not buy materials, even when global automatic purchases are enabled.");
+            ImGui.TextWrapped("This list will not automatically buy materials or hunt mobs. Normal gathering still applies.");
         else
         {
             var policy = GatherBuddy.Config.AutomaticVendorPurchases;
             var marketboardEnabled = GatherBuddy.Config.AutomaticMarketboardPurchases.Enabled;
             ImGui.TextWrapped($"Global vendor purchases: {(policy.Enabled ? "enabled" : "disabled")}; gil purchase cap: {policy.MaximumGilSpendPerRun?.ToString() ?? "unlimited"}. "
-                + $"Global Market Board purchases: {(marketboardEnabled ? "enabled" : "disabled")}. Edit global defaults under Vulcan > Settings.");
+                + $"Global Market Board purchases: {(marketboardEnabled ? "enabled" : "disabled")}. "
+                + $"Global mob hunting: {(GatherBuddy.Config.MobHunting.Enabled ? "enabled" : "disabled")}. "
+                + "Edit global defaults under Vulcan > Settings > Material acquisition.");
         }
         ImGui.TextWrapped("Saved changes apply to the next run. An active or paused run keeps its original policy.");
     }
@@ -115,26 +122,9 @@ internal static class VendorPurchasePolicyUi
         if (ImGui.CollapsingHeader("Spending priority"))
         {
             ImGui.TextDisabled("Higher currencies spend first. Scrips and tomestones are ordered by group.");
-            for (var i = 0; i < policy.CurrencyPriority.Count; i++)
-            {
-                var group = policy.CurrencyPriority[i];
-                if (group is not (VendorCurrencyGroup.Gil or VendorCurrencyGroup.GrandCompanySeals or VendorCurrencyGroup.BicolorGemstones
-                    or VendorCurrencyGroup.Scrips or VendorCurrencyGroup.Tomestones)) continue;
-                if (!PolicyAllowsGroup(policy, group)) continue;
-                ImGui.PushID(i);
-                ImGui.BeginDisabled(i == 0);
-                if (ImGui.SmallButton("Up") && i > 0)
-                { (policy.CurrencyPriority[i - 1], policy.CurrencyPriority[i]) = (policy.CurrencyPriority[i], policy.CurrencyPriority[i - 1]); changed = true; }
-                ImGui.EndDisabled();
-                ImGui.SameLine();
-                ImGui.BeginDisabled(i + 1 >= policy.CurrencyPriority.Count);
-                if (ImGui.SmallButton("Down") && i + 1 < policy.CurrencyPriority.Count)
-                { (policy.CurrencyPriority[i + 1], policy.CurrencyPriority[i]) = (policy.CurrencyPriority[i], policy.CurrencyPriority[i + 1]); changed = true; }
-                ImGui.EndDisabled();
-                ImGui.SameLine();
-                ImGui.TextUnformatted(GroupName(group));
-                ImGui.PopID();
-            }
+            changed |= PriorityListUi.Draw("##spendingPriority", policy.CurrencyPriority, GroupName, group =>
+                (group is VendorCurrencyGroup.Gil or VendorCurrencyGroup.GrandCompanySeals or VendorCurrencyGroup.BicolorGemstones
+                    or VendorCurrencyGroup.Scrips or VendorCurrencyGroup.Tomestones) && PolicyAllowsGroup(policy, group));
         }
         if (!commonCurrencies.Any(currency => IsAllowed(policy, currency)) && policy.AllowedCurrencyItemIds.Count == 0)
             ImGui.TextWrapped("No supported purchase currency allowed; materials will fall back to gathering or shortage reporting.");

@@ -24,6 +24,7 @@ public sealed class CraftingExecutionPlan
     public Guid AcquisitionSessionId => AcquisitionRun.SessionId;
     public ResolvedVendorPurchasePolicy PurchasePolicy { get; }
     internal MarketboardPurchaseSettings MarketboardPurchases { get; }
+    internal MobHuntSettings MobHunting { get; }
     public IReadOnlyDictionary<uint, MaterialAcquisitionMethod> MaterialAcquisitionMethods { get; }
     public CraftingListPlan ResolvedPlan { get; private set; }
 
@@ -49,7 +50,7 @@ public sealed class CraftingExecutionPlan
         bool useRetainerCraftableAvailability,
         bool inventoryOnly,
         CraftingListPlan resolvedPlan, CraftingFolderInventory? folderInventory,
-        MarketboardPurchaseSettings? capturedGlobalMarketboard)
+        MarketboardPurchaseSettings? capturedGlobalMarketboard, MobHuntSettings? capturedMobHunting)
     {
         _planningSnapshot = planningSnapshot;
         _useRetainerCraftableAvailability = useRetainerCraftableAvailability;
@@ -71,27 +72,32 @@ public sealed class CraftingExecutionPlan
         RetainerRestock = planningSnapshot.RetainerRestock;
         InventoryOnly = inventoryOnly;
         PurchasePolicy = ResolvedVendorPurchasePolicy.Resolve(GatherBuddy.Config.AutomaticVendorPurchases, planningSnapshot.VendorPurchases);
-        var globalMarketboard = capturedGlobalMarketboard ?? GatherBuddy.Config.AutomaticMarketboardPurchases;
-        MarketboardPurchases = planningSnapshot.VendorPurchases.Mode switch
-        {
-            VendorPurchaseOverrideMode.Disabled => new(),
-            VendorPurchaseOverrideMode.Custom => (planningSnapshot.CustomMarketboardPurchases ?? globalMarketboard).Clone(),
-            _ => globalMarketboard.Clone(),
-        };
+        MobHunting = inventoryOnly ? new() : MobHuntSettings.Resolve(planningSnapshot.VendorPurchases.Mode,
+            capturedMobHunting ?? GatherBuddy.Config.MobHunting, planningSnapshot.CustomMobHunting);
+        MarketboardPurchases = ResolveMarketboardSettings(planningSnapshot, capturedGlobalMarketboard).Clone();
         MaterialAcquisitionMethods = new Dictionary<uint, MaterialAcquisitionMethod>(
             planningSnapshot.MaterialAcquisitionMethods ?? []);
         ApplyResolvedPlan(resolvedPlan);
     }
 
+    internal static MarketboardPurchaseSettings ResolveMarketboardSettings(CraftingListDefinition list,
+        MarketboardPurchaseSettings? capturedGlobal = null)
+        => list.VendorPurchases.Mode switch
+        {
+            VendorPurchaseOverrideMode.Disabled => new(),
+            VendorPurchaseOverrideMode.Custom when list.CustomMarketboardPurchases is { } custom => custom,
+            _ => capturedGlobal ?? GatherBuddy.Config.AutomaticMarketboardPurchases,
+        };
+
     public static CraftingExecutionPlan Create(CraftingListDefinition list, bool inventoryOnly = false)
-        => Create(list, inventoryOnly, null, null);
+        => Create(list, inventoryOnly, null, null, null);
 
     internal static CraftingExecutionPlan CreateForFolder(CraftingListDefinition list, CraftingFolderInventory inventory,
-        MarketboardPurchaseSettings? capturedGlobalMarketboard)
-        => Create(list, false, inventory, capturedGlobalMarketboard);
+        MarketboardPurchaseSettings? capturedGlobalMarketboard, MobHuntSettings? capturedMobHunting)
+        => Create(list, false, inventory, capturedGlobalMarketboard, capturedMobHunting);
 
     private static CraftingExecutionPlan Create(CraftingListDefinition list, bool inventoryOnly, CraftingFolderInventory? folderInventory,
-        MarketboardPurchaseSettings? capturedGlobalMarketboard)
+        MarketboardPurchaseSettings? capturedGlobalMarketboard, MobHuntSettings? capturedMobHunting)
     {
         var planningSnapshot = list.CreateRetainerPlanningSnapshot();
         if (folderInventory != null) planningSnapshot.SkipFinalIfEnough = false;
@@ -100,7 +106,7 @@ public sealed class CraftingExecutionPlan
             && AllaganTools.Enabled;
         var resolvedPlan = BuildPlan(planningSnapshot, useRetainerCraftableAvailability, folderInventory);
         return new CraftingExecutionPlan(planningSnapshot, useRetainerCraftableAvailability, inventoryOnly, resolvedPlan, folderInventory,
-            capturedGlobalMarketboard);
+            capturedGlobalMarketboard, capturedMobHunting);
     }
 
     private static CraftingListPlan BuildPlan(CraftingListDefinition snapshot, bool useRetainers, CraftingFolderInventory? folderInventory)

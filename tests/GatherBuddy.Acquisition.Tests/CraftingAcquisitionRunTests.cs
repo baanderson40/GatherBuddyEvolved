@@ -28,6 +28,22 @@ public sealed class CraftingAcquisitionRunTests
     }
 
     [Fact]
+    public void FollowupVendorBatchSharesRunSpendingWithoutCountingEitherReceiptTwice()
+    {
+        var run = new CraftingAcquisitionRun();
+        var initial = Result(run.SessionId, 70);
+        var child = Guid.NewGuid();
+        run.RegisterGemstoneSession(child);
+        var followup = Result(child, 20);
+        run.Observe(initial);
+        run.Observe(followup);
+        run.Observe(initial);
+        run.Retry(followup);
+        Assert.False(run.OwnsSession(child));
+        Assert.Equal(90ul, run.SpendingSnapshot()[1]);
+    }
+
+    [Fact]
     public void StaleResultCannotBeChargedToLaterAttempt()
     {
         var run = new CraftingAcquisitionRun();

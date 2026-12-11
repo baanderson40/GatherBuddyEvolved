@@ -43,7 +43,8 @@ public partial class CraftingQueueProcessor
         WaitingForCraftResult,
         WaitingForPlayerInventory,
         WaitingForTravelCompletion,
-        WaitingForRetainerTravel
+        WaitingForRetainerTravel,
+        HuntingMaterials
     }
 
     private QueueState _currentState = QueueState.Idle;

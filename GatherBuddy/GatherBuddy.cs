@@ -31,6 +31,7 @@ namespace GatherBuddy;
 public partial class GatherBuddy : IDalamudPlugin
 {
     public const string InternalName = "GatherBuddyEvolved";
+    internal static MobHuntService MobHunt { get; } = new();
     internal const string DisplayName = "Gather Buddy Evolved";
     // Keep existing automation clients and persisted window IDs working across the rebrand.
     internal const string IpcNamespace = "GatherBuddyReborn";
@@ -373,6 +374,7 @@ public partial class GatherBuddy : IDalamudPlugin
         try
         {
             AutoGather.TickFeeshTrip();
+            MobHunt.Tick();
             RetainerBellNavigator.TickCleanup();
             Ipc?.MarketboardOrders.Update(PrintMarketboardOrder);
             MarketboardTravel?.Update();
@@ -415,6 +417,7 @@ public partial class GatherBuddy : IDalamudPlugin
     void IDisposable.Dispose()
     {
         _isDisposed = true;
+        MobHunt.Dispose();
         RetainerBellNavigator.StopAll();
         AutoRetainerIntegration?.Dispose();
         MarketboardTravel?.Dispose();

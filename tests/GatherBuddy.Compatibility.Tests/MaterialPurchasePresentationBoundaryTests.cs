@@ -33,10 +33,12 @@ public class MaterialPurchasePresentationBoundaryTests
     [Fact]
     public void AcquisitionAndMaterialsShareMaterialOfferAdapter()
     {
-        Assert.Contains("Capture", Calls("CraftingAcquisitionPort", "Capture"));
+        Assert.Contains("CaptureSnapshot", Calls("CraftingAcquisitionPort", "Capture"));
+        Assert.Contains("CaptureSnapshot", Calls("CraftingAcquisitionPort", "CaptureGemstones"));
+        Assert.Contains("Capture", Calls("CraftingAcquisitionPort", "CaptureSnapshot"));
         Assert.Contains("Capture", Calls("CraftingMaterialsWindow", "RebuildMaterialView"));
         // Filtering happens in the shared projection's compiled lambda, not duplicated in either caller.
-        Assert.DoesNotContain("get_StackSize", Calls("CraftingAcquisitionPort", "Capture"));
+        Assert.DoesNotContain("get_StackSize", Calls("CraftingAcquisitionPort", "CaptureSnapshot"));
         Assert.DoesNotContain("get_StackSize", Calls("CraftingMaterialsWindow", "RebuildMaterialView"));
         Assert.Contains("IsValid", Calls("MaterialPurchasePresentation", "Classify").Concat(LambdaCalls("MaterialPurchasePresentation")));
     }

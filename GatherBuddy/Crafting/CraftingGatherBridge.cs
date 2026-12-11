@@ -99,7 +99,7 @@ public static partial class CraftingGatherBridge
          && _queueProcessor?.CurrentState is CraftingQueueProcessor.QueueState.NavigatingToRetainerBell
             or CraftingQueueProcessor.QueueState.WithdrawingFromRetainer or CraftingQueueProcessor.QueueState.WaitingForRetainerTravel);
     public static bool IsAcquiringMaterialsFor(Guid session)
-        => IsAcquiringMaterials && _activeExecutionPlan?.AcquisitionSessionId == session;
+        => IsAcquiringMaterials && _activeExecutionPlan?.AcquisitionRun.OwnsSession(session) == true;
 
     /// <summary> True while a crafting list (queue mode) is running, paused or finishing up. </summary>
     public static bool IsQueueActive

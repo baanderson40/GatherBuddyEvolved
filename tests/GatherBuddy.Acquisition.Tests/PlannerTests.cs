@@ -59,6 +59,22 @@ public class PlannerTests
         Assert.Equal(0, plan.Materials.Single().UnresolvedDemand.Total);
     }
 
+    [Theory]
+    [InlineData(VendorOfferDataStatus.Ready)]
+    [InlineData(VendorOfferDataStatus.Loading)]
+    public void ExplicitHuntNeitherWaitsForVendorsNorPlansPurchaseOrGathering(VendorOfferDataStatus status)
+    {
+        var demand = Demand(gather: true) with { Method = MaterialAcquisitionMethod.Hunt };
+        var plan = MaterialAcquisitionPlanner.Plan(Input(demands: [demand], inventory: new() { [100] = new(8, 0) }, status: status));
+
+        Assert.Equal(AcquisitionPlanningStatus.Ready, plan.Status);
+        Assert.Empty(plan.Allocations);
+        var material = Assert.Single(plan.Materials);
+        Assert.Equal(0, material.GatheringDemand.Total);
+        Assert.Equal(12, material.UnresolvedDemand.Total);
+        Assert.Equal(MaterialShortageReason.HuntShortage, Assert.Single(material.Shortages).Reason);
+    }
+
     [Fact]
     public void ExplicitCurrencyUsesOnlySelectedCurrencyThenGathersRemainder()
     {

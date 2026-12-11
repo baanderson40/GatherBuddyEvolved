@@ -202,7 +202,7 @@ public class CraftingListEditor
         TriggerQueueRegeneration();
     }
 
-    private CraftingExecutionPlan? GetActiveExecutionPlan()
+    internal CraftingExecutionPlan? GetActiveExecutionPlan()
         => CraftingGatherBridge.GetActiveExecutionPlan(_list.ID);
 
     internal CraftingQueueProcessor? GetMaterialDisplayQueue()
@@ -1107,9 +1107,9 @@ public class CraftingListEditor
 
     private void DrawAutomaticVendorPurchasesCard()
     {
-        using var card = M3Card.Begin("##list_vendor_purchases_card", "Automatic purchases",
+        using var card = M3Card.Begin("##list_vendor_purchases_card", "Material acquisition",
             FontAwesomeIcon.ShoppingCart, M3.AccentFor(2));
-        if (M3Widgets.Button("##editVendorPurchases", "Automatic purchases", M3ButtonStyle.Tonal,
+        if (M3Widgets.Button("##editVendorPurchases", "Material acquisition", M3ButtonStyle.Tonal,
                 FontAwesomeIcon.Pen))
         {
             _vendorPurchasePolicyPopup.Open(_list);

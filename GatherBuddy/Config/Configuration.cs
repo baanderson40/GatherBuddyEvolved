@@ -76,6 +76,7 @@ public partial class Configuration : IPluginConfiguration
     // Vulcan Configs
     public AutomaticVendorPurchasePolicy AutomaticVendorPurchases { get; set; } = new();
     public Marketboard.MarketboardPurchaseSettings AutomaticMarketboardPurchases { get; set; } = new();
+    public MobHuntSettings MobHunting { get; set; } = new();
     public RaphaelSolveCoordinatorConfig RaphaelSolverConfig { get; set; } = new();
     public Vulcan.StandardSolverConfig StandardSolverConfig { get; set; } = new();
     public VulcanRepairConfig VulcanRepairConfig { get; set; } = new();
@@ -251,6 +252,8 @@ public partial class Configuration : IPluginConfiguration
                 changed |= config.AutomaticMarketboardPurchases == null;
                 config.AutomaticMarketboardPurchases ??= new();
                 changed |= config.AutomaticMarketboardPurchases.Normalize();
+                changed |= config.MobHunting == null;
+                config.MobHunting ??= new();
                 changed |= purchaseTrace.Events.Count > 0;
                 Plugin.AcquisitionTraceLogger.Write(purchaseTrace);
                 changed |= config.AutoGatherConfig == null;

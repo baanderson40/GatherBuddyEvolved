@@ -16,6 +16,8 @@ public static partial class CraftingGatherBridge
         public bool RepeatsList => repeatCount.HasValue;
         public MarketboardPurchaseSettings? CapturedGlobalMarketboard { get; } = repeatCount.HasValue
             ? GatherBuddy.Config.AutomaticMarketboardPurchases.Clone() : null;
+        public MobHuntSettings? CapturedGlobalMobHunting { get; } = repeatCount.HasValue
+            ? GatherBuddy.Config.MobHunting.Snapshot() : null;
         public int Count => repeatCount ?? Lists.Length;
         public CraftingListDefinition CurrentList => Lists[RepeatsList ? 0 : Index];
         public CraftingFolderInventory Inventory { get; } = new();
@@ -144,7 +146,7 @@ public static partial class CraftingGatherBridge
         try
         {
             var list = run.CurrentList;
-            var plan = CraftingExecutionPlan.CreateForFolder(list, run.Inventory, run.CapturedGlobalMarketboard);
+            var plan = CraftingExecutionPlan.CreateForFolder(list, run.Inventory, run.CapturedGlobalMarketboard, run.CapturedGlobalMobHunting);
             var ephemeralListId = run.RepeatsList && list.Ephemeral && run.Index + 1 == run.Count
                 ? (int?)list.ID : null;
             if (!StartQueueCraftAndGather(plan, list.Consumables, ephemeralListId))

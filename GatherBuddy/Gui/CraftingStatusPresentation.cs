@@ -58,6 +58,7 @@ internal static class CraftingStatusPresentation
             CraftingQueueProcessor.QueueState.WaitingForVendorData => "Waiting for vendor data",
             CraftingQueueProcessor.QueueState.PurchasingMaterials => "Purchasing",
             CraftingQueueProcessor.QueueState.WaitingForVendorCleanup => "Vendor cleanup",
+            CraftingQueueProcessor.QueueState.HuntingMaterials => "Hunting materials",
             CraftingQueueProcessor.QueueState.PlanningMarketboard => "Checking Market Board",
             CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval => "Market Board approval",
             CraftingQueueProcessor.QueueState.MarketboardTravel => "Market Board travel",

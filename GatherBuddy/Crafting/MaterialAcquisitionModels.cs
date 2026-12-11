@@ -38,6 +38,7 @@ public enum MaterialShortageReason
     VendorDataUnavailable,
     BundleQuantityMismatch,
     PurchasingDisabled,
+    HuntShortage,
 }
 
 // Loading is deliberately not a shortage: the coordinator must wait before concluding no offer exists.

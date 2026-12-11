@@ -749,6 +749,7 @@ public class CraftingListManager
             source.VendorPurchases?.DrainLoadDiagnostics(purchaseTrace, "ImportedList.VendorPurchases");
             newList.VendorPurchases = source.VendorPurchases?.Clone(purchaseTrace) ?? new();
             newList.CustomMarketboardPurchases = source.CustomMarketboardPurchases?.Clone();
+            newList.CustomMobHunting = source.CustomMobHunting?.Snapshot();
             newList.MaterialAcquisitionMethods = source.MaterialAcquisitionMethods == null
                 ? []
                 : new(source.MaterialAcquisitionMethods);

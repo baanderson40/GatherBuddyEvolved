@@ -84,7 +84,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
         MaterialPurchaseCandidate? PurchaseCandidate = null,
         uint AutoPurchaseCurrencyItemId = 0,
         MaterialAcquisitionMethod? AcquisitionMethod = null,
-        bool PurchaseDataPending = false);
+        bool PurchaseDataPending = false,
+        IngredientQualityDemand HuntDemand = default,
+        bool CountRetainersForHunt = false,
+        IngredientQualityDemand MissingHuntDemand = default,
+        bool IsAcquisitionMaterial = false);
 
     private sealed record MaterialPanel(
         string Id,
@@ -645,10 +649,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 var relevantOffers = method.Kind == MaterialAcquisitionMethodKind.Currency
                     ? itemOffers.Where(offer => offer.Costs.All(cost => cost.CurrencyItemId == method.CurrencyItemId))
                     : itemOffers;
-                var candidate = method.Kind == MaterialAcquisitionMethodKind.Gather
-                    ? MaterialPurchaseCandidate.None("Gather selected for this material; automatic purchasing is skipped.")
+                var acquisitionMaterial = !entry.IsPrecraft && acquisitionItems.ContainsKey(entry.ItemId);
+                var candidate = !method.UsesVendor
+                    ? MaterialPurchaseCandidate.None("A non-vendor source is selected for this material.")
                     : MaterialPurchasePresentation.Classify(entry.ItemId, demand,
-                    !entry.IsPrecraft && acquisitionItems.ContainsKey(entry.ItemId), context.Policy, offerSnapshot.Status,
+                    acquisitionMaterial, context.Policy, offerSnapshot.Status,
                     relevantOffers, currentSeals);
                 var autoPurchaseCurrency = candidate.IsCandidate
                     ? ResolveAutoPurchaseCurrency(entry.CurrencyOptions, relevantOffers, context.Policy, currentSeals)
@@ -659,6 +664,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
                     AutoPurchaseCurrencyItemId = autoPurchaseCurrency,
                     AcquisitionMethod = method,
                     PurchaseDataPending = offerSnapshot.Status != VendorOfferDataStatus.Ready,
+                    IsAcquisitionMaterial = acquisitionMaterial,
                 };
                 if (entry.EffectiveAvailable < entry.Needed)
                 {
@@ -865,7 +871,18 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var skipExtras = CraftingRowIcons.IsElementalCrystal(itemId);
         var currencyOptions = skipExtras ? [] : ResolveCurrencyOptions(itemId);
         var dropInfo = skipExtras ? MobDropItemInfo.Empty : MobDropInfoCache.GetDropInfoForItem(itemId);
-        entry = new MaterialEntry(itemId, have, retNQ, retHQ, needed, effectiveAvailable, item.Name.ExtractText(), item.Icon, isPrecraft, currencyOptions, dropInfo);
+        var huntDemand = !isPrecraft && dropInfo.HasData
+            ? settledDemand ?? _editor?.GetDisplayIngredientDemands().GetValueOrDefault(itemId) ?? default
+            : default;
+        var missingHuntDemand = huntDemand;
+        if (huntDemand.Total > 0 && _editor != null)
+        {
+            var (nq, hq) = _editor.GetInventorySplitCounts(itemId);
+            missingHuntDemand = huntDemand.ConsumeSplit(
+                nq + (countRetainersTowardNeed ? retNQ : 0), hq + (countRetainersTowardNeed ? retHQ : 0), out _, out _);
+        }
+        entry = new MaterialEntry(itemId, have, retNQ, retHQ, needed, effectiveAvailable, item.Name.ExtractText(), item.Icon, isPrecraft, currencyOptions, dropInfo,
+            HuntDemand: huntDemand, CountRetainersForHunt: countRetainersTowardNeed, MissingHuntDemand: missingHuntDemand);
         return true;
     }
 
@@ -1429,6 +1446,9 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var totals = new Dictionary<uint, (long Amount, string Name, ushort IconId)>();
         foreach (var entry in entries)
         {
+            if (entry.AcquisitionMethod?.Kind == MaterialAcquisitionMethodKind.Hunt)
+                continue;
+
             var quantity = ignoreOwned
                 ? entry.Needed
                 : entry.Needed - entry.EffectiveAvailable;
@@ -1444,6 +1464,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
             }
 
             var option = entry.CurrencyOptions[IndexOfCurrencyOption(entry.CurrencyOptions, selectedCurrencyId)];
+            // The display fallback can find a gemstone exchange even when the list cannot use it.
+            if (option.Group == VendorCurrencyGroup.BicolorGemstones
+                && entry.PurchaseCandidate?.Currencies.Contains(VendorCurrencyGroup.BicolorGemstones) != true)
+                continue;
+
             var totalCost = (long)option.CostPerItem * quantity;
             if (totals.TryGetValue(option.CurrencyItemId, out var existing))
             {
@@ -1570,36 +1595,67 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var canGather = !entry.IsPrecraft && (GatherBuddy.GameData.Gatherables.ContainsKey(rawItemId)
             || GatherBuddy.GameData.Fishes.ContainsKey(rawItemId));
         var selected = entry.AcquisitionMethod ?? MaterialAcquisitionMethod.Auto;
+        var context = _editor?.GetMaterialPurchaseDisplayContext();
+        var isActiveRun = context?.RunId.HasValue == true;
+        var purchasePolicy = context?.Policy;
+        var currencyOptions = entry.CurrencyOptions.Where(option => purchasePolicy?.Enabled == true
+            && purchasePolicy.Allows(option.Group, option.CurrencyItemId)
+            && purchasePolicy.GetMaximumSpendPerRun(option.CurrencyItemId) != 0).ToArray();
+        var isMobDrop = entry.IsAcquisitionMaterial && CraftingAcquisitionPort.IsMobDrop(entry.ItemId, canGather);
+        var run = _folderPlan ?? (isActiveRun ? _editor?.GetActiveExecutionPlan() : null);
+        var canHunt = isMobDrop && _editor != null && run?.InventoryOnly != true
+            && CanOfferHunter(entry, ResolveMobHuntSettings(run, _editor)) && MobHuntService.Available;
         var selectedCurrency = entry.CurrencyOptions.FirstOrDefault(option => option.CurrencyItemId == selected.CurrencyItemId);
         var selectedCurrencyAvailable = selected.Kind != MaterialAcquisitionMethodKind.Currency
-            || entry.CurrencyOptions.Any(option => option.CurrencyItemId == selected.CurrencyItemId);
-        var staleChoice = !entry.PurchaseDataPending
-            && (selected.Kind == MaterialAcquisitionMethodKind.Gather && !canGather
-                || selected.Kind == MaterialAcquisitionMethodKind.Currency && !selectedCurrencyAvailable);
-        var methodCount = entry.CurrencyOptions.Count + (canGather ? 1 : 0);
-        var needsPicker = methodCount > 1 || staleChoice;
+            || currencyOptions.Any(option => option.CurrencyItemId == selected.CurrencyItemId);
+        var blockedCurrency = selected.Kind == MaterialAcquisitionMethodKind.Currency
+            && selectedCurrency.CurrencyItemId != 0 && !selectedCurrencyAvailable;
+        var staleChoice = selected.Kind == MaterialAcquisitionMethodKind.Gather && !canGather
+            || selected.Kind == MaterialAcquisitionMethodKind.Currency && !selectedCurrencyAvailable && !entry.PurchaseDataPending
+            || selected.Kind == MaterialAcquisitionMethodKind.Hunt && !canHunt;
+        var methodCount = currencyOptions.Length + (canGather ? 1 : 0);
+        var needsPicker = methodCount > 1 || selected.Kind != MaterialAcquisitionMethodKind.Auto
+            || canHunt || isMobDrop && currencyOptions.Length > 0;
+        var huntTooltip = canHunt
+            ? "Hunt only: use WahTools Hunter, up to 999 kills. No vendor or Market Board fallback."
+            : "The saved Hunt choice is unavailable. Check the list's mob hunting settings, the item’s drop data, and WahTools Hunter.";
         var label = selected.Kind switch
         {
             MaterialAcquisitionMethodKind.Gather => "Gather",
+            MaterialAcquisitionMethodKind.Hunt => canHunt ? "Hunt" : "Hunt !",
             MaterialAcquisitionMethodKind.Currency when selectedCurrencyAvailable
                 => CompactCurrencyName(selectedCurrency.Group),
+            MaterialAcquisitionMethodKind.Currency when blockedCurrency => "Blocked",
             MaterialAcquisitionMethodKind.Currency => "Unsupported",
             _ => "Auto",
         };
-        if (entry.PurchaseDataPending && entry.CurrencyOptions.Count == 0)
-            label = canGather ? "Gather*" : "Checking";
-        else if (!staleChoice && methodCount == 0)
-            label = "Manual";
-        else if (!staleChoice && methodCount == 1 && selected.Kind == MaterialAcquisitionMethodKind.Auto)
-            label = canGather ? "Gather" : CompactCurrencyName(entry.CurrencyOptions[0].Group);
-        var purchasePolicy = _editor?.GetMaterialPurchaseDisplayContext().Policy;
-        if (selected.Kind == MaterialAcquisitionMethodKind.Currency && selectedCurrencyAvailable && purchasePolicy != null
-            && (!purchasePolicy.Enabled || !purchasePolicy.Allows(selectedCurrency.Group, selectedCurrency.CurrencyItemId)))
-            label += " !";
-        else if (selected.Kind == MaterialAcquisitionMethodKind.Auto && !canGather && entry.CurrencyOptions.Count == 1
-            && purchasePolicy != null
-            && (!purchasePolicy.Enabled || !purchasePolicy.Allows(entry.CurrencyOptions[0].Group, entry.CurrencyOptions[0].CurrencyItemId)))
-            label += " !";
+        if (selected.Kind == MaterialAcquisitionMethodKind.Auto)
+        {
+            if (entry.PurchaseDataPending && methodCount <= 1)
+                label = canGather ? "Gather*" : "Checking";
+            else if (methodCount == 0)
+                label = "Manual";
+            else if (methodCount == 1)
+                label = canGather ? "Gather" : CompactCurrencyName(currencyOptions[0].Group);
+        }
+        else if (selected.Kind == MaterialAcquisitionMethodKind.Currency && entry.PurchaseDataPending)
+            label = "Checking";
+
+        string? automaticSources = null;
+        if (_editor != null && isMobDrop && selected.Kind == MaterialAcquisitionMethodKind.Auto)
+        {
+            if (run == null || run.MaterialAcquisitionMethods.GetValueOrDefault(entry.ItemId, MaterialAcquisitionMethod.Auto)
+                    .Kind == MaterialAcquisitionMethodKind.Auto)
+            {
+                var display = GetMobDropAcquisitionDisplay(entry, run, _editor);
+                label = display.Label;
+                automaticSources = display.Tooltip;
+            }
+        }
+        var selectionTooltip = blockedCurrency ? $"{selectedCurrency.Name} is blocked by the list's acquisition policy."
+            : selected.Kind == MaterialAcquisitionMethodKind.Hunt ? huntTooltip
+            : isMobDrop && selected.Kind == MaterialAcquisitionMethodKind.Currency && selectedCurrencyAvailable
+                ? $"Prefer {selectedCurrency.Name}: use only this currency. Hunter and Market Board are skipped." : null;
 
         if (!needsPicker || _folderPlan != null || _folderPreviewEditor != null)
         {
@@ -1609,7 +1665,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
             ImGui.TextUnformatted(label);
             if (ImGui.IsItemHovered())
             {
-                if (entry.PurchaseDataPending && entry.CurrencyOptions.Count == 0)
+                if (automaticSources != null)
+                    M3Tooltip.Show(automaticSources);
+                else if (selectionTooltip != null)
+                    M3Tooltip.Show(selectionTooltip);
+                else if (entry.PurchaseDataPending && entry.CurrencyOptions.Count == 0)
                     M3Tooltip.Show("Checking supported vendor purchase methods.");
                 else if (label == "Manual")
                     M3Tooltip.Show(entry.PurchaseCandidate?.Reason ?? "No supported automatic acquisition method.");
@@ -1617,12 +1677,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
                     M3Tooltip.Show($"Prefer {selectedCurrency.Name}: buy with this currency, then gather the remainder. No other currency will be used.");
                 else if (canGather)
                     M3Tooltip.Show("Gather is the only supported automatic acquisition method.");
-                else if (entry.CurrencyOptions.Count == 1 && !canGather
-                    && (purchasePolicy?.Enabled != true
-                        || !purchasePolicy.Allows(entry.CurrencyOptions[0].Group, entry.CurrencyOptions[0].CurrencyItemId)))
-                    M3Tooltip.Show($"{entry.CurrencyOptions[0].Name} is supported, but disabled by this list's purchase policy.");
-                else if (entry.CurrencyOptions.Count == 1)
-                    M3Tooltip.Show($"Only supported purchase method: {entry.CurrencyOptions[0].Name}.");
+                else if (currencyOptions.Length == 1)
+                    M3Tooltip.Show($"Only eligible purchase method: {currencyOptions[0].Name}.");
             }
             return;
         }
@@ -1631,15 +1687,17 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var comboWidth = MathF.Min(availableWidth, ImGui.CalcTextSize(label).X + VulcanUiScaling.Scaled(38f));
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + MathF.Max(0f, (availableWidth - comboWidth) * 0.5f));
         ImGui.SetNextItemWidth(comboWidth);
-        var context = _editor?.GetMaterialPurchaseDisplayContext();
-        var isActiveRun = context?.RunId.HasValue == true;
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding,
             new Vector2(VulcanUiScaling.Scaled(14f), ImGui.GetStyle().FramePadding.Y));
         var comboOpen = ImGui.BeginCombo($"##acquisition_method_{entry.ItemId}", label);
         ImGui.PopStyleVar();
         if (!comboOpen)
         {
-            if (isActiveRun && ImGui.IsItemHovered())
+            if (automaticSources != null && ImGui.IsItemHovered())
+                ImGui.SetTooltip(automaticSources);
+            else if (selectionTooltip != null && ImGui.IsItemHovered())
+                ImGui.SetTooltip(selectionTooltip);
+            else if (isActiveRun && ImGui.IsItemHovered())
                 ImGui.SetTooltip("Saved for the next run. The active run uses its captured acquisition settings.");
             else if (ImGui.IsItemHovered())
                 ImGui.SetTooltip(selected.Kind switch
@@ -1654,7 +1712,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
 
         if (staleChoice)
         {
-            ImGui.TextDisabled("Saved choice is no longer supported.");
+            ImGui.TextDisabled(selectionTooltip ?? "Saved choice is no longer supported.");
             if (ImGui.Selectable("Reset to Auto"))
                 _editor?.SetMaterialAcquisitionMethod(entry.ItemId, MaterialAcquisitionMethod.Auto);
             ImGui.Separator();
@@ -1663,20 +1721,101 @@ public class CraftingMaterialsWindow : M3PanelWindow
             _editor?.SetMaterialAcquisitionMethod(entry.ItemId, MaterialAcquisitionMethod.Auto);
         if (canGather && ImGui.Selectable("Gather", selected.Kind == MaterialAcquisitionMethodKind.Gather))
             _editor?.SetMaterialAcquisitionMethod(entry.ItemId, MaterialAcquisitionMethod.Gather);
-        foreach (var currency in entry.CurrencyOptions)
+        foreach (var currency in currencyOptions)
         {
             var isSelected = selected.Kind == MaterialAcquisitionMethodKind.Currency
                 && selected.CurrencyItemId == currency.CurrencyItemId;
-            var optionLabel = canGather ? $"Prefer {currency.Name}" : $"Buy with {currency.Name}";
+            var optionLabel = canGather || isMobDrop ? $"Prefer {currency.Name}" : $"Buy with {currency.Name}";
             if (ImGui.Selectable(optionLabel, isSelected))
                 _editor?.SetMaterialAcquisitionMethod(entry.ItemId, MaterialAcquisitionMethod.BuyWith(currency.CurrencyItemId));
-            if (ImGui.IsItemHovered() && context != null
-                && (!context.Policy.Enabled || !context.Policy.Allows(currency.Group, currency.CurrencyItemId)))
-                M3Tooltip.Show($"{currency.Name} is supported, but disabled by this list's purchase policy. Gathering fallback remains available.");
+            if (isMobDrop && ImGui.IsItemHovered())
+                M3Tooltip.Show("Use only this currency. Hunter and Market Board are skipped.");
+        }
+        if (canHunt)
+        {
+            if (ImGui.Selectable("Hunt", selected.Kind == MaterialAcquisitionMethodKind.Hunt))
+                _editor?.SetMaterialAcquisitionMethod(entry.ItemId, MaterialAcquisitionMethod.Hunt);
+            if (ImGui.IsItemHovered())
+                M3Tooltip.Show(huntTooltip);
         }
         ImGui.EndCombo();
         if (isActiveRun && ImGui.IsItemHovered())
             ImGui.SetTooltip("Saved for the next run. The active run uses its captured acquisition settings.");
+    }
+
+    private static MobHuntSettings ResolveMobHuntSettings(CraftingExecutionPlan? run, CraftingListEditor editor)
+    {
+        var list = editor.PlanningList;
+        return run?.MobHunting
+            ?? MobHuntSettings.Resolve(list.VendorPurchases.Mode, GatherBuddy.Config.MobHunting, list.CustomMobHunting);
+    }
+
+    private static bool CanOfferHunter(MaterialEntry entry, MobHuntSettings settings)
+    {
+        var demand = entry.MissingHuntDemand.Total > 0 ? entry.MissingHuntDemand : entry.HuntDemand;
+        return settings.Enabled && demand.Total > demand.RequiredHQ
+            && entry.DropInfo.Mobs.Any(CraftingAcquisitionPort.HasHuntZone);
+    }
+
+    private static (string Label, string Tooltip) GetMobDropAcquisitionDisplay(
+        MaterialEntry entry, CraftingExecutionPlan? run, CraftingListEditor editor)
+    {
+        if (run?.InventoryOnly == true)
+            return ("Manual", "Craft Only uses available inventory; automatic acquisition is skipped.");
+
+        var list = editor.PlanningList;
+        var huntSettings = ResolveMobHuntSettings(run, editor);
+        var marketSettings = run?.MarketboardPurchases ?? CraftingExecutionPlan.ResolveMarketboardSettings(list);
+        var demand = entry.MissingHuntDemand.Total > 0 ? entry.MissingHuntDemand : entry.HuntDemand;
+        var canUseNq = demand.Total > demand.RequiredHQ;
+        var huntConfigured = CanOfferHunter(entry, huntSettings);
+        var canHunt = huntConfigured && MobHuntService.Available;
+        var hunterUnavailable = huntConfigured && !canHunt ? " WahTools Hunter IPC is unavailable." : "";
+        var canBuyMarket = demand.Total > 0 && marketSettings.Enabled
+            && (marketSettings.AllowNonGilVendorFallback
+                || VendorShopResolver.IsInitialized && !VendorShopResolver.HasNonGilVendorRoute(entry.ItemId))
+            && GatherBuddy.MarketboardService?.GetItem(entry.ItemId) is { } marketItem
+            && (demand.RequiredHQ == 0 || marketItem.CanBeHq);
+        IReadOnlyList<VendorCurrencyGroup> vendorGroups = canUseNq && entry.PurchaseCandidate is { IsCandidate: true } candidate
+            ? candidate.Currencies
+            : [];
+        IReadOnlyList<MobDropSource> priority = huntSettings.Enabled ? huntSettings.Priority
+            : [MobDropSource.BicolorGemstones, MobDropSource.MarketBoard];
+        var deferGemstones = priority[0] != MobDropSource.BicolorGemstones;
+        var sources = new List<(string Label, string Name)>();
+        foreach (var group in vendorGroups)
+        {
+            if (group == VendorCurrencyGroup.BicolorGemstones && deferGemstones) continue;
+            sources.Add((CompactCurrencyName(group), group == VendorCurrencyGroup.BicolorGemstones
+                ? "Bicolor Gemstone exchange" : CompactCurrencyName(group) + " vendor"));
+        }
+        foreach (var source in priority)
+        {
+            switch (source)
+            {
+                case MobDropSource.BicolorGemstones when deferGemstones && vendorGroups.Contains(VendorCurrencyGroup.BicolorGemstones):
+                    sources.Add((CompactCurrencyName(VendorCurrencyGroup.BicolorGemstones), "Bicolor Gemstone exchange"));
+                    break;
+                case MobDropSource.Hunter when canHunt:
+                    sources.Add(("Hunt", "WahTools Hunter"));
+                    break;
+                case MobDropSource.MarketBoard when canBuyMarket:
+                    sources.Add(("Market Board", "Market Board"));
+                    break;
+            }
+        }
+
+        if (sources.Count == 0)
+        {
+            var pending = entry.PurchaseCandidate?.Kind == MaterialPurchaseCandidateKind.PendingData;
+            var reason = entry.PurchaseCandidate?.Reason ?? "No eligible automatic source.";
+            return (pending ? "Checking" : "Manual", reason + hunterUnavailable);
+        }
+        var order = string.Join(" → ", sources.Select(source => source.Name));
+        var tooltip = $"Automatic sources: {order}. Availability is checked when acquisition runs.";
+        if (entry.PurchaseCandidate?.Kind == MaterialPurchaseCandidateKind.PendingData)
+            tooltip += " Vendor data is still pending.";
+        return (sources.Count == 1 ? sources[0].Label : "Auto", tooltip + hunterUnavailable);
     }
 
     private static string CompactCurrencyName(VendorCurrencyGroup group) => group switch
@@ -1716,7 +1855,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
         return string.Join('\n', lines);
     }
 
-    private static void DrawMobDropPopup(MaterialEntry entry, string popupId)
+    private void DrawMobDropPopup(MaterialEntry entry, string popupId)
     {
         var width = VulcanUiScaling.Scaled(440f);
         ImGui.SetNextWindowSizeConstraints(new Vector2(width, 0f), new Vector2(width, VulcanUiScaling.Scaled(480f)));
@@ -1740,7 +1879,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
         }
     }
 
-    private static void DrawMobDropPopupContents(MaterialEntry entry)
+    private void DrawMobDropPopupContents(MaterialEntry entry)
     {
         var scale = M3.Scale;
         using (ImRaii.PushFont(M3.TitleMedium))
@@ -1749,6 +1888,10 @@ public class CraftingMaterialsWindow : M3PanelWindow
         }
 
         M3Text.Draw(BuildMobDropSummaryText(entry.DropInfo), M3TextStyle.Muted);
+        if (GatherBuddy.MobHunt.Active || !string.IsNullOrEmpty(GatherBuddy.MobHunt.Status))
+            M3Text.Draw(GatherBuddy.MobHunt.Status, M3TextStyle.Muted, true);
+        if (GatherBuddy.MobHunt.Owner == Guid.Empty && M3Widgets.Button("Stop hunt", "Stop hunt after combat"))
+            GatherBuddy.MobHunt.RequestStop(Guid.Empty);
         M3Widgets.Divider(4f);
 
         var zoneGroups = new List<(uint TerritoryTypeId, string ZoneName, List<(MobDropMobInfo Mob, MobDropZoneInfo Zone)> Entries, int Index)>();
@@ -1848,6 +1991,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
                     using var mobId = ImRaii.PushId($"{mob.BNpcNameId}_{zone.TerritoryTypeId}");
                     ImGui.Dummy(new Vector2(0f, 2f * scale));
                     ImGui.TextUnformatted(mobDisplayName);
+                    DrawManualMobHunt(entry, mob);
 
                     for (var clusterIndex = 0; clusterIndex < zone.Clusters.Count; clusterIndex++)
                     {
@@ -1875,6 +2019,40 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 M3Widgets.Divider(4f);
             }
         }
+    }
+
+    private void DrawManualMobHunt(MaterialEntry entry, MobDropMobInfo mob)
+    {
+        if (entry.HuntDemand.Total <= entry.HuntDemand.RequiredHQ) return;
+        if (M3Widgets.Button("##hunt_material", "Hunt with WahTools",
+                enabled: MobHuntService.Available && !GatherBuddy.MobHunt.Active,
+                tooltip: "Use Hunter to gather the live shortage, capped at 999 kills. Hunter chooses the zone."))
+            ImGui.OpenPopup("##confirm_hunt_material");
+        if (!ImGui.BeginPopup("##confirm_hunt_material")) return;
+        try
+        {
+            var missing = GetManualHuntShortage(entry);
+            M3Text.Draw($"Hunt {mob.MobName} for {Math.Max(0, missing)} × {entry.Name} (up to {MobHuntRun.KillCap} kills).", M3TextStyle.Body, true);
+            if (M3Widgets.Button("##confirm_hunt", "Start hunt", enabled: missing > 0)
+                && GatherBuddy.MobHunt.TryStart(Guid.Empty, mob.BNpcNameId, entry.ItemId, entry.Name, missing, manual: true))
+                ImGui.CloseCurrentPopup();
+        }
+        finally
+        {
+            ImGui.EndPopup();
+        }
+    }
+
+    private int GetManualHuntShortage(MaterialEntry entry)
+    {
+        if (!CraftingQueueProcessor.TryCaptureCraftInventory([entry.ItemId], out var inventory)) return 0;
+        var owned = inventory[entry.ItemId];
+        owned = _folderPlan?.FolderInventory?.Available(entry.ItemId, owned) ?? owned;
+        var retainer = entry.CountRetainersForHunt ? _editor?.GetRetainerSnapshot([entry.ItemId]) : null;
+        var remaining = entry.HuntDemand.ConsumeSplit(
+            owned.NQ + (retainer?.GetCountNQ(entry.ItemId) ?? 0),
+            owned.HQ + (retainer?.GetCountHQ(entry.ItemId) ?? 0), out _, out _);
+        return remaining.Total - remaining.RequiredHQ;
     }
 
     private static bool DrawZoneHeader(string id, string zoneName, string trailing, bool open, Vector4 tint, Vector2 size)

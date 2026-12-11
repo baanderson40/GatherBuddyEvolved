@@ -62,11 +62,13 @@ public partial class VulcanWindow
                 retainerBell.AutoNavigateToRetainerBell, v => retainerBell.AutoNavigateToRetainerBell = v);
         }
 
-        using (M3Card.Begin("vulcan_settings_automatic_purchases", "Automatic purchases", FontAwesomeIcon.ShoppingCart,
+        using (M3Card.Begin("vulcan_settings_automatic_purchases", "Material acquisition", FontAwesomeIcon.ShoppingCart,
                    M3.AccentFor(0)))
         {
             VendorPurchasePolicyUi.DrawGlobal();
             MarketboardPurchaseSettingsUi.DrawGlobal();
+            if (MobHuntSettingsUi.Draw(GatherBuddy.Config.MobHunting))
+                GatherBuddy.Config.Save();
         }
 
         using (M3Card.Begin("vulcan_settings_auto_retainer", "AutoRetainer", FontAwesomeIcon.Users, M3.AccentFor(1)))

@@ -470,6 +470,67 @@ public class CraftingAcquisitionTests
         Assert.Null(run.FinalPlan);
     }
 
+    [Fact]
+    public void VendorReceiptThenHunterThenMarketBoardUseFreshShortages()
+    {
+        var port = new Port
+        {
+            Demands = [new(100, IngredientQualityDemand.FromPreferNQ(10))],
+            FollowupSources = [MobDropSource.Hunter, MobDropSource.MarketBoard],
+            MarketboardPurchasesEnabled = true,
+            MarketboardProgress = MarketboardAcquisitionProgress.Complete,
+            StartHunt = true,
+        };
+        var run = Run(port);
+        run.Tick(Now);
+        port.Inventory[100] = new(4, 0);
+        port.Complete();
+        run.Tick(Now.AddSeconds(1));
+        Assert.Equal(CraftingAcquisitionState.Hunting, run.State);
+        Assert.Equal(6, port.HuntShortage);
+        Assert.Equal(0, port.MarketboardAdvances);
+
+        run.Tick(Now.AddMinutes(10));
+        Assert.Equal(0, port.MarketboardAdvances);
+        port.Inventory[100] = new(7, 0);
+        port.MobHuntActive = false;
+        run.Tick(Now.AddMinutes(11));
+        Assert.Equal(3, port.MarketboardShortage);
+        Assert.Equal(CraftingAcquisitionState.ReadyForGather, run.State);
+    }
+
+    [Fact]
+    public void ReorderedGemstonesRunAfterMarketBoardAndBeforeHunter()
+    {
+        var port = new Port
+        {
+            Demands = [new(100, IngredientQualityDemand.FromPreferNQ(10))],
+            FollowupSources = [MobDropSource.MarketBoard, MobDropSource.BicolorGemstones, MobDropSource.Hunter],
+            MarketboardPurchasesEnabled = true,
+            MarketboardProgress = MarketboardAcquisitionProgress.Complete,
+            StartHunt = true,
+            Balance = 0,
+        };
+        var run = Run(port);
+        run.Tick(Now);
+        run.Tick(Now.AddSeconds(1));
+        Assert.Equal(1, port.MarketboardAdvances);
+        Assert.Equal(0, port.GemstoneCaptures);
+        Assert.Equal(0, port.HuntShortage);
+
+        port.Balance = 50;
+        run.Tick(Now.AddSeconds(2));
+        Assert.Equal(1, port.GemstoneCaptures);
+        Assert.Equal(CraftingAcquisitionState.Purchasing, run.State);
+        Assert.NotEqual(Session, port.StartPlan!.SessionId);
+        port.Inventory[100] = new(5, 0);
+        port.Complete(session: port.StartPlan.SessionId);
+        run.Tick(Now.AddSeconds(3));
+        run.Tick(Now.AddSeconds(4));
+        Assert.Equal(CraftingAcquisitionState.Hunting, run.State);
+        Assert.Equal(5, port.HuntShortage);
+    }
+
     private sealed class Port : ICraftingAcquisitionPort
     {
         public List<AcquisitionMaterialDemand> Demands = [new(100, IngredientQualityDemand.FromPreferNQ(10), CanGatherNQ: true)];
@@ -485,12 +546,30 @@ public class CraftingAcquisitionTests
         public TransientVendorState State = TransientVendorState.Idle;
         public TransientVendorResult? Result;
         public bool MarketboardPurchasesEnabled { get; set; }
+        public IReadOnlyList<MobDropSource> FollowupSources { get; set; } = [MobDropSource.MarketBoard];
+        public bool MobHuntActive { get; set; }
+        public bool StartHunt { get; set; }
+        public int HuntShortage { get; private set; }
+        public int MarketboardShortage { get; private set; }
+        public int GemstoneCaptures { get; private set; }
         public MarketboardAcquisitionProgress MarketboardProgress { get; set; }
         public int MarketboardAdvances { get; private set; }
         public TransientVendorState PurchaseState => State;
         public TransientVendorResult? PurchaseResult => Result;
         public string PurchaseStatus => "Fake purchase status";
         public string MarketboardPurchaseStatus => "Fake Market Board status";
+        public MaterialAcquisitionPlanningInput? CaptureGemstones(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
+        {
+            GemstoneCaptures++;
+            return Capture(session, policy, allowPurchasing);
+        }
+        public bool TryStartMobHunt(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan)
+        {
+            if (!StartHunt) return false;
+            StartHunt = false;
+            HuntShortage = plan.Materials.Single().UnresolvedDemand.Total;
+            return MobHuntActive = true;
+        }
         public MaterialAcquisitionPlanningInput? Capture(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
         {
             Captures++;
@@ -513,7 +592,7 @@ public class CraftingAcquisitionTests
             State = TransientVendorState.Finished;
         }
         public MarketboardAcquisitionProgress AdvanceMarketboard(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan)
-        { MarketboardAdvances++; return MarketboardProgress; }
+        { MarketboardAdvances++; MarketboardShortage = plan.Materials.Sum(m => m.UnresolvedDemand.Total); return MarketboardProgress; }
         public bool CanContinue(out string reason) { reason = "Other work active"; return Safe; }
         public void Pause(Guid session) => Pauses++;
         public void Resume(Guid session) => Resumes++;

@@ -17,6 +17,10 @@ namespace GatherBuddy.Crafting;
 internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPlan) : ICraftingAcquisitionPort
 {
     private readonly MarketboardPurchaseSettings _marketboardSettings = executionPlan.MarketboardPurchases;
+    private readonly MobHuntSettings _mobHunting = executionPlan.MobHunting;
+    private readonly HashSet<uint> _attemptedHunts = new();
+    private DateTime? _mobDataWaitStarted;
+    private bool _waitingForExternalHunter;
     private readonly Dictionary<(uint ItemId, bool IsHq, string World), MarketboardOfferHistory> _marketboardOfferHistory = new();
     private readonly Dictionary<uint, ulong> _marketboardSpendByItem = new();
     private readonly HashSet<(uint ItemId, bool IsHq)> _marketboardFinishedTargets = new();
@@ -53,6 +57,17 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     public TransientVendorResult? PurchaseResult => Service.Execution.LastResult;
     public string PurchaseStatus => $"{Service.Execution.Status}. {GatherBuddy.VendorPurchaseManager.StatusText}";
     public bool MarketboardPurchasesEnabled => _marketboardSettings.Enabled;
+    private bool DeferGemstones => _mobHunting.Enabled && _mobHunting.Priority[0] != MobDropSource.BicolorGemstones;
+    public IReadOnlyList<MobDropSource> FollowupSources => !_mobHunting.Enabled
+        ? [MobDropSource.MarketBoard]
+        : _mobHunting.Priority.Where(source => source != MobDropSource.BicolorGemstones || DeferGemstones).ToArray();
+    private bool WaitingForMobData => !MobDropInfoCache.IsInitialized && _mobDataWaitStarted is { } since
+        && DateTime.UtcNow - since < CraftingAcquisitionCoordinator.DataTimeout;
+    public bool MobHuntActive => GatherBuddy.MobHunt.Owner == executionPlan.AcquisitionSessionId || WaitingForMobData
+        || _waitingForExternalHunter && !MobHuntService.HunterIdle;
+    public string MobHuntStatus => WaitingForMobData ? "Waiting for mob-drop data."
+        : _waitingForExternalHunter ? "Waiting for the existing WahTools hunt to end." : GatherBuddy.MobHunt.Status;
+    public void StopMobHunt(Guid session) => GatherBuddy.MobHunt.RequestStop(session);
     public string MarketboardPurchaseStatus => _marketboardStatus;
     public MarketboardPurchaseProposal? MarketboardProposal => _marketboardProposal;
     public bool TimedFallbackEnabled => MarketboardPurchasesEnabled && _marketboardSettings.BuyTimedNodeShortages;
@@ -116,8 +131,19 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         return TryGetNextTimedWindow(itemId, now, out var next) && next > now;
     }
 
-    public unsafe MaterialAcquisitionPlanningInput? Capture(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
+    public MaterialAcquisitionPlanningInput? Capture(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
+        => CaptureSnapshot(session, policy, allowPurchasing, gemstonesOnly: false);
+
+    public MaterialAcquisitionPlanningInput? CaptureGemstones(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing)
     {
+        executionPlan.AcquisitionRun.RegisterGemstoneSession(session);
+        return CaptureSnapshot(session, policy, allowPurchasing, gemstonesOnly: true);
+    }
+
+    private unsafe MaterialAcquisitionPlanningInput? CaptureSnapshot(Guid session, ResolvedVendorPurchasePolicy policy, bool allowPurchasing,
+        bool gemstonesOnly)
+    {
+        if (_mobHunting.Enabled) MobDropInfoCache.EnsureInitializeStarted();
         var manager = InventoryManager.Instance();
         if (manager == null || Dalamud.Objects.LocalPlayer == null || !GenericHelpers.IsScreenReady()) return null;
         if (RemainingRequirements == null) executionPlan.RefreshFromCurrentInventory();
@@ -148,6 +174,19 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             if (VendorShopResolver.IsInitialized) VendorNpcLocationCache.InitializeAsync(VendorShopResolver.AllVendorNpcIds);
             // Do not reserve currency for offers the transient executor cannot actually execute.
             snapshot = IntegratedMaterialOfferAdapter.Capture(requirements.Keys);
+            if (DeferGemstones)
+            {
+                MobDropInfoCache.EnsureInitializeStarted();
+                if (!MobDropInfoCache.IsInitialized)
+                    snapshot = snapshot with { Status = VendorOfferDataStatus.Loading };
+                else
+                {
+                    var mobDropIds = demands.Where(IsAutomaticMobDrop).Select(demand => demand.ItemId).ToHashSet();
+                    snapshot = snapshot with { Offers = snapshot.Offers.Where(offer =>
+                        (offer.CurrencyGroup == VendorCurrencyGroup.BicolorGemstones && mobDropIds.Contains(offer.ItemId))
+                        == gemstonesOnly).ToArray() };
+                }
+            }
             if (executionPlan.FolderInventory is { } folder)
                 snapshot = snapshot with { Offers = snapshot.Offers.Where(offer =>
                     !offer.Costs.Any(cost => folder.Protects(cost.CurrencyItemId))).ToArray() };
@@ -201,10 +240,61 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     public bool CanSwitchFromGathering()
         => IsAcquisitionReady(out _);
 
+    private static bool IsAutomaticMobDrop(AcquisitionMaterialDemand demand)
+        => IsAutomaticMobDrop(demand.ItemId, demand.Method, demand.CanGatherNQ);
+
+    internal static bool IsAutomaticMobDrop(uint itemId, MaterialAcquisitionMethod method, bool canGatherNq)
+        => method.Kind == MaterialAcquisitionMethodKind.Auto && IsMobDrop(itemId, canGatherNq);
+
+    internal static bool IsMobDrop(uint itemId, bool canGatherNq)
+        => !canGatherNq && MobDropInfoCache.IsKnownDropItem(itemId);
+
+    internal static bool HasHuntZone(MobDropMobInfo mob) => mob.Zones.Any(zone => zone.TerritoryTypeId != 0);
+
+    public bool TryStartMobHunt(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan)
+    {
+        _waitingForExternalHunter = false;
+        if (!_mobHunting.Enabled || !MobHuntService.Available || !CanContinue(out _)) return false;
+        if (!MobDropInfoCache.IsInitialized)
+        {
+            if (!plan.Materials.Any(material => material.UnresolvedDemand.Total > material.UnresolvedDemand.RequiredHQ))
+                return false;
+            _mobDataWaitStarted ??= DateTime.UtcNow;
+            return WaitingForMobData;
+        }
+        var candidates = input.Materials.Where(demand => (demand.Method.Kind is MaterialAcquisitionMethodKind.Auto or MaterialAcquisitionMethodKind.Hunt)
+                && IsMobDrop(demand.ItemId, demand.CanGatherNQ))
+            .Select(demand => demand.ItemId).ToHashSet();
+        foreach (var material in plan.Materials.OrderBy(material => material.ItemId))
+        {
+            var shortage = material.UnresolvedDemand.Total - material.UnresolvedDemand.RequiredHQ;
+            if (shortage <= 0 || !candidates.Contains(material.ItemId) || _attemptedHunts.Contains(material.ItemId))
+                continue;
+            var mob = MobDropInfoCache.GetDropInfoForItem(material.ItemId).Mobs
+                .Where(HasHuntZone)
+                .OrderByDescending(mob => mob.Zones.Any(zone => zone.TerritoryTypeId == Dalamud.ClientState.TerritoryType))
+                .ThenBy(mob => mob.BNpcNameId)
+                .FirstOrDefault();
+            if (mob == null) continue;
+            if (!MobHuntService.HunterIdle)
+            {
+                _waitingForExternalHunter = true;
+                return true;
+            }
+            _attemptedHunts.Add(material.ItemId);
+            var name = Dalamud.GameData.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(material.ItemId)?.Name.ExtractText()
+                ?? $"item {material.ItemId}";
+            if (GatherBuddy.MobHunt.TryStart(input.SessionId, mob.BNpcNameId, material.ItemId, name, shortage, manual: false))
+                return true;
+            GatherBuddy.Log.Information($"[Vulcan Acquisition][{input.SessionId}] Skipping Hunter for {name}: {GatherBuddy.MobHunt.Status}");
+        }
+        return false;
+    }
+
     private bool IsAcquisitionReady(out string reason)
     {
         reason = "Other vendor, travel, or player activity remains active; acquisition cannot advance safely.";
-        if (GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || GatherBuddy.VendorPurchaseManager.IsRunning
+        if (GatherBuddy.MobHunt.Active || GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue || GatherBuddy.VendorPurchaseManager.IsRunning
             || GatherBuddy.VendorBuyListManager.IsBusy || GatherBuddy.VendorNavigator.IsActive
             || !VendorInteractionHelper.IsReadyToLeaveVendor() || !Dalamud.ClientState.IsLoggedIn
             || Dalamud.Conditions[ConditionFlag.InCombat] || Dalamud.Conditions[ConditionFlag.Crafting]

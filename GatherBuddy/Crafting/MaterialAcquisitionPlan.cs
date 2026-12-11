@@ -11,12 +11,14 @@ public enum VendorOfferAccess { Unknown, Accessible, Inaccessible }
 public enum AcquisitionPlanningStatus { Ready, WaitingForVendorData, VendorDataUnavailable }
 public enum AcquisitionOfferRejectionKind { Unsupported, WrongGrandCompany, MissingLocation, VendorInaccessible, CurrencyDisallowed }
 public sealed record AcquisitionOfferRejectionSummary(AcquisitionOfferRejectionKind Kind, int OfferCount);
-public enum MaterialAcquisitionMethodKind { Auto, Gather, Currency }
+public enum MaterialAcquisitionMethodKind { Auto, Gather, Currency, Hunt }
 public sealed record MaterialAcquisitionMethod(MaterialAcquisitionMethodKind Kind, uint CurrencyItemId = 0)
 {
     public static MaterialAcquisitionMethod Auto { get; } = new(MaterialAcquisitionMethodKind.Auto);
     public static MaterialAcquisitionMethod Gather { get; } = new(MaterialAcquisitionMethodKind.Gather);
+    public static MaterialAcquisitionMethod Hunt { get; } = new(MaterialAcquisitionMethodKind.Hunt);
     public static MaterialAcquisitionMethod BuyWith(uint currencyItemId) => new(MaterialAcquisitionMethodKind.Currency, currencyItemId);
+    internal bool UsesVendor => Kind is MaterialAcquisitionMethodKind.Auto or MaterialAcquisitionMethodKind.Currency;
 }
 
 /// <summary>Total demand, not a net shortage. Repeated items are summed before inventory is consumed once.</summary>

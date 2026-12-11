@@ -12,9 +12,10 @@ public sealed class VendorPurchasePolicyPopup
     private CraftingListDefinition? _list;
     private VendorPurchaseListSettings _workingSettings = new();
     private Marketboard.MarketboardPurchaseSettings? _workingMarketboard;
+    private MobHuntSettings? _workingMobHunting;
 
     internal static RebornUI.HostedPanelWindow CreateWindow()
-        => new("GatherBuddyListVendorPurchases", "Automatic purchases", new Vector2(560f, 620f),
+        => new("GatherBuddyListVendorPurchases", "Material acquisition", new Vector2(560f, 620f),
             new Vector2(460f, 320f), bodyScrolls: false);
 
     public void Open(CraftingListDefinition list)
@@ -22,6 +23,7 @@ public sealed class VendorPurchasePolicyPopup
         _list = list;
         _workingSettings = list.VendorPurchases.Clone();
         _workingMarketboard = list.CustomMarketboardPurchases?.Clone();
+        _workingMobHunting = list.CustomMobHunting?.Snapshot();
         GatherBuddy.ListVendorPurchaseWindow?.Show(this, DrawContents, () => list.Name);
     }
 
@@ -35,9 +37,9 @@ public sealed class VendorPurchasePolicyPopup
         {
             if (body)
             {
-                using var card = M3Card.Begin("##listVendorPurchaseSettings", "Purchase policy",
+                using var card = M3Card.Begin("##listVendorPurchaseSettings", "Acquisition policy",
                     FontAwesomeIcon.ShoppingCart, M3.AccentFor(0));
-                VendorPurchasePolicyUi.DrawListSettings(_workingSettings, ref _workingMarketboard);
+                VendorPurchasePolicyUi.DrawListSettings(_workingSettings, ref _workingMarketboard, ref _workingMobHunting);
             }
         }
 
@@ -48,8 +50,9 @@ public sealed class VendorPurchasePolicyPopup
             {
                 _list.VendorPurchases = _workingSettings.Clone();
                 _list.CustomMarketboardPurchases = _workingMarketboard?.Clone();
+                _list.CustomMobHunting = _workingMobHunting?.Snapshot();
                 GatherBuddy.CraftingListManager.SaveList(_list);
-                M3Snackbar.Show($"Saved automatic purchases for {_list.Name}.");
+                M3Snackbar.Show($"Saved material acquisition settings for {_list.Name}.");
             }
             Close();
         }

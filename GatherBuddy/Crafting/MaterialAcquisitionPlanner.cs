@@ -26,7 +26,7 @@ public static class MaterialAcquisitionPlanner
         var needsVendors = input.Policy.Enabled && demands.Any(item =>
         {
             var remaining = RemainingDemand(input, item);
-            return item.Method.Kind != MaterialAcquisitionMethodKind.Gather
+            return item.Method.UsesVendor
                 && item.AllowPurchasing && remaining.Total > remaining.RequiredHQ;
         });
         var waiting = needsVendors && input.VendorDataStatus == VendorOfferDataStatus.Loading;
@@ -47,12 +47,12 @@ public static class MaterialAcquisitionPlanner
             }
             var remaining = demand;
             uint purchased = 0;
-            var offers = OrderOffers(input, input.Offers.Where(offer => offer.ItemId == item.ItemId
+            var offers = OrderOffers(input, input.Offers.Where(offer => item.Method.UsesVendor && offer.ItemId == item.ItemId
                 && (item.Method.Kind != MaterialAcquisitionMethodKind.Currency
                     || offer.Costs.All(cost => cost.CurrencyItemId == item.Method.CurrencyItemId)))).ToList();
             if (remaining.Total > remaining.RequiredHQ && !waiting)
             {
-                if (item.Method.Kind != MaterialAcquisitionMethodKind.Gather
+                if (item.Method.UsesVendor
                     && input.Policy.Enabled && item.AllowPurchasing && input.VendorDataStatus == VendorOfferDataStatus.Ready)
                 {
                     foreach (var offer in offers)
@@ -192,7 +192,9 @@ public static class MaterialAcquisitionPlanner
         }
         if (nqShortage > 0)
         {
-            if (!input.Policy.Enabled || !item.AllowPurchasing) Add(MaterialShortageReason.PurchasingDisabled);
+            if (item.Method.Kind == MaterialAcquisitionMethodKind.Hunt)
+                Add(MaterialShortageReason.HuntShortage, $"{nqShortage} units still need hunting; other sources are not selected.");
+            else if (!input.Policy.Enabled || !item.AllowPurchasing) Add(MaterialShortageReason.PurchasingDisabled);
             else if (input.VendorDataStatus == VendorOfferDataStatus.Unavailable) Add(MaterialShortageReason.VendorDataUnavailable);
             else if (eligible.Count > 0)
             {
