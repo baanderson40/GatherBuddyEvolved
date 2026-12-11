@@ -38,17 +38,16 @@ public partial class GatherBuddy
 
     private void InitializeCommands()
     {
-        _commands["/gatherbuddy"] = new CommandInfo(OnGatherBuddy)
+        _commands["/gbe"] = new CommandInfo(OnGatherBuddy)
         {
-            HelpMessage = "Use to open the GatherBuddy interface.",
-            ShowInHelp = false,
-        };
-
-        _commands["/gbr"] = new CommandInfo(OnGatherBuddy)
-        {
-            HelpMessage = "Use to open the GatherBuddy interface.",
+            HelpMessage = "Open the Gather Buddy Evolved interface.",
             ShowInHelp = true,
         };
+
+        foreach (var alias in new[] { "/gatherbuddy", "/gbr" })
+        {
+            _commands[alias] = new CommandInfo(OnGatherBuddy) { ShowInHelp = false };
+        }
 
         _commands["/gather"] = new CommandInfo(OnGather)
         {

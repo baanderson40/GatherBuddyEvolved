@@ -33,8 +33,9 @@ public partial class GatherBuddy : IDalamudPlugin
     public const string InternalName = "GatherBuddyEvolved";
     internal static MobHuntService MobHunt { get; } = new();
     internal const string DisplayName = "Gather Buddy Evolved";
-    // Keep existing automation clients and persisted window IDs working across the rebrand.
-    internal const string IpcNamespace = "GatherBuddyReborn";
+    internal const string IpcNamespace = InternalName;
+    internal const string LegacyIpcNamespace = "GatherBuddyReborn";
+    // Preserve persisted window IDs across the rebrand.
     private const string WindowSystemNamespace = "GatherBuddyReborn";
 
     public static string Name

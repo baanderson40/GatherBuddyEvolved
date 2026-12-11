@@ -2,7 +2,7 @@
 
 Lets other plugins start Vulcan, AutoGather and vendor runs, track them, and get an event when each one ends.
 
-- Every call is under `GatherBuddyReborn.` and takes at most one argument. List requests and results use JSON strings; version, capability, and control calls return typed values.
+- Every call is under `GatherBuddyEvolved.` and takes at most one argument. List requests and results use JSON strings; version, capability, and control calls return typed values.
 - A failed call replies `{"ok": false, "error": "..."}` instead of throwing.
 - A run only starts while GatherBuddy is idle (see `Automation.IsBusy`). These calls share the same crafting, gathering, and vendor engines as the [fork's commands and IPC](commands-and-ipc.md).
 - Each run uses a temporary list named `[IPC] <name>`, which is removed when the run ends.

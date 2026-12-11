@@ -50,7 +50,7 @@ public sealed partial class AutomationIpc : IDisposable
     public AutomationIpc(GatherBuddy plugin)
     {
         _plugin = plugin;
-        _ipcTokens = EzIPC.Init(this, GatherBuddy.IpcNamespace);
+        _ipcTokens = EzIPC.Init(this, GatherBuddy.IpcNamespace, aliasPrefix: GatherBuddy.LegacyIpcNamespace);
         CraftingGatherBridge.QueueEnding += OnCraftingQueueEnding;
         Dalamud.Framework.Update        += OnFrameworkUpdate;
         RemoveStaleOwnedGatherLists();

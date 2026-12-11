@@ -48,10 +48,11 @@ internal static class EzIPC
     private static readonly List<EzIPCDisposalToken> DisposalTokens = [];
     private static int _disposed;
 
-    public static EzIPCDisposalToken[] Init(object instance, string prefix, SafeWrapper safeWrapper = SafeWrapper.None)
+    public static EzIPCDisposalToken[] Init(object instance, string prefix, SafeWrapper safeWrapper = SafeWrapper.None,
+        string? aliasPrefix = null)
     {
         var type = instance.GetType();
-        return InitType(instance, type, prefix, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        return InitType(instance, type, prefix, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, aliasPrefix);
     }
 
     public static EzIPCDisposalToken[] Init(Type staticType, string prefix, SafeWrapper safeWrapper = SafeWrapper.None)
@@ -80,16 +81,24 @@ internal static class EzIPC
         }
     }
 
-    private static EzIPCDisposalToken[] InitType(object? instance, Type type, string prefix, BindingFlags flags)
+    private static EzIPCDisposalToken[] InitType(object? instance, Type type, string prefix, BindingFlags flags, string? aliasPrefix = null)
     {
         var tokens = new List<EzIPCDisposalToken>();
-        InitProviders(instance, type, prefix, flags, tokens);
+        InitProviders(instance, type, prefix, flags, tokens, aliasPrefix);
         InitSubscribers(instance, type, prefix, flags);
-        InitEvents(instance, type, prefix, flags);
+        InitEvents(instance, type, prefix, flags, aliasPrefix);
         return [.. tokens];
     }
 
-    private static void InitProviders(object? instance, Type type, string prefix, BindingFlags flags, List<EzIPCDisposalToken> tokens)
+    private static IEnumerable<string> ProviderNames(string name, bool applyPrefix, string prefix, string? aliasPrefix)
+    {
+        yield return applyPrefix ? $"{prefix}.{name}" : name;
+        if (applyPrefix && aliasPrefix != null && aliasPrefix != prefix)
+            yield return $"{aliasPrefix}.{name}";
+    }
+
+    private static void InitProviders(object? instance, Type type, string prefix, BindingFlags flags,
+        List<EzIPCDisposalToken> tokens, string? aliasPrefix)
     {
         foreach (var method in type.GetMethods(flags))
         {
@@ -99,19 +108,17 @@ internal static class EzIPC
                 continue;
             }
 
-            var ipcName = attr.IPCName ?? method.Name;
-            var fullName = attr.ApplyPrefix ? $"{prefix}.{ipcName}" : ipcName;
-
-            try
+            foreach (var fullName in ProviderNames(attr.IPCName ?? method.Name, attr.ApplyPrefix, prefix, aliasPrefix))
             {
-                if (RegisterProvider(fullName, method, instance) is { } token)
+                try
                 {
-                    tokens.Add(token);
+                    if (RegisterProvider(fullName, method, instance) is { } token)
+                        tokens.Add(token);
                 }
-            }
-            catch (Exception e)
-            {
-                GatherBuddy.Log?.Error($"Failed to register IPC provider {fullName}: {e.Message}");
+                catch (Exception e)
+                {
+                    GatherBuddy.Log?.Error($"Failed to register IPC provider {fullName}: {e.Message}");
+                }
             }
         }
     }
@@ -150,7 +157,7 @@ internal static class EzIPC
         }
     }
 
-    private static void InitEvents(object? instance, Type type, string prefix, BindingFlags flags)
+    private static void InitEvents(object? instance, Type type, string prefix, BindingFlags flags, string? aliasPrefix)
     {
         foreach (var field in type.GetFields(flags))
         {
@@ -160,28 +167,23 @@ internal static class EzIPC
                 continue;
             }
 
-            var ipcName = attr.IPCName ?? field.Name;
-            var fullName = attr.ApplyPrefix ? $"{prefix}.{ipcName}" : ipcName;
-
-            try
+            Delegate? publish = null;
+            foreach (var fullName in ProviderNames(attr.IPCName ?? field.Name, attr.ApplyPrefix, prefix, aliasPrefix))
             {
-                GatherBuddy.Log.Debug($"Initializing IPC event {fullName} (type: {field.FieldType.Name})");
-                var fieldType = field.FieldType;
-                var eventProvider = CreateEventProvider(fullName, fieldType);
-                if (eventProvider != null)
+                try
                 {
-                    field.SetValue(instance, eventProvider);
-                    GatherBuddy.Log.Debug($"Successfully initialized IPC event {fullName}");
+                    if (CreateEventProvider(fullName, field.FieldType) is { } eventProvider)
+                        publish = Delegate.Combine(publish, eventProvider);
+                    else
+                        GatherBuddy.Log.Error($"Failed to create IPC event {fullName}: unsupported type {field.FieldType.Name}");
                 }
-                else
+                catch (Exception e)
                 {
-                    GatherBuddy.Log.Error($"Failed to create event provider for {fullName} - CreateEventProvider returned null");
+                    GatherBuddy.Log.Error($"Failed to initialize IPC event {fullName}: {e}");
                 }
             }
-            catch (Exception e)
-            {
-                GatherBuddy.Log.Error($"Failed to initialize IPC event {fullName}: {e.Message}\n{e.StackTrace}");
-            }
+            if (publish != null)
+                field.SetValue(instance, publish);
         }
     }
 
@@ -335,12 +337,12 @@ internal static class EzIPC
         return null;
     }
 
-    private static object? CreateEventProvider(string name, Type delegateType)
+    private static Delegate? CreateEventProvider(string name, Type delegateType)
     {
         if (delegateType == typeof(Action))
         {
             var provider = Dalamud.PluginInterface.GetIpcProvider<object>(name);
-            return new Action(() => provider.SendMessage());
+            return new Action(() => SendEvent(name, provider.SendMessage));
         }
 
         if (!delegateType.IsGenericType)
@@ -348,20 +350,31 @@ internal static class EzIPC
             return null;
         }
 
-        var genericDef = delegateType.GetGenericTypeDefinition();
-        var genericArgs = delegateType.GetGenericArguments();
-
-        if (genericDef == typeof(Action<>))
+        if (delegateType.GetGenericTypeDefinition() == typeof(Action<>))
         {
-            var t1 = genericArgs[0];
-            var providerType = typeof(ICallGateProvider<,>).MakeGenericType(t1, typeof(object));
-            var getProviderMethod = FindPluginInterfaceMethod("GetIpcProvider", 2)
-                .MakeGenericMethod(t1, typeof(object));
-            var provider = getProviderMethod.Invoke(Dalamud.PluginInterface, [name]);
-            var sendMessageMethod = providerType.GetMethod("SendMessage");
-            return Delegate.CreateDelegate(delegateType, provider, sendMessageMethod!);
+            var factory = typeof(EzIPC).GetMethod(nameof(CreatePayloadEvent), BindingFlags.NonPublic | BindingFlags.Static)!;
+            return (Delegate?)factory.MakeGenericMethod(delegateType.GetGenericArguments()).Invoke(null, [name]);
         }
 
         return null;
+    }
+
+    private static Action<T> CreatePayloadEvent<T>(string name)
+    {
+        var provider = Dalamud.PluginInterface.GetIpcProvider<T, object>(name);
+        return payload => SendEvent(name, () => provider.SendMessage(payload));
+    }
+
+    private static void SendEvent(string name, Action send)
+    {
+        try
+        {
+            send();
+        }
+        catch (Exception ex)
+        {
+            // A subscriber throwing on one namespace must not block the other namespace.
+            GatherBuddy.Log?.Error($"Failed to publish IPC event {name}: {ex}");
+        }
     }
 }

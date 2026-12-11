@@ -26,8 +26,8 @@ PowerShell before the first launch. It copies the config and saved data from
 `%APPDATA%\XIVLauncher\pluginConfigs`, updates the saved assembly references,
 and refuses to overwrite existing Evolved files.
 Update the Dalamud dev-plugin entry to `GatherBuddy\bin\Debug\GatherBuddyEvolved.dll`
-in your checkout. Load only one build at a time; Evolved keeps the existing
-slash commands and `GatherBuddyReborn.*` IPC endpoints.
+in your checkout. Load only one build at a time. See the
+[commands and IPC reference](docs/commands-and-ipc.md) for the Evolved API.
 
 ## Support and Changes
 

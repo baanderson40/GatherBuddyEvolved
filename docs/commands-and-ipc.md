@@ -1,19 +1,6 @@
 # Gather Buddy Evolved slash commands and IPC
 
-This reference covers commands registered by Gather Buddy Evolved and IPC endpoints it provides to other plugins. Evolved uses the existing `GatherBuddyReborn.*` namespace for compatibility. IPCs from dependencies such as Lifestream, vnavmesh, and AutoRetainer are separate APIs.
-
-**Optional rod-fishing backend:** Enable **Use WahTools for rod fishing** in Auto-Gather settings and enable WahTools' Feesh module. Be sure Feesh is configured to travel and fish. Evolved sends one fish shortage at a time; Feesh chooses the spot and handles travel, bait (including purchases if enabled in Feesh), and fishing. Ordinary spearfishing still uses AutoHook.
-
-Use Feesh exclusively during an Evolved trip. Evolved calls `WahTools.Feesh.Stop()` for its accepted request when stopped, paused, or asked to yield to AutoRetainer, and calls `WahTools.Feesh.ReleaseHeldFish()` after settlement. These stock calls affect all Feesh activity or all IPC-owner holds, respectively. Evolved waits for the completion event, a stowed rod, and stable travel and inventory before starting other work. If a request cannot be confirmed, Evolved parks the run; stop Feesh and confirm the character is idle before reloading to recover any unresolved handoff.
-
-**Optional mob hunting:** In **Vulcan → Settings → Material acquisition**, enable **Enable mob hunting** and order the mob-drop sources (default: Bicolor Gemstones → WahTools Hunter → Market Board). Existing vendor and Market Board policies still apply, including Market Board fallback restrictions for items sold by non-gil vendors. Craft Only, explicit source choices, and gatherable NQ materials keep their existing rules. To select a specific mob instead, open the material's drop details and use **Hunt with WahTools**.
-
-In the materials window, **Acquire** shows **Hunt** when Hunter is the only eligible automatic source. If several sources apply, **Auto** lists their order on hover.
-For eligible mob drops, the **Acquire** picker offers **Auto**, **Prefer Bicolor Gemstones** when the list allows the exchange, and **Hunt** when Hunter is available and enabled for the list. **Auto** uses the configured source order. Explicit currency and Hunt choices skip other mob-drop sources and report any remaining shortage. A saved choice blocked by policy can be reset to **Auto**.
-
-In a crafting list's **Material acquisition** settings, **Use global settings** inherits the global policy. **Custom settings** can override the Hunter toggle and priority for that list. **Disabled** turns off automatic purchases and hunts while keeping normal gathering. Saved changes apply to the next run.
-
-Enable Hunter in WahTools and configure its navigation and combat dependencies. Evolved sends one `WahTools.Hunter.Hunt` request per material, capped at 999 kills. It checks inventory, waits for combat to clear, and calls `Stop` once for loot completion, pause, cancel, or AutoRetainer handoff. Treat Hunter as exclusive while Evolved owns a hunt. Evolved verifies the matching `HuntDone`, idle Hunter, and settled movement and inventory before continuing; an uncertain hunt blocks fallback.
+This reference covers commands registered by Gather Buddy Evolved and the `GatherBuddyEvolved.*` IPC endpoints it provides to other plugins. IPCs from dependencies such as Lifestream, vnavmesh, and AutoRetainer are separate APIs.
 
 ## Slash commands
 
@@ -23,16 +10,16 @@ Enable Hunter in WahTools and configure its navigation and combat dependencies. 
 
 | Command | Behavior |
 | --- | --- |
-| `/gbr`, `/gatherbuddy` | Toggle the GatherBuddy window. Both names accept the same subcommands. |
-| `/gbr vulcan` | Toggle the Vulcan window. |
-| `/gbr auto` | Toggle AutoGather. |
-| `/gbr auto on`, `/gbr auto off` | Enable or disable AutoGather. |
-| `/gbr identify` | Resolve the current gathering request and find its best location. |
-| `/gbr gearchange` | Equip the job's configured gearset for the current gathering target. |
-| `/gbr teleport` | Teleport to the aetheryte for the current gathering target. |
-| `/gbr mapmarker` | Flag the current gathering target on the map. |
-| `/gbr information` | Print information about the current gathering target. |
-| `/gbr waymarks` | Place the current location's configured waymarks if enabled. |
+| `/gbe`, `/gatherbuddy` | Toggle the Gather Buddy Evolved window. Both names accept the same subcommands. |
+| `/gbe vulcan` | Toggle the Vulcan window. |
+| `/gbe auto` | Toggle AutoGather. |
+| `/gbe auto on`, `/gbe auto off` | Enable or disable AutoGather. |
+| `/gbe identify` | Resolve the current gathering request and find its best location. |
+| `/gbe gearchange` | Equip the job's configured gearset for the current gathering target. |
+| `/gbe teleport` | Teleport to the aetheryte for the current gathering target. |
+| `/gbe mapmarker` | Flag the current gathering target on the map. |
+| `/gbe information` | Print information about the current gathering target. |
+| `/gbe waymarks` | Place the current location's configured waymarks if enabled. |
 | `/gather <item name>` | Run the configured gathering steps for an item, including location selection, teleport, gear change, and marking as configured. |
 | `/gatherbtn <item name>` | Do the same, restricted to Botanist. |
 | `/gathermin <item name>` | Do the same, restricted to Miner. |
@@ -116,16 +103,16 @@ The names below are exact. **Function** endpoints return a value via `InvokeFunc
 
 | Endpoint | Kind | Parameters | Return value or event payload |
 | --- | --- | --- | --- |
-| `GatherBuddyReborn.Version` | Function | None | `int`: general IPC version, currently `2`. |
-| `GatherBuddyReborn.Identify` | Function | `string text` | `uint`: identified gatherable or fish item ID; `0` if no match. |
-| `GatherBuddyReborn.Gather.Start` | Function | `uint itemId`, `string mode` | `string` (JSON): `{ accepted, itemId, mode, reason }`. A successful call launches a trip; it does not track item acquisition. |
-| `GatherBuddyReborn.IsAutoGatherEnabled` | Function | None | `bool`: whether AutoGather is enabled. |
-| `GatherBuddyReborn.GetAutoGatherStatusText` | Function | None | `string`: current AutoGather status text. |
-| `GatherBuddyReborn.SetAutoGatherEnabled` | Action | `bool enabled` | `void`; requests the enabled state. Read `IsAutoGatherEnabled` to verify the state after admission checks. |
-| `GatherBuddyReborn.TrySetAutoGatherEnabled` | Function | `bool enabled` | `bool`: `true` if AutoGather is in the requested state after the call, including if it was already there; `false` if the state differs. |
-| `GatherBuddyReborn.IsAutoGatherWaiting` | Function | None | `bool`: whether AutoGather is waiting. |
-| `GatherBuddyReborn.AutoGatherWaiting` | Event | None | No payload; raised when AutoGather enters waiting. |
-| `GatherBuddyReborn.AutoGatherEnabledChanged` | Event | `bool enabled` | No return; payload is the new enabled state. |
+| `GatherBuddyEvolved.Version` | Function | None | `int`: general IPC version, currently `2`. |
+| `GatherBuddyEvolved.Identify` | Function | `string text` | `uint`: identified gatherable or fish item ID; `0` if no match. |
+| `GatherBuddyEvolved.Gather.Start` | Function | `uint itemId`, `string mode` | `string` (JSON): `{ accepted, itemId, mode, reason }`. A successful call launches a trip; it does not track item acquisition. |
+| `GatherBuddyEvolved.IsAutoGatherEnabled` | Function | None | `bool`: whether AutoGather is enabled. |
+| `GatherBuddyEvolved.GetAutoGatherStatusText` | Function | None | `string`: current AutoGather status text. |
+| `GatherBuddyEvolved.SetAutoGatherEnabled` | Action | `bool enabled` | `void`; requests the enabled state. Read `IsAutoGatherEnabled` to verify the state after admission checks. |
+| `GatherBuddyEvolved.TrySetAutoGatherEnabled` | Function | `bool enabled` | `bool`: `true` if AutoGather is in the requested state after the call, including if it was already there; `false` if the state differs. |
+| `GatherBuddyEvolved.IsAutoGatherWaiting` | Function | None | `bool`: whether AutoGather is waiting. |
+| `GatherBuddyEvolved.AutoGatherWaiting` | Event | None | No payload; raised when AutoGather enters waiting. |
+| `GatherBuddyEvolved.AutoGatherEnabledChanged` | Event | `bool enabled` | No return; payload is the new enabled state. |
 
 Call `Gather.Start` from the Dalamud framework thread. `auto` matches `/gather`; `btn`, `min`, and `fish` match `/gatherbtn`, `/gathermin`, and `/gatherfish`. The call rejects incompatible items, unavailable locations, and active or unsafe game interactions. It does not enable continuous AutoGather.
 
@@ -137,14 +124,14 @@ the call. Use `IsAutoGatherEnabled` to read the current state separately.
 
 | Endpoint | Kind | Parameters | Return value |
 | --- | --- | --- | --- |
-| `GatherBuddyReborn.CraftingList.Version` | Function | None | `int`: contract version, currently `1`. |
-| `GatherBuddyReborn.CraftingList.Start` | Function | `int listId` | `string` (JSON): `{ accepted, operationId, listId, state }` or `{ accepted: false, errorCode, error }`. Acceptance means queued, not started. |
-| `GatherBuddyReborn.CraftingList.GetStartStatus` | Function | `string operationId` | `string` (JSON): `{ found, operationId, listId, state, message }` or `{ found: false, errorCode }`. |
-| `GatherBuddyReborn.CraftingRun.Version` | Function | None | `int`: contract version, currently `1`. |
-| `GatherBuddyReborn.CraftingRun.StartRecipe` | Function | `uint recipeId`, `int quantity` | `string` (JSON): `{ accepted, operationId, recipeId, quantity, state }` or `{ accepted: false, errorCode, error }`. `recipeId` is the recipe row ID, not its output item ID. |
-| `GatherBuddyReborn.CraftingRun.GetStatus` | Function | `string operationId` | `string` (JSON): `{ found, cancelRequested, status }` or `{ found: false, errorCode }`. |
-| `GatherBuddyReborn.CraftingRun.GetResult` | Function | `string operationId` | `string` (JSON): `{ found, available, operationId, result }` when finished, or `{ found, available: false, operationId, state }` while active. An invalid or unknown ID returns `{ found: false, errorCode }`. |
-| `GatherBuddyReborn.CraftingRun.Cancel` | Function | `string operationId` | `string` (JSON): `{ accepted, operationId, cancelRequested }` or `{ accepted: false, errorCode, error }`. Poll for the final result. |
+| `GatherBuddyEvolved.CraftingList.Version` | Function | None | `int`: contract version, currently `1`. |
+| `GatherBuddyEvolved.CraftingList.Start` | Function | `int listId` | `string` (JSON): `{ accepted, operationId, listId, state }` or `{ accepted: false, errorCode, error }`. Acceptance means queued, not started. |
+| `GatherBuddyEvolved.CraftingList.GetStartStatus` | Function | `string operationId` | `string` (JSON): `{ found, operationId, listId, state, message }` or `{ found: false, errorCode }`. |
+| `GatherBuddyEvolved.CraftingRun.Version` | Function | None | `int`: contract version, currently `1`. |
+| `GatherBuddyEvolved.CraftingRun.StartRecipe` | Function | `uint recipeId`, `int quantity` | `string` (JSON): `{ accepted, operationId, recipeId, quantity, state }` or `{ accepted: false, errorCode, error }`. `recipeId` is the recipe row ID, not its output item ID. |
+| `GatherBuddyEvolved.CraftingRun.GetStatus` | Function | `string operationId` | `string` (JSON): `{ found, cancelRequested, status }` or `{ found: false, errorCode }`. |
+| `GatherBuddyEvolved.CraftingRun.GetResult` | Function | `string operationId` | `string` (JSON): `{ found, available, operationId, result }` when finished, or `{ found, available: false, operationId, state }` while active. An invalid or unknown ID returns `{ found: false, errorCode }`. |
+| `GatherBuddyEvolved.CraftingRun.Cancel` | Function | `string operationId` | `string` (JSON): `{ accepted, operationId, cancelRequested }` or `{ accepted: false, errorCode, error }`. Poll for the final result. |
 
 Start states are `Queued`, `Starting`, `Started`, and `Rejected`. `GetStartStatus` tracks admission only; pass the same saved-list operation ID to `CraftingRun` to track completion. One run ID covers all repeats. A paused run is still active.
 
@@ -160,22 +147,22 @@ These endpoints edit AutoGather lists. They do not start crafting or gathering. 
 
 | Endpoint | Kind | Parameters | Return value |
 | --- | --- | --- | --- |
-| `GatherBuddyReborn.Crafting.AddMaterialsToList` | Function | `string listName`, `Dictionary<uint, int> materials`, `bool replace` | `int`: resulting entry count, or `0` on failure. Keys are item IDs. Unsupported items and nonpositive quantities are skipped; approved Diadem materials map to the required raw targets. Pass `false` to add quantities or `true` to replace the list contents. |
-| `GatherBuddyReborn.Crafting.AddItemToList` | Function | `string listName`, `uint itemId`, `uint quantity` | `int`: resulting entry count, or `0` on failure. Adds a raw gatherable or fish target. |
-| `GatherBuddyReborn.Crafting.DeleteList` | Function | `string listName` | `bool`: whether an IPC-created list was deleted. |
-| `GatherBuddyReborn.Crafting.GetListCount` | Function | `string listName` | `int`: entry count including disabled entries, or `-1` for missing or ambiguous names. |
+| `GatherBuddyEvolved.Crafting.AddMaterialsToList` | Function | `string listName`, `Dictionary<uint, int> materials`, `bool replace` | `int`: resulting entry count, or `0` on failure. Keys are item IDs. Unsupported items and nonpositive quantities are skipped; approved Diadem materials map to the required raw targets. Pass `false` to add quantities or `true` to replace the list contents. |
+| `GatherBuddyEvolved.Crafting.AddItemToList` | Function | `string listName`, `uint itemId`, `uint quantity` | `int`: resulting entry count, or `0` on failure. Adds a raw gatherable or fish target. |
+| `GatherBuddyEvolved.Crafting.DeleteList` | Function | `string listName` | `bool`: whether an IPC-created list was deleted. |
+| `GatherBuddyEvolved.Crafting.GetListCount` | Function | `string listName` | `int`: entry count including disabled entries, or `-1` for missing or ambiguous names. |
 
 ### NPC vendor purchases
 
 | Endpoint | Kind | Parameters | Return value or event payload |
 | --- | --- | --- | --- |
-| `GatherBuddyReborn.VendorPurchase.Version` | Function | None | `int`: contract version, currently `1`. |
-| `GatherBuddyReborn.VendorPurchase.Start` | Function | `string requestJson` | `string` (JSON): `{ accepted, duplicate, operationId, state }` on acceptance or `{ accepted: false, errorCode, error }` on rejection. |
-| `GatherBuddyReborn.VendorPurchase.StartWithBudget` | Function | `string requestJson` | `string` (JSON): same response as `Start`. Requires `maximumGil` in addition to the usual v1 fields. |
-| `GatherBuddyReborn.VendorPurchase.GetStatus` | Function | `string operationId` | `string` (JSON): `{ found, operationId, caller, requestId, state, createdAt, startedAt, cancelRequested, message }` or `{ found: false, errorCode }`. |
-| `GatherBuddyReborn.VendorPurchase.GetResult` | Function | `string operationId` | `string` (JSON): `found` and `available` indicate whether a terminal result exists. See result fields below. |
-| `GatherBuddyReborn.VendorPurchase.Cancel` | Function | `string operationId` | `string` (JSON): `{ accepted, duplicate, operationId, state }` on acceptance. Rejections include `accepted: false` and `errorCode`; an already-terminal operation also returns `state`. |
-| `GatherBuddyReborn.VendorPurchase.Completed` | Event | `string payloadJson` | No return. Payload is JSON `{ operationId }`; call `GetResult` for the outcome, including failures or cancellations. |
+| `GatherBuddyEvolved.VendorPurchase.Version` | Function | None | `int`: contract version, currently `1`. |
+| `GatherBuddyEvolved.VendorPurchase.Start` | Function | `string requestJson` | `string` (JSON): `{ accepted, duplicate, operationId, state }` on acceptance or `{ accepted: false, errorCode, error }` on rejection. |
+| `GatherBuddyEvolved.VendorPurchase.StartWithBudget` | Function | `string requestJson` | `string` (JSON): same response as `Start`. Requires `maximumGil` in addition to the usual v1 fields. |
+| `GatherBuddyEvolved.VendorPurchase.GetStatus` | Function | `string operationId` | `string` (JSON): `{ found, operationId, caller, requestId, state, createdAt, startedAt, cancelRequested, message }` or `{ found: false, errorCode }`. |
+| `GatherBuddyEvolved.VendorPurchase.GetResult` | Function | `string operationId` | `string` (JSON): `found` and `available` indicate whether a terminal result exists. See result fields below. |
+| `GatherBuddyEvolved.VendorPurchase.Cancel` | Function | `string operationId` | `string` (JSON): `{ accepted, duplicate, operationId, state }` on acceptance. Rejections include `accepted: false` and `errorCode`; an already-terminal operation also returns `state`. |
+| `GatherBuddyEvolved.VendorPurchase.Completed` | Event | `string payloadJson` | No return. Payload is JSON `{ operationId }`; call `GetResult` for the outcome, including failures or cancellations. |
 
 Example `requestJson`:
 
@@ -197,11 +184,11 @@ A ready result has `found: true` and `available: true`. It returns `operationId`
 
 | Endpoint | Kind | Parameters | Return value |
 | --- | --- | --- | --- |
-| `GatherBuddyReborn.MarketboardPurchase.Version` | Function | None | `int`: contract version, currently `1`. |
-| `GatherBuddyReborn.MarketboardPurchase.Start` | Function | `string requestJson` | `string` (JSON): `{ accepted, duplicate, operationId, phase }` or `{ accepted: false, errorCode, error }`. |
-| `GatherBuddyReborn.MarketboardPurchase.GetStatus` | Function | `string operationId` | `string` (JSON): `{ found, cancelRequested, status }` or `{ found: false, errorCode }`. |
-| `GatherBuddyReborn.MarketboardPurchase.GetResult` | Function | `string operationId` | `string` (JSON): `{ found, available, operationId, result }` when finished, or `{ found, available: false, operationId, phase }` while pending. Invalid or unknown IDs return `{ found: false, errorCode }`. |
-| `GatherBuddyReborn.MarketboardPurchase.Cancel` | Function | `string operationId` | `string` (JSON): `{ accepted, operationId, cancelRequested }` or `{ accepted: false, errorCode, error }`. Acceptance records cancellation; poll for the result. |
+| `GatherBuddyEvolved.MarketboardPurchase.Version` | Function | None | `int`: contract version, currently `1`. |
+| `GatherBuddyEvolved.MarketboardPurchase.Start` | Function | `string requestJson` | `string` (JSON): `{ accepted, duplicate, operationId, phase }` or `{ accepted: false, errorCode, error }`. |
+| `GatherBuddyEvolved.MarketboardPurchase.GetStatus` | Function | `string operationId` | `string` (JSON): `{ found, cancelRequested, status }` or `{ found: false, errorCode }`. |
+| `GatherBuddyEvolved.MarketboardPurchase.GetResult` | Function | `string operationId` | `string` (JSON): `{ found, available, operationId, result }` when finished, or `{ found, available: false, operationId, phase }` while pending. Invalid or unknown IDs return `{ found: false, errorCode }`. |
+| `GatherBuddyEvolved.MarketboardPurchase.Cancel` | Function | `string operationId` | `string` (JSON): `{ accepted, operationId, cancelRequested }` or `{ accepted: false, errorCode, error }`. Acceptance records cancellation; poll for the result. |
 
 Example `requestJson`:
 
