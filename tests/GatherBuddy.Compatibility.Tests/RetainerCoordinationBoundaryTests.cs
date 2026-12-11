@@ -160,6 +160,22 @@ public class RetainerCoordinationBoundaryTests
     }
 
     [Fact]
+    public void SequentialRestockChecksFreshUsableInventoryAndWaitsForRetainerDataBeforeBellSearch()
+    {
+        var startup = Calls("CraftingQueueProcessor", "UpdateRetainerHomeTravel").ToList();
+        Assert.True(startup.IndexOf("CheckSequentialRestockShortages") is >= 0
+            && startup.IndexOf("CheckSequentialRestockShortages") < startup.IndexOf("EnsureRetainerHomeWorld"));
+        Assert.True(startup.IndexOf("WaitForRetainerData") is >= 0
+            && startup.IndexOf("WaitForRetainerData") < startup.IndexOf("FindNearestBell"));
+        var check = Calls("CraftingQueueProcessor", "CheckSequentialRestockShortages");
+        Assert.Contains("RefreshFromCurrentInventory", check);
+        Assert.Contains("TryCaptureUsableInventory", check);
+        Assert.Contains("ConsumeSplit", check);
+        Assert.Contains("PauseSequentialRestock", Calls("CraftingQueueProcessor", "WaitForRetainerData"));
+        Assert.Contains("ReadTotalCount", Calls("RetainerTaskExecutor", "BuildWithdrawalPlan"));
+    }
+
+    [Fact]
     public void HousingInteriorIsCheckedBeforeHomeCommandReservation()
     {
         var tick = Calls("PreCraftHomeTravelHost", "Tick").ToList();

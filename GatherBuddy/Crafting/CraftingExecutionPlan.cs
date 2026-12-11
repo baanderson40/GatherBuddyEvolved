@@ -103,8 +103,8 @@ public sealed class CraftingExecutionPlan
         if (folderInventory != null) planningSnapshot.SkipFinalIfEnough = false;
         var useRetainerCraftableAvailability = planningSnapshot.SkipIfEnough
             && planningSnapshot.RetainerRestock
-            && AllaganTools.Enabled;
-        var resolvedPlan = BuildPlan(planningSnapshot, useRetainerCraftableAvailability, folderInventory);
+            && (folderInventory != null || AllaganTools.Enabled);
+        var resolvedPlan = BuildPlan(planningSnapshot, useRetainerCraftableAvailability && folderInventory == null, folderInventory);
         return new CraftingExecutionPlan(planningSnapshot, useRetainerCraftableAvailability, inventoryOnly, resolvedPlan, folderInventory,
             capturedGlobalMarketboard, capturedMobHunting);
     }
@@ -118,12 +118,12 @@ public sealed class CraftingExecutionPlan
 
     public void RefreshForRetainerWithdrawal()
     {
-        if (!_useRetainerCraftableAvailability)
+        if (!_useRetainerCraftableAvailability && FolderInventory == null)
         {
             return;
         }
 
-        ApplyResolvedPlan(BuildPlan(_planningSnapshot, true, FolderInventory));
+        ApplyResolvedPlan(BuildPlan(_planningSnapshot, _useRetainerCraftableAvailability, FolderInventory));
     }
 
     public void RefreshFromCurrentInventory()

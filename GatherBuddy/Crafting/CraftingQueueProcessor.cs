@@ -179,10 +179,15 @@ public partial class CraftingQueueProcessor
         _retainerBellNavigator = null;
         _retainerRestartAfterAr = false;
         _retainerUsesLocalBell = _retainerLocationFallback = false;
+        _checkedSequentialRestockShortages = false;
+        _retainerDataWaitSince = null;
         _retainerHomeWorld = new(Dalamud.PlayerState.ContentId);
         RetainerCoordinationStatus = string.Empty;
-        var hasRetainerWork = _retainerRestock && AllaganTools.Enabled
-            && (MaterialTargets.Count > 0 || RetainerPrecraftTargets.Count > 0);
+        var isSequentialList = executionPlan.FolderInventory != null;
+        var hasRetainerWork = _retainerRestock && (isSequentialList
+            || AllaganTools.Enabled && (MaterialTargets.Count > 0 || RetainerPrecraftTargets.Count > 0));
+        if (isSequentialList && !hasRetainerWork)
+            GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: skipped (disabled for this list).");
 
         if (hasRetainerWork)
         {
@@ -1474,6 +1479,7 @@ public partial class CraftingQueueProcessor
         // Queue startup must not interact with a bell before the framework's AR monitor can yield.
         _tasks.Add(() =>
         {
+            if (_executionPlan?.FolderInventory != null && !WaitForRetainerData()) return CraftingTasks.TaskResult.Retry;
             if (!EnsureRetainerWithdrawalProtection()) return CraftingTasks.TaskResult.Retry;
             try { BuildProtectedRetainerWithdrawalTasks(); }
             catch (Exception ex) when (ex is not (AccessViolationException or System.Runtime.InteropServices.SEHException))
@@ -1602,7 +1608,20 @@ public partial class CraftingQueueProcessor
                 if (result == CraftingTasks.TaskResult.Done)
                 {
                     if (_retainerExecutor.IsAborted)
+                    {
+                        if (_executionPlan?.FolderInventory != null)
+                        {
+                            PauseSequentialRestock(_retainerExecutor.PlanningFailure
+                                ?? "Retainer withdrawal did not finish. Resume to retry from current inventory.");
+                            return CraftingTasks.TaskResult.Retry;
+                        }
                         GatherBuddy.Log.Warning("[CraftingQueueProcessor] Retainer withdrawal aborted, rebuilding from current inventory");
+                    }
+                    else if (_executionPlan?.FolderInventory != null)
+                    {
+                        var outcome = _retainerExecutor.HasWithdrawalTargets ? "withdrawal complete" : "no matching retainer stock";
+                        GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: {outcome}.");
+                    }
                     else
                         GatherBuddy.Log.Information("[CraftingQueueProcessor] Retainer withdrawal complete");
                 }
@@ -1828,6 +1847,7 @@ public partial class CraftingQueueProcessor
         GatherBuddy.Log.Information("[CraftingQueueProcessor] Resuming queue");
         _paused = false;
         _pauseReason = string.Empty;
+        _retainerDataWaitSince = null;
         YesAlready.Lock();
         _preparationGate.Resume(_runClock.Elapsed);
 

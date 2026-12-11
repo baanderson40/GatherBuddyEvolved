@@ -8,10 +8,77 @@ public partial class CraftingQueueProcessor
 {
     private bool _retainerRestartAfterAr;
     private bool _retainerUsesLocalBell, _retainerLocationFallback;
+    private bool _checkedSequentialRestockShortages;
+    private TimeSpan? _retainerDataWaitSince;
     private RetainerHomeWorldGate? _retainerHomeWorld;
     private string _lastNavigationAdmission = string.Empty;
     private DateTime _nextNavigationAdmissionLog;
     public string RetainerCoordinationStatus { get; private set; } = string.Empty;
+
+    private bool CheckSequentialRestockShortages()
+    {
+        if (_executionPlan == null) return false;
+        if (!IsCraftPlanningInventoryReady())
+        {
+            WaitForInventory(QueueState.WaitingForRetainerTravel);
+            return false;
+        }
+
+        // Start each list from bag inventory so an old retainer estimate cannot hide new shortages.
+        _executionPlan.RefreshFromCurrentInventory();
+        if (!TryCaptureUsableInventory(MaterialTargets.Keys, out var inventory)) return false;
+        var demands = _executionPlan.BuildQualityTargetsForItems(MaterialTargets);
+        _checkedSequentialRestockShortages = true;
+        // Retainer precrafts can replace planned crafts when Skip if already have enough is enabled.
+        if (_executionPlan.SkipIfEnough && QueueItems.Exists(item => !item.IsOriginalRecipe))
+            return true;
+        foreach (var (itemId, demand) in demands)
+        {
+            var owned = inventory[itemId];
+            if (demand.ConsumeSplit(owned.NQ, owned.HQ, out _, out _).Total > 0)
+                return true;
+        }
+
+        GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: skipped (bag inventory covers the list).");
+        BeginMaterialAcquisition();
+        return false;
+    }
+
+    private bool WaitForRetainerData()
+    {
+        if (RetainerDataReady())
+        {
+            _retainerDataWaitSince = null;
+            return true;
+        }
+
+        var now = _runClock.Elapsed;
+        if (_retainerDataWaitSince == null)
+        {
+            _retainerDataWaitSince = now;
+            GatherBuddy.Log.Debug($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: waiting for Allagan Tools retainer data.");
+        }
+        RetainerCoordinationStatus = "Waiting for Allagan Tools retainer data";
+        if (now - _retainerDataWaitSince.Value >= TimeSpan.FromSeconds(30))
+            PauseSequentialRestock("Allagan Tools retainer data is unavailable. Check Allagan Tools and resume to retry restock.");
+        return false;
+    }
+
+    private static bool RetainerDataReady()
+    {
+        try { return RetainerItemQuery.IsReady; }
+        catch (Exception ex) when (ex is not (AccessViolationException or System.Runtime.InteropServices.SEHException))
+        {
+            // The plugin may be visible before its IPC is registered.
+            return false;
+        }
+    }
+
+    private void PauseSequentialRestock(string reason)
+    {
+        GatherBuddy.Log.Warning($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: {reason}");
+        Pause(reason);
+    }
 
     private static bool IsOnRetainerHomeWorld()
         => Dalamud.Objects.LocalPlayer is { } player
@@ -178,6 +245,7 @@ public partial class CraftingQueueProcessor
     {
         if (!_retainerRestartAfterAr) return;
         _retainerRestartAfterAr = false;
+        _retainerDataWaitSince = null;
         _retainerExecutor = null;
         _tasks.Clear();
         // Planning is rebuilt behind the entry guard, after AR cleanup/character readiness.

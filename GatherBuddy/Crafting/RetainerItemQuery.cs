@@ -32,7 +32,7 @@ internal static class RetainerItemQuery
 
         try
         {
-            return (int)AllaganTools.ItemCountOwned(itemId, true, RetainerInventoryTypes);
+            return ReadTotalCount(itemId);
         }
         catch (Exception ex)
         {
@@ -40,6 +40,9 @@ internal static class RetainerItemQuery
             return 0;
         }
     }
+
+    internal static int ReadTotalCount(uint itemId)
+        => checked((int)AllaganTools.ItemCountOwned(itemId, true, RetainerInventoryTypes));
 
     public static RetainerItemSnapshot CreateSnapshot(IEnumerable<uint> itemIds)
         => new(itemIds);

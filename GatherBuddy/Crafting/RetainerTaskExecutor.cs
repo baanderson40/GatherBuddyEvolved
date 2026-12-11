@@ -77,6 +77,8 @@ internal unsafe class RetainerTaskExecutor
     public bool IsComplete => _phase == Phase.Complete;
     public bool IsAborted  => _phase == Phase.Aborted;
     public bool NeedsBellInteraction => _phase == Phase.InteractBell;
+    public bool HasWithdrawalTargets => _retainersToVisit.Count > 0;
+    public string? PlanningFailure { get; private set; }
 
     public RetainerTaskExecutor(
         Dictionary<uint, int> materials,
@@ -92,18 +94,37 @@ internal unsafe class RetainerTaskExecutor
 
     private bool BuildWithdrawalPlan()
     {
+        PlanningFailure = null;
         _retainersToVisit.Clear();
         var perRetainerPlan = new Dictionary<ulong, Dictionary<uint, (int NeedHQ, int NeedNQ)>>();
-        var retainerIds = RetainerItemQuery.GetOwnedRetainerIds();
-        if (retainerIds.Count == 0)
+        var sequential = _folderInventory != null;
+        HashSet<ulong> retainerIds;
+        var retainerMgr = RetainerManager.Instance();
+        if (sequential)
         {
+            if (!RetainerItemQuery.IsReady || retainerMgr == null || !retainerMgr->IsReady
+                || !CraftingQueueProcessor.IsCraftPlanningInventoryReady())
+            {
+                PlanningFailure = "Player or retainer inventory data did not become ready. Resume to retry restock.";
+                return false;
+            }
             retainerIds = GetRetainerIdsFromManager();
+            if (retainerIds.Count != retainerMgr->GetRetainerCount())
+            {
+                PlanningFailure = "The retainer list is incomplete. Resume to retry restock.";
+                return false;
+            }
         }
-
-        if (retainerIds.Count == 0)
+        else
         {
-            GatherBuddy.Log.Debug("[RetainerTaskExecutor] No retainer ids available to build withdrawal plan yet");
-            return false;
+            retainerIds = RetainerItemQuery.GetOwnedRetainerIds();
+            if (retainerIds.Count == 0)
+                retainerIds = GetRetainerIdsFromManager();
+            if (retainerIds.Count == 0)
+            {
+                GatherBuddy.Log.Debug("[RetainerTaskExecutor] No retainer ids available to build withdrawal plan yet");
+                return false;
+            }
         }
 
         foreach (var (itemId, totalNeeded) in _materials)
@@ -137,6 +158,7 @@ internal unsafe class RetainerTaskExecutor
                 continue;
             }
 
+            var itemCountAcrossRetainers = 0;
             foreach (var retainerId in retainerIds)
             {
 
@@ -150,6 +172,12 @@ internal unsafe class RetainerTaskExecutor
                 var crystalPageHQ = (int)AllaganTools.ItemCountHQ(itemId, retainerId, 12001);
                 retainerHQ += crystalPageHQ;
                 retainerNQ += (int)AllaganTools.ItemCount(itemId, retainerId, 12001) - crystalPageHQ;
+                if (sequential && (retainerNQ < 0 || retainerHQ < 0))
+                {
+                    PlanningFailure = $"Retainer quality counts for item {itemId} are inconsistent. Resume to retry restock.";
+                    return false;
+                }
+                itemCountAcrossRetainers += retainerNQ + retainerHQ;
                 var updatedDemand = remainingDemand.ConsumeSplit(retainerNQ, retainerHQ, out var toTakeNQ, out var toTakeHQ);
 
                 if (toTakeHQ <= 0 && toTakeNQ <= 0)
@@ -177,6 +205,11 @@ internal unsafe class RetainerTaskExecutor
                     break;
                 }
             }
+            if (sequential && remainingDemand.Total > 0 && itemCountAcrossRetainers < RetainerItemQuery.ReadTotalCount(itemId))
+            {
+                PlanningFailure = $"Retainer counts for item {itemId} are incomplete. Resume to retry restock.";
+                return false;
+            }
         }
 
         _perRetainerPlan = perRetainerPlan;
@@ -186,7 +219,6 @@ internal unsafe class RetainerTaskExecutor
             return true;
         }
 
-        var retainerMgr = RetainerManager.Instance();
         if (retainerMgr == null)
         {
             GatherBuddy.Log.Debug("[RetainerTaskExecutor] RetainerManager unavailable while mapping withdrawal plan");
@@ -327,7 +359,7 @@ internal unsafe class RetainerTaskExecutor
                     _addonRetryCount++;
                     if (_addonRetryCount > MaxAddonRetries)
                     {
-                        GatherBuddy.Log.Warning("[RetainerTaskExecutor] Timed out building retainer withdrawal plan after opening RetainerList");
+                        GatherBuddy.Log.Warning($"[RetainerTaskExecutor] {PlanningFailure ?? "Timed out building retainer withdrawal plan after opening RetainerList"}");
                         _phase = Phase.Aborted;
                         return CraftingTasks.TaskResult.Done;
                     }

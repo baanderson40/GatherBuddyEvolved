@@ -75,7 +75,7 @@ public partial class CraftingQueueProcessor
         if (_paused || _inventoryRecovery == null) return;
         var availability = GetPlayerInventoryAvailability();
         if (availability == PlayerInventoryAvailability.Ready && _executionPlan?.FolderInventory is { } folder
-            && _inventoryContinuation == QueueState.WaitingForJobSwitch)
+            && _inventoryContinuation is QueueState.WaitingForJobSwitch or QueueState.WaitingForRetainerTravel)
         {
             if (_runClock.Elapsed >= _nextFolderInventoryRecoveryPoll)
             {

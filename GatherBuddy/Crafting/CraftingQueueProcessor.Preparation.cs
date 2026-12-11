@@ -25,9 +25,12 @@ public partial class CraftingQueueProcessor
             RetainerCoordinationStatus = "Waiting for bell cleanup before retainer travel";
             return;
         }
+        if (_executionPlan?.FolderInventory != null && !_checkedSequentialRestockShortages
+            && !CheckSequentialRestockShortages()) return;
         // World travel owns the login/zone transition and its longer timeout.
         if (!EnsureRetainerHomeWorld()) return;
         if (DeferForInventory(QueueState.WaitingForRetainerTravel)) return;
+        if (_executionPlan?.FolderInventory != null && !WaitForRetainerData()) return;
         var nearbyBell = !_retainerLocationFallback && (RetainerTaskExecutor.FindNearestBell() != null
             || (GatherBuddy.Config.VulcanRetainerBellConfig.AutoNavigateToRetainerBell
                 && RetainerTaskExecutor.FindNearestBellForNavigation() != null));
