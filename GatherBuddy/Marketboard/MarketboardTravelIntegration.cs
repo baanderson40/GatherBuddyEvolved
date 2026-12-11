@@ -88,6 +88,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
 
         if (Crafting.RetainerBellNavigator.CleanupPending)
             return Reject("Wait for Vulcan bell movement to settle before starting automation.");
+        if (GatherBuddy.AutoGather?.HasFeeshTrip == true)
+            return Reject("Wait for WahTools fishing to settle before starting other automation.");
         if (GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true)
             return Reject("Wait for Vulcan retainer interaction cleanup before starting other automation.");
         if (GatherBuddy.MarketboardTravel is not { } travel

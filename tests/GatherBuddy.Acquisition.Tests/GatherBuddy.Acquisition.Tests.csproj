@@ -20,6 +20,7 @@
     <Compile Include="../../GatherBuddy/AutoGather/FailedGatherSpawnCooldown.cs" Link="Production/FailedGatherSpawnCooldown.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/GatherNodeApproachRules.cs" Link="Production/GatherNodeApproachRules.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/Lists/GatherInventoryDemand.cs" Link="Production/GatherInventoryDemand.cs" />
+    <Compile Include="../../GatherBuddy/AutoGather/FeeshTrip.cs" Link="Production/FeeshTrip.cs" />
     <Compile Include="../../GatherBuddy/FishTimer/Parser/HookInitialization.cs" Link="Production/HookInitialization.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardModels.cs" Link="Production/MarketboardModels.cs" />
     <Compile Include="../../GatherBuddy/Marketboard/MarketboardOrder.cs" Link="Production/MarketboardOrder.cs" />

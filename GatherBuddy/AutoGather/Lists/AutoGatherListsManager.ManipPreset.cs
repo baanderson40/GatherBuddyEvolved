@@ -165,9 +165,13 @@ public partial class AutoGatherListsManager
         }
     }
 
+    private static bool ShouldValidateAutoHookBait
+        => !GatherBuddy.Config.AutoGatherConfig.UseWahTools
+            && GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode != AutoHookPresetMode.Global;
+
     private unsafe bool ValidateFishingBait(AutoGatherList list)
     {
-        if (GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Global)
+        if (!ShouldValidateAutoHookBait)
         {
             return true;
         }
@@ -255,12 +259,7 @@ public partial class AutoGatherListsManager
 
     private unsafe bool ValidateSingleFishBait(IGatherable item)
     {
-        if (item is not Fish fish || fish.IsSpearFish)
-        {
-            return true;
-        }
-
-        if (GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Global)
+        if (!ShouldValidateAutoHookBait || item is not Fish { IsSpearFish: false } fish)
         {
             return true;
         }

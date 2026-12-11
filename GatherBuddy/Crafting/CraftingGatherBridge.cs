@@ -842,6 +842,7 @@ public static partial class CraftingGatherBridge
     internal static bool TryGetGatherCompletion(out bool complete)
     {
         complete = false;
+        if (GatherBuddy.AutoGather.HasFeeshTrip) return true;
         if (CraftingQueueProcessor.GetPlayerInventoryAvailability() != PlayerInventoryAvailability.Ready) return false;
         if (_retainedGatherTargets == null) return true; // No proof of completion; caller handles unknown targets.
         if (!CraftingQueueProcessor.TryCaptureCraftInventory(_retainedGatherTargets.Keys, out var inventory)) return false;

@@ -51,6 +51,7 @@ public class VulcanGatherPanel
     private bool _cachedWarnUseNav;
     private bool _cachedWarnFishData;
     private bool _cachedWarnAutoHook;
+    private (bool Selected, bool Loaded) _cachedWarnWahTools;
     private DateTime _cachedWarningsAt = DateTime.MinValue;
 
     public void InvalidateCache()
@@ -186,6 +187,7 @@ public class VulcanGatherPanel
         var useNav = cfg.UseNavigation;
         var fishData = cfg.FishDataCollection;
         var autoHook = AutoHook.Enabled;
+        var wahTools = (cfg.UseWahTools, cfg.UseWahTools && AutoGather.AutoGather.WahToolsLoaded);
         var nowUtc = DateTime.UtcNow;
 
         if (_cachedWarnings != null
@@ -194,22 +196,24 @@ public class VulcanGatherPanel
          && _cachedWarnUseNav == useNav
          && _cachedWarnFishData == fishData
          && _cachedWarnAutoHook == autoHook
+         && _cachedWarnWahTools == wahTools
          && nowUtc - _cachedWarningsAt < CacheTtl)
         {
             return _cachedWarnings;
         }
 
-        _cachedWarnings = BuildWarnings(items);
+        _cachedWarnings = BuildWarnings(items, wahTools.Item2);
         _cachedWarningItems = items;
         _cachedWarningCount = items.Count;
         _cachedWarnUseNav = useNav;
         _cachedWarnFishData = fishData;
         _cachedWarnAutoHook = autoHook;
+        _cachedWarnWahTools = wahTools;
         _cachedWarningsAt = nowUtc;
         return _cachedWarnings;
     }
 
-    private static List<Warning> BuildWarnings(IReadOnlyList<IGatherable> items)
+    private static List<Warning> BuildWarnings(IReadOnlyList<IGatherable> items, bool wahToolsLoaded)
     {
         var list = new List<Warning>();
         var cfg = GatherBuddy.Config.AutoGatherConfig;
@@ -220,15 +224,15 @@ public class VulcanGatherPanel
         }
 
         var hasFish = false;
+        var hasSpearfish = false;
         var baitShown = new HashSet<uint>();
         foreach (var item in items)
         {
-            if (item is not Fish fish || fish.IsSpearFish)
-            {
-                continue;
-            }
+            if (item is not Fish fish) continue;
+            if (fish.IsSpearFish) { hasSpearfish = true; continue; }
 
             hasFish = true;
+            if (cfg.UseWahTools) continue;
             var bait = fish.InitialBait;
             if (bait.Id != 0 && baitShown.Add(bait.Id))
             {
@@ -236,15 +240,17 @@ public class VulcanGatherPanel
             }
         }
 
-        if (hasFish && !cfg.FishDataCollection)
+        if ((hasSpearfish || hasFish && !cfg.UseWahTools) && !cfg.FishDataCollection)
         {
             list.Add(new Warning("Fishing data collection is off — Auto-Gather will abort on fish.", true));
         }
 
-        if (hasFish && !AutoHook.Enabled)
+        if ((hasSpearfish || hasFish && !cfg.UseWahTools) && !AutoHook.Enabled)
         {
             list.Add(new Warning("AutoHook is not available — required for fish on the list.", true));
         }
+        if (hasFish && cfg.UseWahTools && !wahToolsLoaded)
+            list.Add(new Warning("WahTools is not available — enable Feesh for rod fish on this list.", true));
 
         return list;
     }

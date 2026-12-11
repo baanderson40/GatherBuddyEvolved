@@ -68,6 +68,7 @@ namespace GatherBuddy.AutoGather
             if (GatherBuddy.AutoRetainerIntegration?.Coordinator.BlocksAutomation == true) return;
             PreviouslyCaughtFish = LastCaughtFish;
             LastCaughtFish = arg1;
+            if (HasFeeshTrip) return;
 
             if (_consecutiveAmissCount > 0)
             {
@@ -131,7 +132,7 @@ namespace GatherBuddy.AutoGather
 
         private void OnQuestToast(ref SeString message, ref QuestToastOptions options, ref bool isHandled)
         {
-            if (GatherBuddy.AutoRetainerIntegration?.Coordinator.BlocksAutomation == true) return;
+            if (HasFeeshTrip || GatherBuddy.AutoRetainerIntegration?.Coordinator.BlocksAutomation == true) return;
             if (!Enabled || _currentRequestedTarget is not Fish { IsSpearFish: false }
              || (!IsFishing && _currentGatherTarget?.Fish == null) || _processingFishingToast)
             {
@@ -434,6 +435,7 @@ namespace GatherBuddy.AutoGather
 
                 if (!value)
                 {
+                    StopFeeshTrip();
                     AutoStatus = "Idle...";
                     TaskManager.Abort();
                     YesAlready.Unlock();
@@ -446,9 +448,10 @@ namespace GatherBuddy.AutoGather
                     ActionSequence = null;
                     CurrentCollectableRotation = null;
 
-                    CleanupAutoHook();
+                    if (!GatherBuddy.Config.AutoGatherConfig.UseWahTools || _currentAutoHookTarget != null)
+                        CleanupAutoHook();
 
-                    StopNavigation();
+                    if (!HasFeeshTrip) StopNavigation();
                     _homeWorldWarning = false;
                     _diademQueuingInProgress = false;
                     FarNodesSeenSoFar.Clear();
@@ -500,7 +503,7 @@ namespace GatherBuddy.AutoGather
                 _completionHadGatherWork = false;
 
                 WentHome = true; //Prevents going home right after enabling auto-gather
-                if (AutoHook.Enabled)
+                if (!GatherBuddy.Config.AutoGatherConfig.UseWahTools && AutoHook.Enabled)
                 {
                     AutoHook.SetPluginState?.Invoke(false);
                     AutoHook.SetAutoStartFishing?.Invoke(false);
@@ -519,6 +522,7 @@ namespace GatherBuddy.AutoGather
 
         public bool GoHome()
         {
+            if (HasFeeshTrip) return false;
             StopNavigation();
 
             if (WentHome)
@@ -583,6 +587,8 @@ namespace GatherBuddy.AutoGather
 
         public void DoAutoGather()
         {
+            if (HasFeeshTrip)
+                return;
             var currentTerritory = Dalamud.ClientState.TerritoryType;
             if (_lastTerritory != currentTerritory)
             {
@@ -809,6 +815,11 @@ namespace GatherBuddy.AutoGather
                     AutoStatus = "Fishing...";
                     var fish = _currentGatherTarget.GetValueOrDefault();
                     var isSpearfishing = Dalamud.Targets.Target?.ObjectKind == ObjectKind.GatheringPoint;
+                    if (!isSpearfishing && UsesFeesh(fish))
+                    {
+                        AutoStatus = "Put away the rod before starting a WahTools fishing trip.";
+                        return;
+                    }
 
                     if (isSpearfishing && fish.Fish != null)
                     {
@@ -974,7 +985,7 @@ namespace GatherBuddy.AutoGather
 
             if (next.Fish != null)
             {
-                if (!GatherBuddy.Config.AutoGatherConfig.FishDataCollection)
+                if (!UsesFeesh(next) && !GatherBuddy.Config.AutoGatherConfig.FishDataCollection)
                 {
                     GatherBuddy.Log.Warning("[AutoGather] Fishing data collection opt-in is disabled. Enable fishing data collection in configuration or remove fish from auto-gather lists.");
                     Communicator.PrintError(
@@ -983,8 +994,13 @@ namespace GatherBuddy.AutoGather
                     return;
                 }
 
-                if (!AutoHook.Enabled)
+                if (!UsesFeesh(next) && !AutoHook.Enabled)
                 {
+                    if (WaitingForAutoHookAfterFeesh)
+                    {
+                        AutoStatus = "Waiting for AutoHook to return after WahTools fishing...";
+                        return;
+                    }
                     Communicator.PrintError(
                         $"[{GatherBuddy.DisplayName}] You have fish on your auto-gather list but AutoHook is not installed or enabled. Auto-gather cannot continue. Please install and enable AutoHook or remove fish from your auto-gather lists.");
                     AbortAutoGather();
@@ -1136,6 +1152,12 @@ namespace GatherBuddy.AutoGather
             {
                 AutoStatus = "Turning in collectables...";
                 GatherBuddy.CollectableManager?.Start(Collectables.CollectableRunSource.AutoGather);
+                return;
+            }
+
+            if (UsesFeesh(next))
+            {
+                StartFeeshTrip(next);
                 return;
             }
 
@@ -3058,13 +3080,14 @@ namespace GatherBuddy.AutoGather
                 {
                     Enabled = false;
                 }
-                else if (_navState.task != null || CurrentDestination != default)
+                else if (!HasFeeshTrip && (_navState.task != null || CurrentDestination != default))
                 {
                     StopNavigation();
                 }
             }
             finally
             {
+                DisposeFeesh();
                 _soundHelper.Dispose();
                 ResetFishingApproachState();
                 _currentRequestedTarget = null;

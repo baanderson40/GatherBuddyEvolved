@@ -47,6 +47,7 @@ namespace GatherBuddy.AutoGather
         public int MaxFishingSpotMinutes { get; set; } = 0;
         public bool UseNavigation { get; set; } = true;
         public bool UseAutoHook { get; set; } = true;
+        public bool UseWahTools { get; set; }
         public bool DisableAutoHookOnStop { get; set; } = false;
         public AutoHookPresetMode AutoHookPresetMode { get; set; } = AutoHookPresetMode.Generated;
         [JsonProperty("UseAutoHookGlobalPreset", NullValueHandling = NullValueHandling.Ignore)]

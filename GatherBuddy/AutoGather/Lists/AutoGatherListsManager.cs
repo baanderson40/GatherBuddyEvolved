@@ -60,6 +60,8 @@ public partial class AutoGatherListsManager : IDisposable
     internal bool NeedsGathering(IGatherable item, bool fallback = false)
         => GetRemainingDemand(item, fallback) > 0;
 
+    internal bool HasActiveDemand(IGatherable item) => _inventoryDemands.ContainsKey((item, false));
+
     internal GatherInventoryDemandProgress? GetInventoryDemandProgress(IGatherable item, bool fallback = false)
     {
         if (!_inventoryDemands.TryGetValue((item, fallback), out var demand))

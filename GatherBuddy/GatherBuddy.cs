@@ -372,6 +372,7 @@ public partial class GatherBuddy : IDalamudPlugin
 
         try
         {
+            AutoGather.TickFeeshTrip();
             RetainerBellNavigator.TickCleanup();
             Ipc?.MarketboardOrders.Update(PrintMarketboardOrder);
             MarketboardTravel?.Update();

@@ -32,6 +32,12 @@ public partial class AutoGather
 
     internal bool TryYieldToAutoRetainer(out string reason)
     {
+        if (HasFeeshTrip)
+        {
+            UpdateFeeshTrip(cancel: true);
+            reason = "Waiting for WahTools fishing to settle: " + _feeshStatus;
+            return false;
+        }
         reason = "Gathering actions settling";
         // Drain already queued operations; do not enqueue new target/travel work.
         if (TaskManager.IsBusy) return false;
@@ -43,11 +49,9 @@ public partial class AutoGather
             AutoHook.SetPluginState?.Invoke(false);
             _arAutoHookStopped = true;
         }
-        var isFisher = Dalamud.Objects.LocalPlayer?.ClassJob.RowId == FisherClassJobId;
-        var fisherRodOut = isFisher && Dalamud.Conditions[ConditionFlag.Gathering];
-        if (IsFishing || fisherRodOut)
+        if (FishingRodOut)
         {
-            TryQuitFishingForAutoRetainer();
+            TryQuitFishingForHandoff("AutoRetainer");
             reason = "Waiting for fishing rod to be put away";
             return false;
         }
@@ -65,7 +69,10 @@ public partial class AutoGather
         return true;
     }
 
-    private void TryQuitFishingForAutoRetainer()
+    private bool FishingRodOut => IsFishing
+        || Dalamud.Objects.LocalPlayer?.ClassJob.RowId == FisherClassJobId && Dalamud.Conditions[ConditionFlag.Gathering];
+
+    private void TryQuitFishingForHandoff(string reason)
     {
         var now = Environment.TickCount64;
         if (now < _nextAutoRetainerQuitFishingAttemptAt)
@@ -76,7 +83,7 @@ public partial class AutoGather
         // ConditionFlag.Fishing.
         _nextAutoRetainerQuitFishingAttemptAt = now + 1000;
         UseAction(Actions.Quit);
-        GatherBuddy.Log.Debug("[AutoGather] Requested Quit Fishing for AutoRetainer handoff.");
+        GatherBuddy.Log.Debug($"[AutoGather] Requested Quit Fishing for {reason} handoff.");
     }
 
     internal void SetAutoRetainerStatus(string status)

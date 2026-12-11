@@ -176,6 +176,8 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
 
     public bool TryYield(out string reason)
     {
+        if (GatherBuddy.AutoGather.HasFeeshTrip)
+            return GatherBuddy.AutoGather.TryYieldToAutoRetainer(out reason);
         reason = "Waiting for safe player state";
         if (!CharacterReady) return false;
         if (GatherBuddy.CollectableManager.IsRunning) { reason = "Collectable turn-in in progress"; return false; }

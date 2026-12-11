@@ -2,6 +2,10 @@
 
 This reference covers commands registered by Gather Buddy Evolved and IPC endpoints it provides to other plugins. Evolved uses the existing `GatherBuddyReborn.*` namespace for compatibility. IPCs from dependencies such as Lifestream, vnavmesh, and AutoRetainer are separate APIs.
 
+**Optional rod-fishing backend:** Enable **Use WahTools for rod fishing** in Auto-Gather settings and enable WahTools' Feesh module. Be sure Feesh is configured to travel and fish. Evolved sends one fish shortage at a time; Feesh chooses the spot and handles travel, bait (including purchases if enabled in Feesh), and fishing. Ordinary spearfishing still uses AutoHook.
+
+Use Feesh exclusively during an Evolved trip. Evolved calls `WahTools.Feesh.Stop()` for its accepted request when stopped, paused, or asked to yield to AutoRetainer, and calls `WahTools.Feesh.ReleaseHeldFish()` after settlement. These stock calls affect all Feesh activity or all IPC-owner holds, respectively. Evolved waits for the completion event, a stowed rod, and stable travel and inventory before starting other work. If a request cannot be confirmed, Evolved parks the run; stop Feesh and confirm the character is idle before reloading to recover any unresolved handoff.
+
 ## Slash commands
 
 `<…>` marks a required argument; `[…]` marks an optional argument.
