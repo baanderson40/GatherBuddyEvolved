@@ -36,13 +36,18 @@ public class AutoRetainerCompletionTests
         => Assert.Equal(expected, AutoRetainerCompletionEligibility.Gathering(completed, work, craft));
 
     [Theory]
-    [InlineData(true, false, 2, 0, true)]
-    [InlineData(false, false, 2, 0, false)]
-    [InlineData(true, true, 2, 0, false)]
-    [InlineData(true, false, 0, 0, false)]
-    [InlineData(true, false, 2, 1, false)]
-    public void QueueRequiresTerminalUnpausedConfirmedWork(bool complete, bool paused, int confirmed, int remaining, bool expected)
-        => Assert.Equal(expected, AutoRetainerCompletionEligibility.Queue(complete, paused, confirmed, remaining));
+    [InlineData(true, false, 2, 0, false, true)]
+    [InlineData(false, false, 2, 0, false, false)]
+    [InlineData(true, true, 2, 0, false, false)]
+    [InlineData(true, false, 0, 0, false, false)]
+    [InlineData(true, false, 2, 1, false, false)]
+    [InlineData(true, false, 0, 0, true, true)]
+    [InlineData(false, false, 0, 0, true, false)]
+    [InlineData(true, true, 0, 0, true, false)]
+    [InlineData(true, false, 0, 1, true, false)]
+    public void QueueRequiresSuccessfulCompletionOfCraftingOrInventorySatisfiedList(
+        bool complete, bool paused, int confirmed, int remaining, bool inventorySatisfied, bool expected)
+        => Assert.Equal(expected, AutoRetainerCompletionEligibility.Queue(complete, paused, confirmed, remaining, inventorySatisfied));
 
     [Fact]
     public void SuccessfulCompletionSubmitsOnceAfterStableCleanupAndNeverReturnsOrResumes()

@@ -39,8 +39,8 @@ public static class AutoRetainerCompletionEligibility
 {
     public static bool Gathering(bool completed, bool observedWork, bool craftPending)
         => completed && observedWork && !craftPending;
-    public static bool Queue(bool complete, bool paused, int confirmed, int remaining)
-        => complete && !paused && confirmed > 0 && remaining == 0;
+    public static bool Queue(bool complete, bool paused, int confirmed, int remaining, bool inventorySatisfied)
+        => complete && !paused && remaining == 0 && (confirmed > 0 || inventorySatisfied);
 }
 
 /// <summary>Terminal handoff only. Never owns an AR pass, relogs, disables AR, or resumes local work.</summary>

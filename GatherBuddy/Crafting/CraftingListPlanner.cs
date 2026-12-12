@@ -14,6 +14,7 @@ public sealed class CraftingListPlan
     public Dictionary<uint, int> Precrafts { get; } = [];
     public Dictionary<uint, IngredientQualityDemand> IngredientDemands { get; } = [];
     public Dictionary<uint, int> RetainerConsumedCraftables { get; } = [];
+    internal bool AllFinalCraftsCoveredByInventory { get; set; }
 }
 
 public readonly record struct CraftingListPlannerOptions(
@@ -39,6 +40,7 @@ public static class CraftingListPlanner
         private readonly bool _consumeFinalAvailability;
         private readonly bool _requireNewDeliverables;
         private readonly Dictionary<uint, CraftingListItem> _originalRecipeLookup;
+        private int _finalRecipesCoveredByInventory;
 
         public Planner(CraftingListDefinition list, CraftingListPlannerOptions options)
         {
@@ -71,6 +73,8 @@ public static class CraftingListPlanner
                 PlanOriginalRecipe(item, recipe.Value);
             }
 
+            _plan.AllFinalCraftsCoveredByInventory = _finalRecipesCoveredByInventory > 0
+                && _finalRecipesCoveredByInventory == _list.Recipes.Count(item => !item.Options.Skipping && item.Quantity > 0);
             return _plan;
         }
 
@@ -140,6 +144,8 @@ public static class CraftingListPlanner
             if (_list.SkipIfEnough && _list.SkipFinalIfEnough && _consumeFinalAvailability)
             {
                 var consumedInventory = _availability.ConsumeInventory(resultItemId, remainingItemCount);
+                if (requestedItemCount > 0 && consumedInventory == requestedItemCount)
+                    _finalRecipesCoveredByInventory++;
                 remainingItemCount -= consumedInventory;
                 var consumedRetainers = 0;
                 if (_useRetainers)

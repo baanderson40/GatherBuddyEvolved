@@ -57,5 +57,6 @@ public class AutoRetainerCompletionBoundaryTests
         Assert.Contains("get_EnableAutoRetainerWhenFinished", Calls("CraftingGatherBridge", "StartGatherAndCraft"));
         Assert.Contains("get_ConfirmedCrafts", Calls("CraftingQueueProcessor", "get_SuccessfulCompletionTicket"));
         Assert.Contains("get_RemainingCrafts", Calls("CraftingQueueProcessor", "get_SuccessfulCompletionTicket"));
+        Assert.Contains("get_AllFinalCraftsCoveredByInventory", Calls("CraftingQueueProcessor", "get_SuccessfulCompletionTicket"));
     }
 }

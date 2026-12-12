@@ -82,7 +82,8 @@ public partial class CraftingQueueProcessor
         {
             if (_currentState != QueueState.Complete || _paused) return null;
             var progress = Progress;
-            return AutoRetainerCompletionEligibility.Queue(true, false, progress.ConfirmedCrafts, progress.RemainingCrafts)
+            var inventorySatisfied = progress.TotalEntries == 0 && _executionPlan?.ResolvedPlan.AllFinalCraftsCoveredByInventory == true;
+            return AutoRetainerCompletionEligibility.Queue(true, false, progress.ConfirmedCrafts, progress.RemainingCrafts, inventorySatisfied)
                 ? _completionTicket : null;
         }
     }

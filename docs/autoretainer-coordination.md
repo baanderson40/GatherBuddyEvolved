@@ -35,9 +35,11 @@ operation and which characters/retainers/vessels it processes.
   do not signal success. Empty/already-satisfied starts and timed-node waiting do not
   enable AR. Existing gathering reduction/home-return/shutdown tasks finish first.
 - Gathering owned by Vulcan never signals completion at the gather→craft boundary.
-  Vulcan waits for confirmed non-skipped craft output, no remaining work, queue
-  completion tasks, disabled-list restoration, and bridge cleanup before requesting.
-  All-skipped/empty queues, incomplete/failed queues, and manual Stop do not request.
+  Vulcan requests the handoff after all queued work and cleanup finish, including
+  when the list's requested final outputs were already covered by inventory.
+  Folder and repeat runs hand off only after the final list. All-skipped lists,
+  empty queues without verified inventory coverage, failed runs, and manual Stop
+  do not request.
 - Gather + Craft uses the existing queue path when this option is on, even if
   automatic vendor purchasing is off. This gives the legacy single-craft entry point
   inventory-confirmed output accounting instead of treating a craft-finished callback
