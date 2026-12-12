@@ -11,6 +11,7 @@ public sealed class CraftingExecutionPlan
 {
     private readonly CraftingListDefinition _planningSnapshot;
     private readonly bool _useRetainerCraftableAvailability;
+    private bool _finalInventoryCredited;
 
     public int ListId { get; }
     public string ListName { get; }
@@ -100,7 +101,6 @@ public sealed class CraftingExecutionPlan
         MarketboardPurchaseSettings? capturedGlobalMarketboard, MobHuntSettings? capturedMobHunting)
     {
         var planningSnapshot = list.CreateRetainerPlanningSnapshot();
-        if (folderInventory != null) planningSnapshot.SkipFinalIfEnough = false;
         var useRetainerCraftableAvailability = planningSnapshot.SkipIfEnough
             && planningSnapshot.RetainerRestock
             && (folderInventory != null || AllaganTools.Enabled);
@@ -127,7 +127,36 @@ public sealed class CraftingExecutionPlan
     }
 
     public void RefreshFromCurrentInventory()
-        => ApplyResolvedPlan(BuildPlan(_planningSnapshot, false, FolderInventory));
+    {
+        // A fresh expansion after reservation would treat this list's own credited stock as missing.
+        if (!_finalInventoryCredited)
+            ApplyResolvedPlan(BuildPlan(_planningSnapshot, false, FolderInventory));
+    }
+
+    internal bool TryRefreshForAcquisition()
+    {
+        if (_finalInventoryCredited) return true;
+        if (FolderInventory != null && !CraftingQueueProcessor.IsCraftPlanningInventoryReady()) return false;
+        RefreshFromCurrentInventory();
+        if (FolderInventory is not { } folder || ResolvedPlan.InventoryCoveredFinalOutputs.Count == 0) return true;
+
+        var credits = ResolvedPlan.InventoryCoveredFinalOutputs;
+        foreach (var (itemId, count) in credits)
+            if (checked(count.NQ + count.HQ) > PendingDeliverables.GetValueOrDefault(itemId))
+                throw new InvalidOperationException($"Inventory credit exceeds the requested output for item {itemId}.");
+        if (!CraftingQueueProcessor.TryCaptureCraftInventory(credits.Keys, out var owned)
+            || !folder.TryReserveExisting(credits, owned)) return false;
+
+        foreach (var (itemId, count) in credits)
+        {
+            var remaining = PendingDeliverables[itemId] - count.NQ - count.HQ;
+            if (remaining == 0) PendingDeliverables.Remove(itemId);
+            else PendingDeliverables[itemId] = remaining;
+        }
+        _finalInventoryCredited = true;
+        GatherBuddy.Log.Information($"[Vulcan] {CraftingGatherBridge.FolderHeader}: reserved inventory for {credits.Count} requested output type(s).");
+        return true;
+    }
 
     public Dictionary<uint, IngredientQualityDemand> BuildQualityTargetsForItems(IReadOnlyDictionary<uint, int> requestedItems)
     {

@@ -29,8 +29,10 @@ public partial class CraftingQueueProcessor
         if (!TryCaptureUsableInventory(MaterialTargets.Keys, out var inventory)) return false;
         var demands = _executionPlan.BuildQualityTargetsForItems(MaterialTargets);
         _checkedSequentialRestockShortages = true;
-        // Retainer precrafts can replace planned crafts when Skip if already have enough is enabled.
-        if (_executionPlan.SkipIfEnough && QueueItems.Exists(item => !item.IsOriginalRecipe))
+        // The bell may cover planned final crafts too, even when their raw ingredients are already in bags.
+        if (_executionPlan.SkipIfEnough && QueueItems.Exists(item => !item.IsOriginalRecipe
+                || _executionPlan.SkipFinalIfEnough && RecipeManager.GetRecipe(item.RecipeId) is { } recipe
+                    && !recipe.ItemResult.Value.AlwaysCollectable))
             return true;
         foreach (var (itemId, demand) in demands)
         {

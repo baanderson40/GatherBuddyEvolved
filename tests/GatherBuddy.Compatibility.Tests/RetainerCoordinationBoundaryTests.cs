@@ -176,6 +176,19 @@ public class RetainerCoordinationBoundaryTests
     }
 
     [Fact]
+    public void SequentialInventoryCreditsAreReservedBeforeAcquisitionCountsUsableStock()
+    {
+        var capture = Calls("CraftingAcquisitionPort", "CaptureSnapshot").ToList();
+        Assert.True(capture.IndexOf("TryRefreshForAcquisition") is >= 0
+            && capture.IndexOf("TryRefreshForAcquisition") < capture.IndexOf("Available"));
+        var credit = Calls("CraftingExecutionPlan", "TryRefreshForAcquisition").ToList();
+        Assert.Contains("get_InventoryCoveredFinalOutputs", credit);
+        Assert.Contains("TryCaptureCraftInventory", credit);
+        Assert.True(credit.IndexOf("TryCaptureCraftInventory") < credit.IndexOf("TryReserveExisting"));
+        Assert.Contains("get_RetainerCraftableDemands", Calls("CraftingQueueProcessor", "BuildProtectedRetainerWithdrawalTasks"));
+    }
+
+    [Fact]
     public void HousingInteriorIsCheckedBeforeHomeCommandReservation()
     {
         var tick = Calls("PreCraftHomeTravelHost", "Tick").ToList();

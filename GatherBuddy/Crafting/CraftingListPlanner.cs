@@ -14,6 +14,8 @@ public sealed class CraftingListPlan
     public Dictionary<uint, int> Precrafts { get; } = [];
     public Dictionary<uint, IngredientQualityDemand> IngredientDemands { get; } = [];
     public Dictionary<uint, int> RetainerConsumedCraftables { get; } = [];
+    internal Dictionary<uint, IngredientQualityDemand> RetainerCraftableDemands { get; } = [];
+    internal Dictionary<uint, AcquisitionInventory> InventoryCoveredFinalOutputs { get; } = [];
     internal bool AllFinalCraftsCoveredByInventory { get; set; }
 }
 
@@ -38,7 +40,7 @@ public static class CraftingListPlanner
         private readonly bool _useRetainers;
         private readonly bool _consumeIntermediateAvailability;
         private readonly bool _consumeFinalAvailability;
-        private readonly bool _requireNewDeliverables;
+        private readonly bool _isSequentialRun;
         private readonly Dictionary<uint, CraftingListItem> _originalRecipeLookup;
         private int _finalRecipesCoveredByInventory;
 
@@ -48,8 +50,8 @@ public static class CraftingListPlanner
             _useRetainers = options.UseRetainerCraftableAvailability;
             _consumeIntermediateAvailability = options.ConsumeIntermediateAvailability;
             _consumeFinalAvailability = options.ConsumeFinalAvailability;
-            _requireNewDeliverables = options.FolderInventory != null;
-            _availability = new AvailabilityLedger(_useRetainers, options.FolderInventory);
+            _isSequentialRun = options.FolderInventory != null;
+            _availability = new AvailabilityLedger(options.FolderInventory);
             _originalRecipeLookup = list.Recipes
                 .GroupBy(item => item.RecipeId)
                 .ToDictionary(group => group.Key, group => group.First());
@@ -138,27 +140,23 @@ public static class CraftingListPlanner
             var requestedItemCount = item.Quantity * (int)recipe.AmountResult;
             var remainingItemCount = requestedItemCount;
 
-            if (!_requireNewDeliverables)
+            if (!_isSequentialRun)
                 remainingItemCount -= _availability.ConsumePlanned(resultItemId, remainingItemCount);
 
-            if (_list.SkipIfEnough && _list.SkipFinalIfEnough && _consumeFinalAvailability)
+            if (_list.SkipIfEnough && _list.SkipFinalIfEnough && _consumeFinalAvailability
+                && (!_isSequentialRun || !recipe.ItemResult.Value.AlwaysCollectable))
             {
-                var consumedInventory = _availability.ConsumeInventory(resultItemId, remainingItemCount);
+                var demand = IngredientQualityDemand.FromPreferNQ(remainingItemCount);
+                var remaining = _availability.ConsumeInventory(resultItemId, demand, out var nq, out var hq);
+                var consumedInventory = nq + hq;
                 if (requestedItemCount > 0 && consumedInventory == requestedItemCount)
                     _finalRecipesCoveredByInventory++;
-                remainingItemCount -= consumedInventory;
-                var consumedRetainers = 0;
-                if (_useRetainers)
+                if (_isSequentialRun && consumedInventory > 0)
                 {
-                    consumedRetainers = _availability.ConsumeRetainers(resultItemId, remainingItemCount);
-                    remainingItemCount -= consumedRetainers;
+                    var credited = _plan.InventoryCoveredFinalOutputs.GetValueOrDefault(resultItemId);
+                    _plan.InventoryCoveredFinalOutputs[resultItemId] = new(checked(credited.NQ + nq), checked(credited.HQ + hq));
                 }
-
-
-                if (consumedRetainers > 0)
-                {
-                    AddCount(_plan.RetainerConsumedCraftables, resultItemId, consumedRetainers);
-                }
+                remainingItemCount = ConsumeRetainerCraftables(resultItemId, remaining).Total;
             }
 
             if (remainingItemCount <= 0)
@@ -204,13 +202,7 @@ public static class CraftingListPlanner
             {
                 remainingDemand = _availability.ConsumeInventory(resultItemId, remainingDemand);
 
-                if (_useRetainers)
-                {
-                    var remainingAfterRetainers = _availability.ConsumeRetainers(resultItemId, remainingDemand);
-                    var fromRetainers = remainingDemand.Total - remainingAfterRetainers.Total;
-                    remainingDemand = remainingAfterRetainers;
-                    AddCount(_plan.RetainerConsumedCraftables, resultItemId, fromRetainers);
-                }
+                remainingDemand = ConsumeRetainerCraftables(resultItemId, remainingDemand);
             }
 
             if (remainingDemand.Total <= 0)
@@ -227,6 +219,20 @@ public static class CraftingListPlanner
             _availability.AddPlanned(resultItemId, surplus, outputQuality);
 
             PlanIngredients(recipe, craftCount, false);
+        }
+
+        private IngredientQualityDemand ConsumeRetainerCraftables(uint itemId, IngredientQualityDemand demand)
+        {
+            if (!_useRetainers) return demand;
+            var remaining = _availability.ConsumeRetainers(itemId, demand, out var nq, out var hq);
+            AddCount(_plan.RetainerConsumedCraftables, itemId, nq + hq);
+            if (_isSequentialRun && nq + hq > 0)
+            {
+                // Preserve the allocation: a flexible final can share an item ID with an HQ-only precraft.
+                var allocated = new IngredientQualityDemand(hq, nq, 0, 0);
+                _plan.RetainerCraftableDemands[itemId] = _plan.RetainerCraftableDemands.GetValueOrDefault(itemId).Add(allocated);
+            }
+            return remaining;
         }
 
         private Recipe? ResolveSubRecipe(uint itemId)
@@ -300,17 +306,13 @@ public static class CraftingListPlanner
 
     private sealed class AvailabilityLedger
     {
-        private readonly bool _useRetainers;
         private readonly CraftingFolderInventory? _folderInventory;
         private readonly Dictionary<uint, PlannedAvailability> _plannedAvailable = [];
         private readonly Dictionary<uint, (int NQ, int HQ)> _inventoryAvailable = [];
         private readonly Dictionary<uint, (int NQ, int HQ)> _retainerAvailable = [];
 
-        public AvailabilityLedger(bool useRetainers, CraftingFolderInventory? folderInventory)
-        {
-            _useRetainers = useRetainers;
-            _folderInventory = folderInventory;
-        }
+        public AvailabilityLedger(CraftingFolderInventory? folderInventory)
+            => _folderInventory = folderInventory;
 
         public int ConsumePlanned(uint itemId, int requested)
         {
@@ -339,9 +341,6 @@ public static class CraftingListPlanner
             return consumed;
         }
 
-        public int ConsumeInventory(uint itemId, int requested)
-            => ConsumeTotal(_inventoryAvailable, itemId, requested, GetInventorySplitCounts);
-
         public IngredientQualityDemand ConsumePlanned(uint itemId, IngredientQualityDemand demand)
         {
             if (demand.Total <= 0)
@@ -365,17 +364,13 @@ public static class CraftingListPlanner
         }
 
         public IngredientQualityDemand ConsumeInventory(uint itemId, IngredientQualityDemand demand)
-            => ConsumeSplit(_inventoryAvailable, itemId, demand, GetInventorySplitCounts);
+            => ConsumeInventory(itemId, demand, out _, out _);
 
-        public IngredientQualityDemand ConsumeRetainers(uint itemId, IngredientQualityDemand demand)
-            => _useRetainers
-                ? ConsumeSplit(_retainerAvailable, itemId, demand, GetRetainerSplitCounts)
-                : demand;
+        public IngredientQualityDemand ConsumeInventory(uint itemId, IngredientQualityDemand demand, out int nq, out int hq)
+            => ConsumeSplit(_inventoryAvailable, itemId, demand, GetInventorySplitCounts, out nq, out hq);
 
-        public int ConsumeRetainers(uint itemId, int requested)
-            => _useRetainers
-                ? ConsumeTotal(_retainerAvailable, itemId, requested, GetRetainerSplitCounts)
-                : 0;
+        public IngredientQualityDemand ConsumeRetainers(uint itemId, IngredientQualityDemand demand, out int nq, out int hq)
+            => ConsumeSplit(_retainerAvailable, itemId, demand, GetRetainerSplitCounts, out nq, out hq);
 
         public void AddPlanned(uint itemId, int amount, PlannedOutputQuality outputQuality = PlannedOutputQuality.Unknown)
         {
@@ -398,45 +393,13 @@ public static class CraftingListPlanner
             public int Total => Unknown + NQ + HQ;
         }
 
-        private static int ConsumeTotal(
-            Dictionary<uint, (int NQ, int HQ)> ledger,
-            uint itemId,
-            int requested,
-            Func<uint, (int NQ, int HQ)> valueFactory)
-        {
-            if (requested <= 0)
-            {
-                return 0;
-            }
-
-            if (!ledger.TryGetValue(itemId, out var available))
-            {
-                available = valueFactory(itemId);
-                ledger[itemId] = available;
-            }
-
-            var totalAvailable = available.NQ + available.HQ;
-            if (totalAvailable <= 0)
-            {
-                return 0;
-            }
-
-            var consumed = Math.Min(requested, totalAvailable);
-            var remainingNQ = available.NQ;
-            var remainingHQ = available.HQ;
-            var consumeNQ = Math.Min(consumed, remainingNQ);
-            remainingNQ -= consumeNQ;
-            remainingHQ = Math.Max(0, remainingHQ - (consumed - consumeNQ));
-            ledger[itemId] = (remainingNQ, remainingHQ);
-            return consumed;
-        }
-
         private static IngredientQualityDemand ConsumeSplit(
             Dictionary<uint, (int NQ, int HQ)> ledger,
             uint itemId,
             IngredientQualityDemand demand,
-            Func<uint, (int NQ, int HQ)> valueFactory)
+            Func<uint, (int NQ, int HQ)> valueFactory, out int consumedNQ, out int consumedHQ)
         {
+            consumedNQ = consumedHQ = 0;
             if (demand.Total <= 0)
             {
                 return demand;
@@ -453,7 +416,7 @@ public static class CraftingListPlanner
                 return demand;
             }
 
-            var remaining = demand.ConsumeSplit(available.NQ, available.HQ, out var consumedNQ, out var consumedHQ);
+            var remaining = demand.ConsumeSplit(available.NQ, available.HQ, out consumedNQ, out consumedHQ);
             ledger[itemId] = (Math.Max(0, available.NQ - consumedNQ), Math.Max(0, available.HQ - consumedHQ));
             return remaining;
         }

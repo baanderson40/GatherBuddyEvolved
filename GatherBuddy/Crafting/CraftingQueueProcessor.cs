@@ -1512,6 +1512,9 @@ public partial class CraftingQueueProcessor
         }
 
         var qualityTargets = _executionPlan?.BuildQualityTargetsForItems(combinedItems) ?? [];
+        if (_executionPlan?.FolderInventory != null)
+            foreach (var (itemId, demand) in _executionPlan.ResolvedPlan.RetainerCraftableDemands)
+                qualityTargets[itemId] = demand;
         _retainerExecutor = new RetainerTaskExecutor(combinedItems, qualityTargets, [.. RetainerPrecraftTargets.Keys], _executionPlan?.FolderInventory);
 
         QueueRetainerWithdrawalExecutionTasks();

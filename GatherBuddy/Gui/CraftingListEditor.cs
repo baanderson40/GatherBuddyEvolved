@@ -1054,7 +1054,7 @@ public class CraftingListEditor
             using var skipOptions = M3SubGroup.Begin();
             var skipFinalIfEnough = _list.SkipFinalIfEnough;
             if (M3Widgets.RowSwitch("Include final crafts##sife", ref skipFinalIfEnough,
-                    "Also reduce final crafts based on how many you already have. Folder and repeat runs always craft fresh final outputs."))
+                    "Use existing final items and retainer stock when restocking. Folder and repeat runs exclude items reserved by earlier lists."))
             {
                 _list.SkipFinalIfEnough = skipFinalIfEnough;
                 InvalidateQueueCache();

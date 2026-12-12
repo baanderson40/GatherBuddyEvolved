@@ -38,6 +38,25 @@ internal sealed class CraftingFolderInventory
 
     public bool Protects(uint itemId) => _reserved.ContainsKey(itemId) || _collectables.ContainsKey(itemId);
 
+    internal bool TryReserveExisting(IReadOnlyDictionary<uint, AcquisitionInventory> quantities,
+        IReadOnlyDictionary<uint, AcquisitionInventory> owned)
+    {
+        var updated = new Dictionary<uint, AcquisitionInventory>(quantities.Count);
+        foreach (var (itemId, quantity) in quantities)
+        {
+            if (quantity.NQ < 0 || quantity.HQ < 0 || quantity == default || !owned.TryGetValue(itemId, out var observed))
+                return false;
+            var reserved = Reserved(itemId);
+            if ((long)reserved.NQ + quantity.NQ > observed.NQ || (long)reserved.HQ + quantity.HQ > observed.HQ)
+                return false;
+            updated.Add(itemId, new(reserved.NQ + quantity.NQ, reserved.HQ + quantity.HQ));
+        }
+
+        foreach (var (itemId, quantity) in updated)
+            _reserved[itemId] = quantity;
+        return true;
+    }
+
     public bool TryReserve(uint itemId, int quantity, int confirmedOutput, AcquisitionInventory before, AcquisitionInventory after)
     {
         var added = new AcquisitionInventory(after.NQ - before.NQ, after.HQ - before.HQ);

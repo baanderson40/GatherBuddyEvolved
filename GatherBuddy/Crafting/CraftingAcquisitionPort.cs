@@ -146,7 +146,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         if (_mobHunting.Enabled) MobDropInfoCache.EnsureInitializeStarted();
         var manager = InventoryManager.Instance();
         if (manager == null || Dalamud.Objects.LocalPlayer == null || !GenericHelpers.IsScreenReady()) return null;
-        if (RemainingRequirements == null) executionPlan.RefreshFromCurrentInventory();
+        if (RemainingRequirements == null && !executionPlan.TryRefreshForAcquisition()) return null;
         var requirements = RemainingRequirements?.Invoke() ?? executionPlan.Materials.ToDictionary(p => p.Key, p =>
         {
             var demand = executionPlan.IngredientDemands.GetValueOrDefault(p.Key);

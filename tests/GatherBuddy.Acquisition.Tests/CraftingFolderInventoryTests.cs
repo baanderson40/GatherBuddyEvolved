@@ -40,6 +40,32 @@ public class CraftingFolderInventoryTests
     }
 
     [Fact]
+    public void ExistingAndWithdrawnFinalStockCannotCoverTwoLists()
+    {
+        var folder = new CraftingFolderInventory();
+        var firstBagCounts = new Dictionary<uint, AcquisitionInventory> { [1] = new(24, 6) };
+        Assert.True(folder.TryReserveExisting(firstBagCounts, firstBagCounts));
+        Assert.Equal(default, folder.Available(1, firstBagCounts[1]));
+        Assert.False(folder.TryReserveExisting(firstBagCounts, firstBagCounts));
+
+        var afterWithdrawal = new Dictionary<uint, AcquisitionInventory> { [1] = new(35, 10) };
+        Assert.True(folder.TryReserveExisting(new Dictionary<uint, AcquisitionInventory> { [1] = new(11, 4) }, afterWithdrawal));
+        Assert.True(folder.TryReserve(1, 15, 16, afterWithdrawal[1], new(51, 10)));
+        Assert.Equal(new AcquisitionInventory(50, 10), folder.Reserved(1));
+        Assert.Equal(new AcquisitionInventory(1, 0), folder.Available(1, new(51, 10)));
+    }
+
+    [Fact]
+    public void InventoryCreditIsAtomicWhenAnyPlannedQualityIsMissing()
+    {
+        var folder = new CraftingFolderInventory();
+        var requested = new Dictionary<uint, AcquisitionInventory> { [1] = new(4, 0), [2] = new(0, 2) };
+        var owned = new Dictionary<uint, AcquisitionInventory> { [1] = new(4, 0), [2] = new(2, 1) };
+        Assert.False(folder.TryReserveExisting(requested, owned));
+        Assert.Empty(folder.ItemIds);
+    }
+
+    [Fact]
     public void ConflictingQualityChangesDoNotCreateAnOutputReservation()
     {
         var folder = new CraftingFolderInventory();
