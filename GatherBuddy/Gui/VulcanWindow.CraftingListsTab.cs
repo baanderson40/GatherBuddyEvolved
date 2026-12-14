@@ -785,8 +785,8 @@ public partial class VulcanWindow
             new M3DialogAction("Start", M3ButtonStyle.Filled, FontAwesomeIcon.Play,
                 runnable.Length > 0 && !artisanLoaded && !CraftingGatherBridge.HasFolderRun),
         ]);
-        if (pressed == 1)
-            CraftingGatherBridge.StartFolder(name, runnable.Select(entry => entry.List));
+        if (pressed == 1 && CraftingGatherBridge.StartFolder(name, runnable.Select(entry => entry.List)))
+            MinimizeWindow();
         if (pressed >= 0) _folderToQueue = null;
     }
 
