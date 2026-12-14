@@ -14,6 +14,15 @@ namespace GatherBuddy.RebornUI;
 
 internal static class Ui
 {
+    public static bool RowDependencySwitch(string label, ref bool value, IReadOnlyList<M3PluginRequirement> plugins,
+        string? supporting = null, bool any = false, bool enabled = true)
+    {
+        var ready = any ? M3Plugins.AnyLoaded(plugins) : M3Plugins.AllLoaded(plugins);
+        return ready
+            ? M3Widgets.RowSwitch(label, ref value, supporting, enabled)
+            : M3Widgets.RowPluginSwitch(label, ref value, plugins, supporting, any, enabled);
+    }
+
     public static void ClippedDraw<T>(IReadOnlyList<T> items, Action<T> draw, float rowHeight)
     {
         var clipper = ImGui.ImGuiListClipper();

@@ -736,7 +736,7 @@ public partial class VulcanWindow
             _browserRetainerRestock = false;
         }
 
-        M3Widgets.RowPluginSwitch("Restock from retainers##browserRestock", ref _browserRetainerRestock, RecipeAllaganToolsPlugin,
+        Ui.RowDependencySwitch("Restock from retainers##browserRestock", ref _browserRetainerRestock, RecipeAllaganToolsPlugin,
             "Withdraw missing materials from your retainers before crafting.");
 
         var artisanLoaded = IPCSubscriber.IsReady("Artisan");

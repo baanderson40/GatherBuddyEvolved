@@ -1093,7 +1093,7 @@ public class CraftingListEditor
 
         var allaganEnabled = AllaganTools.Enabled;
         var retainerRestock = _list.RetainerRestock;
-        if (M3Widgets.RowPluginSwitch("Restock from retainers##rrr", ref retainerRestock, AllaganToolsPlugin,
+        if (Ui.RowDependencySwitch("Restock from retainers##rrr", ref retainerRestock, AllaganToolsPlugin,
                 allaganEnabled
                     ? "Withdraw needed materials from retainers before generating the gather list. Respects HQ/NQ preferences."
                     : "Requires Allagan Tools to be installed and enabled.",

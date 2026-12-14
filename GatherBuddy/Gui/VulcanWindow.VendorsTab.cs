@@ -980,7 +980,11 @@ public partial class VulcanWindow
         {
             M3Widgets.Banner("##vendorAutomation", VendorAutomationRequirements.UnavailableStatusText, M3Severity.Warning, FontAwesomeIcon.Robot,
                 tooltip: VendorAutomationRequirements.UnavailableHelpText);
-            M3Widgets.PluginPill("##vendorPlugins", RequiredVendorAutomationPlugins, any: true);
+            if (!M3Plugins.AnyLoaded(RequiredVendorAutomationPlugins))
+            {
+                M3Widgets.PluginPill("##vendorPlugins", RequiredVendorAutomationPlugins, any: true);
+            }
+
             M3Text.Draw(VendorAutomationRequirements.UnavailableHelpText, M3TextStyle.Muted, true);
         }
 

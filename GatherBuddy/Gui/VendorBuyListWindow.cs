@@ -434,10 +434,14 @@ public sealed partial class VendorBuyListWindow : M3PanelWindow
             manager.Clear();
         }
 
-        ImGui.SameLine();
-        var pillHeight = M3Widgets.PluginPillSize(RequiredVendorAutomationPlugins, true).Y;
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + MathF.Max(0f, (M3Widgets.ButtonHeight - pillHeight) * 0.5f));
-        M3Widgets.PluginPill("##vendor_plugins", RequiredVendorAutomationPlugins, true);
+        if (!M3Plugins.AnyLoaded(RequiredVendorAutomationPlugins))
+        {
+            ImGui.SameLine();
+            var pillHeight = M3Widgets.PluginPillSize(RequiredVendorAutomationPlugins, any: true).Y;
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + MathF.Max(0f, (M3Widgets.ButtonHeight - pillHeight) * 0.5f));
+            M3Widgets.PluginPill("##vendor_plugins", RequiredVendorAutomationPlugins, any: true);
+        }
+
         ImGui.Dummy(new Vector2(0f, M3.Space1));
     }
 

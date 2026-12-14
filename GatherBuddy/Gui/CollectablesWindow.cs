@@ -134,16 +134,21 @@ public sealed class CollectablesWindow : M3PanelWindow
         var running = manager.IsRunning;
         var buttonLabel = running ? "Stop run" : "Run turn-ins";
         var buttonIcon = running ? FontAwesomeIcon.Stop : FontAwesomeIcon.Play;
-        var pill = M3Widgets.PluginPillSize(RequiredCollectablePlugins, true);
+        var showDependency = !M3Plugins.AnyLoaded(RequiredCollectablePlugins);
+        var pill = showDependency ? M3Widgets.PluginPillSize(RequiredCollectablePlugins, any: true) : Vector2.Zero;
         var button = new Vector2(M3Widgets.ButtonWidth(buttonIcon, buttonLabel), M3Widgets.ButtonHeight);
-        var gap = M3.Space2;
+        var gap = showDependency ? M3.Space2 : 0f;
         var controlSize = new Vector2(pill.X + gap + button.X, MathF.Max(pill.Y, button.Y));
 
         var row = M3SettingRow.Begin(running ? "A collectables run is going" : "Turn in now",
             running ? "Stop it here if you need to." : "Runs collectable turn-ins straight away.", controlSize);
         var origin = row.ControlPosition;
-        ImGui.SetCursorScreenPos(origin + new Vector2(0f, (controlSize.Y - pill.Y) * 0.5f));
-        M3Widgets.PluginPill("##collectables_plugins", RequiredCollectablePlugins, true);
+        if (showDependency)
+        {
+            ImGui.SetCursorScreenPos(origin + new Vector2(0f, (controlSize.Y - pill.Y) * 0.5f));
+            M3Widgets.PluginPill("##collectables_plugins", RequiredCollectablePlugins, any: true);
+        }
+
         ImGui.SetCursorScreenPos(origin + new Vector2(pill.X + gap, (controlSize.Y - button.Y) * 0.5f));
         if (running)
         {

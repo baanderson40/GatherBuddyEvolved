@@ -42,7 +42,7 @@ internal static class SettingRows
         params M3PluginRequirement[] plugins)
     {
         var value = current;
-        if (!M3Widgets.RowPluginSwitch(label, ref value, plugins, supporting, any, enabled) || value == current)
+        if (!Ui.RowDependencySwitch(label, ref value, plugins, supporting, any, enabled) || value == current)
         {
             return false;
         }
