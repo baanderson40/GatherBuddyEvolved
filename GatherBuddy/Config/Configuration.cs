@@ -16,7 +16,7 @@ namespace GatherBuddy.Config;
 
 public partial class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 18;
+    public int Version { get; set; } = 19;
 
     // Set Names
     public string BotanistSetName { get; set; } = "Botanist";
@@ -289,6 +289,7 @@ public partial class Configuration : IPluginConfiguration
                 config.Migrate15To16();
                 config.Migrate16To17();
                 config.Migrate17To18();
+                config.Migrate18To19();
                 changed |= config.AutoGatherConfig.MigrateAutoHookPresetMode();
                 changed |= config.HiddenGatherableLevelFilters == null;
                 config.HiddenGatherableLevelFilters ??= [];

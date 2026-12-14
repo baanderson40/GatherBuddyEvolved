@@ -93,15 +93,7 @@ public partial class Interface
     internal static void DrawTimeInterval(TimeInterval uptime, bool uptimeDependency = false, bool rightAligned = true, IGatherable? item = null)
     {
         var active = uptime.ToTimeString(GatherBuddy.Time.ServerTime, false, out var timeString);
-        var colorId = (active, uptimeDependency) switch
-        {
-            (true, true) => ColorId.DependentAvailableFish.Value(),
-            (true, false) => ColorId.AvailableItem.Value(),
-            (false, true) => ColorId.DependentUpcomingFish.Value(),
-            (false, false) => ColorId.UpcomingItem.Value(),
-        };
-
-        using (ImRaii.PushColor(ImGuiCol.Text, colorId))
+        using (ImRaii.PushColor(ImGuiCol.Text, MaterialUI.UptimeColor(active, uptimeDependency)))
         {
             if (rightAligned)
             {

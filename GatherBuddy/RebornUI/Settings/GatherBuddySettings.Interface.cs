@@ -12,9 +12,12 @@ namespace GatherBuddy.RebornUI;
 
 internal sealed partial class GatherBuddySettings
 {
+    private static readonly string[] ThemeNames = ["Dark Gray", "Warm Light"];
+
     private M3SettingsPage BuildInterfacePage()
         => new(InterfacePageId, "Interface settings", FontAwesomeIcon.Palette, "Theme, windows, overlays and colors",
-            new M3SettingsGroup("theme", "Theme", FontAwesomeIcon.Palette, $"Applies to every {GatherBuddy.DisplayName} and Vulcan window.",
+            new M3SettingsGroup("theme", "Appearance", FontAwesomeIcon.Palette, $"Applies to {GatherBuddy.DisplayName} and Vulcan window styling.",
+                Custom("Theme appearance dark gray warm light", DrawTheme),
                 Custom("Accent color color theme scheme", DrawAccentColor),
                 Custom("Text size scale font", () => SettingRows.Slider("Text size", "Scales the text, on top of Dalamud's own font size.",
                     Config.UiTextScale, 0.75f, 2f, "%.2fx", v => Config.UiTextScale = MathF.Round(v, 2), 0.05f)),
@@ -180,13 +183,32 @@ internal sealed partial class GatherBuddySettings
                 Custom($"Colors colors {string.Join(' ', Array.ConvertAll(ColorIds, c => c.Data().Name))}", DrawColors),
                 Custom("Names in chat commands in chat arguments in chat alarm message in chat palette", DrawChatColors)));
 
+    private static void DrawTheme()
+    {
+        if (SettingRows.Combo("Theme", "Changes window backgrounds and text colors.",
+                Config.UiLightTheme ? 1 : 0, ThemeNames, index => Config.UiLightTheme = index == 1))
+        {
+            ThemeSurfaces.Apply();
+        }
+    }
+
     private static void DrawAccentColor()
     {
         var accent = Config.UiAccentColor;
-        if (M3Widgets.RowColorChoices("Accent color", ref accent, MaterialUI.AccentPresets,
-                "The whole color scheme is built from this one color. Pick a preset, or the last swatch for your own color."))
+        if (M3Widgets.RowColorChoices("Accent color", ref accent, MaterialUI.AccentPresets(Config.UiLightTheme),
+                 "Changes buttons, selections, and highlights. Pick a preset, or use the last swatch for a custom color."))
         {
-            Config.UiAccentColor = accent with { W = 1f };
+            accent.W = 1f;
+            if (accent == MaterialUI.DefaultAccent(Config.UiLightTheme))
+            {
+                Config.UseDefaultUiAccent();
+            }
+            else
+            {
+                Config.UiAccentColor = accent;
+            }
+
+            ThemeSurfaces.Apply();
             Config.Save();
         }
     }

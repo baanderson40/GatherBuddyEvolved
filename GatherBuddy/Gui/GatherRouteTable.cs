@@ -29,8 +29,6 @@ namespace GatherBuddy.Gui;
 public static class GatherRouteTable
 {
     private static readonly Vector4 AccentGather = new(0.45f, 1.00f, 0.45f, 1f);
-    private static readonly Vector4 YellowRetainer = new(0.95f, 0.85f, 0.30f, 1f);
-    private static readonly Vector4 SatisfiedGreen = new(0.35f, 0.85f, 0.40f, 1f);
     private static readonly Vector4 UptimeActive = new(0.40f, 0.90f, 0.45f, 1f);
 
     internal enum RowKind
@@ -239,7 +237,7 @@ public static class GatherRouteTable
                         if (prepared.CompleteGroups.Count > 0)
                         {
                             ImGui.Spacing();
-                            ImGui.TextColored(SatisfiedGreen, "Completed");
+                            ImGui.TextColored(M3.Scheme.Success, "Completed");
                             DrawZoneGroupsResponsive(prepared.CompleteGroups, "complete", defaultOpen: false, showRetainer, availWidth, clipMinY, clipMaxY);
                         }
                     }
@@ -952,7 +950,8 @@ public static class GatherRouteTable
         }
 
         ImGui.SameLine(0, 6);
-        var nameColor = isActiveNow ? new Vector4(0.65f, 1f, 0.65f, 1f) : row.HasTarget && row.Satisfied ? SatisfiedGreen : Vector4.One;
+        var scheme = M3.Scheme;
+        var nameColor = isActiveNow || (row.HasTarget && row.Satisfied) ? scheme.Success : scheme.OnSurface;
         if (isActiveNow)
         {
             using (ImRaii.PushFont(UiBuilder.IconFont))
@@ -1014,7 +1013,7 @@ public static class GatherRouteTable
                 Ui.CenterInRow(rowHeight, lineH);
             }
 
-            CenterNum(row.Have, Vector4.One);
+            CenterNum(row.Have, scheme.OnSurface);
         }
 
         if (vis.Ret)
@@ -1027,7 +1026,7 @@ public static class GatherRouteTable
 
             if (row.Retainer > 0)
             {
-                CenterNum(row.Retainer, YellowRetainer);
+                CenterNum(row.Retainer, scheme.Warning);
             }
             else
             {
@@ -1056,7 +1055,7 @@ public static class GatherRouteTable
                     Ui.CenterInRow(rowHeight, lineH);
                 }
 
-                CenterNum(row.Needed, Vector4.One);
+                CenterNum(row.Needed, scheme.OnSurface);
             }
             else
             {
@@ -1183,19 +1182,13 @@ public static class GatherRouteTable
         }
     }
 
-    private static uint TimerColor(bool active, bool dependsOnPredator)
-        => (active, dependsOnPredator) switch
-        {
-            (true, true) => ColorId.DependentAvailableFish.Value(),
-            (true, false) => ColorId.AvailableItem.Value(),
-            (false, true) => ColorId.DependentUpcomingFish.Value(),
-            (false, false) => ColorId.UpcomingItem.Value(),
-        };
-
     private static uint ItemNameColor(TimeInterval time)
-        => (time == TimeInterval.Always ? ColorId.GatherWindowText
-            : time.Start > GatherBuddy.Time.ServerTime ? ColorId.GatherWindowUpcoming
-                                                         : ColorId.GatherWindowAvailable).Value();
+    {
+        var scheme = M3.Scheme;
+        return time == TimeInterval.Always ? MaterialUI.TextColor(ColorId.GatherWindowText, scheme.OnSurface)
+            : time.Start > GatherBuddy.Time.ServerTime ? MaterialUI.TextColor(ColorId.GatherWindowUpcoming, scheme.Info)
+            : MaterialUI.TextColor(ColorId.GatherWindowAvailable, scheme.Success);
+    }
 
     private static bool HasPredatorTimerIssue(IGatherable? item)
         => item != null && ClassicGatherWindow.HasPredatorTimerIssue(item);
@@ -1220,14 +1213,14 @@ public static class GatherRouteTable
         if (uptime == TimeInterval.Always)
         {
             CenterCursorForText("Always");
-            DrawTimerText("Always", TimerColor(true, false));
+            DrawTimerText("Always", MaterialUI.UptimeColor(true, false));
             return;
         }
 
         var now = GatherBuddy.Time.ServerTime;
         var active = uptime.ToTimeString(now, shortString: true, out var timeString);
         CenterCursorForText(timeString);
-        DrawTimerText(timeString, TimerColor(active, HasPredatorTimerIssue(row.GatherableRef)));
+        DrawTimerText(timeString, MaterialUI.UptimeColor(active, HasPredatorTimerIssue(row.GatherableRef)));
         if (ImGui.IsItemHovered())
         {
             var startEt = uptime.Start.ConvertToEorzea();

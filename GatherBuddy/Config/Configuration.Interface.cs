@@ -7,7 +7,21 @@ namespace GatherBuddy.Config;
 
 public partial class Configuration : IM3Settings
 {
-    public Vector4 UiAccentColor { get; set; } = MaterialUI.DefaultAccent;
+    private Vector4? _uiAccentOverride;
+
+    public Vector4 UiAccentColor
+    {
+        get => _uiAccentOverride ?? MaterialUI.DefaultAccent(UiLightTheme);
+        set => _uiAccentOverride = value;
+    }
+
+    public bool ShouldSerializeUiAccentColor()
+        => _uiAccentOverride.HasValue;
+
+    internal void UseDefaultUiAccent()
+        => _uiAccentOverride = null;
+
+    public bool UiLightTheme { get; set; }
     public float UiTextScale { get; set; } = 1f;
     public float UiElementScale { get; set; } = 1f;
     public float UiPaddingScale { get; set; } = 1f;
@@ -19,4 +33,20 @@ public partial class Configuration : IM3Settings
     [JsonIgnore]
     public bool UiDescriptionTooltips
         => !UiInlineDescriptions;
+
+    private void Migrate18To19()
+    {
+        if (Version >= 19)
+        {
+            return;
+        }
+
+        if (_uiAccentOverride == MaterialUI.GreenAccent || _uiAccentOverride == MaterialUI.CompassGoldAccent)
+        {
+            UseDefaultUiAccent();
+        }
+
+        Version = 19;
+        Save();
+    }
 }
