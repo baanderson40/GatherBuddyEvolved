@@ -341,7 +341,8 @@ public static class GatherRouteTable
             var effective = countRetainers ? have + ret : have;
             var satisfied = progress?.IsSatisfied ?? (hasTarget && effective >= quantity);
 
-            var kind = item.Type == ObjectType.Fish ? RowKind.Fish : RowKind.Gather;
+            var source = GatherableSources.Source(item, loc);
+            var kind = source.Type == ObjectType.Fish ? RowKind.Fish : RowKind.Gather;
 
             var territoryId = loc?.Territory.Id ?? loc?.ClosestAetheryte?.Territory.Id ?? 0u;
             var zoneLabel = loc == null
@@ -351,7 +352,7 @@ public static class GatherRouteTable
                     : loc.Territory.Name;
 
             var bait = Bait.Unknown;
-            if (kind == RowKind.Fish && item is Fish fish && !fish.IsSpearFish)
+            if (source is Fish fish && !fish.IsSpearFish)
             {
                 bait = fish.InitialBait;
             }
@@ -391,7 +392,8 @@ public static class GatherRouteTable
             var effective = countRetainers ? have + ret : have;
             var satisfied = hasTarget && effective >= quantity;
 
-            var kind = item.Type == ObjectType.Fish ? RowKind.Fish : RowKind.Gather;
+            var source = GatherableSources.Source(item, loc);
+            var kind = source.Type == ObjectType.Fish ? RowKind.Fish : RowKind.Gather;
 
             var territoryId = loc?.Territory.Id ?? loc?.ClosestAetheryte?.Territory.Id ?? 0u;
             var zoneLabel = loc == null
@@ -401,7 +403,7 @@ public static class GatherRouteTable
                     : loc.Territory.Name;
 
             var bait = Bait.Unknown;
-            if (kind == RowKind.Fish && item is Fish fish && !fish.IsSpearFish)
+            if (source is Fish fish && !fish.IsSpearFish)
             {
                 bait = fish.InitialBait;
             }
@@ -710,10 +712,10 @@ public static class GatherRouteTable
                 uptimeW = MathF.Max(uptimeW, ImGui.CalcTextSize(timeStr).X + pad);
             }
 
-            if (editing && row.GatherableRef is { } item && item.Locations.Count > 0)
+            if (editing && row.GatherableRef is { } item && GatherableSources.Locations(item) is { Count: > 0 } locations)
             {
                 var locLabel = row.PreferredLocation?.Name
-                    ?? (item.Locations.Count == 1 ? item.Locations[0].Name : "No preferred location");
+                    ?? (locations.Count == 1 ? locations[0].Name : "No preferred location");
                 locW = MathF.Max(locW, ImGui.CalcTextSize(locLabel).X + 38f * M3.Scale);
             }
         }
@@ -1158,7 +1160,7 @@ public static class GatherRouteTable
             return;
         }
 
-        if (Interface.DrawLocationInput(item, row.PreferredLocation, out var newLoc, locW))
+        if (Interface.DrawLocationInput(GatherableSources.Locations(item), row.PreferredLocation, out var newLoc, locW))
         {
             _gatherEditCallbacks?.OnChangePreferredLocation(item, newLoc);
         }

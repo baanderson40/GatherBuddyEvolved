@@ -455,14 +455,17 @@ namespace GatherBuddy.AutoGather.Lists
 
                 // Fetch preferred location.
                 var preferredLocation = _listsManager.GetPreferredLocation(item);
+                var alternateFish = GatherableSources.FishingAlternative(item);
+                var canUseFishing = alternateFish != null && _listsManager.CanUseAlternativeFishingSource(alternateFish);
                 // Flatten node list and calculate the next uptime.
-                foreach (var itemLocation in item.Locations)
+                foreach (var itemLocation in canUseFishing ? GatherableSources.Locations(item) : item.Locations)
                 {
                     var location = itemLocation;
+                    var source = location is FishingSpot && alternateFish != null ? alternateFish : item;
                     var time = location switch
                     {
                         GatheringNode node => node.Times.NextUptime(adjustedServerTime),
-                        FishingSpot spot => UptimeManager.NextUptime((item as Fish)!, spot.Territory, adjustedServerTime),
+                        FishingSpot spot when source is Fish fish => UptimeManager.NextUptime(fish, spot.Territory, adjustedServerTime),
                         _ => throw new InvalidOperationException()
                     };
 
@@ -489,11 +492,14 @@ namespace GatherBuddy.AutoGather.Lists
                     {
                         continue;
                     }
+                    if (canUseFishing && source is Gatherable gatherable && location.GatheringType.ToGroup() == currentJobType
+                        && DiscipleOfLand.Perception < gatherable.GatheringData.PerceptionReq)
+                        continue;
 
                     // Apply predators and mooch dependencies time restrictions.
-                    time = IntersectMoochUptime(item, location, time, adjustedServerTime);
-                    location = CorrectForPredatorLocation(item, location);
-                    time = IntersectPredatorUptime(item, location, time, adjustedServerTime);
+                    time = IntersectMoochUptime(source, location, time, adjustedServerTime);
+                    location = CorrectForPredatorLocation(source, location);
+                    time = IntersectPredatorUptime(source, location, time, adjustedServerTime);
                     // Remove uptime for nodes that have already been gathered.
                     if (location is GatheringNode visitedNode
                         && (_visitedTimedNodes.ContainsKey(visitedNode) || _exhaustedCloudedNodes.Contains(visitedNode)))
@@ -503,14 +509,14 @@ namespace GatherBuddy.AutoGather.Lists
 
                     var candidate = new TargetCandidate
                     {
-                        Item = item,
+                        Item = source,
                         Location = location,
                         Time = time,
                         Quantity = quantity,
                         // Prioritize active nodes
                         Inactive = !time.InRange(adjustedServerTime),
                         // Prioritize preferred location, then current job, then preferred job, then the rest.
-                        LocationPriority = location == preferredLocation ? 0
+                        LocationPriority = GatherableSources.SameLocation(itemLocation, preferredLocation) ? 0
                             : location.GatheringType.ToGroup() == currentJobType ? 1
                             : location.GatheringType.ToGroup() == GatherBuddy.Config.PreferredGatheringType ? 2
                             : 3,

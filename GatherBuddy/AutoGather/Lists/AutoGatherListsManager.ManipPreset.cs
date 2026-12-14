@@ -169,6 +169,23 @@ public partial class AutoGatherListsManager
         => !GatherBuddy.Config.AutoGatherConfig.UseWahTools
             && GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode != AutoHookPresetMode.Global;
 
+    internal bool CanUseAlternativeFishingSource(Fish fish)
+    {
+        try
+        {
+            if (DiscipleOfLand.FisherLevel == 0) return false;
+            if (!fish.IsSpearFish && GatherBuddy.Config.AutoGatherConfig.UseWahTools)
+                return AutoGather.FeeshAvailable(fish.ItemData.IsCollectable);
+            return GatherBuddy.Config.AutoGatherConfig.FishDataCollection && AutoHook.Enabled
+                && (fish.IsSpearFish || !ShouldValidateAutoHookBait || MissingAutoHookBait(fish) == 0);
+        }
+        catch (Exception)
+        {
+            // Plugin IPC or inventory can be temporarily unavailable. Keep the gathering source eligible.
+            return false;
+        }
+    }
+
     private unsafe bool ValidateFishingBait(AutoGatherList list)
     {
         if (!ShouldValidateAutoHookBait)
@@ -257,38 +274,17 @@ public partial class AutoGatherListsManager
         }
     }
 
-    private unsafe bool ValidateSingleFishBait(IGatherable item)
+    private bool ValidateSingleFishBait(IGatherable item)
     {
-        if (!ShouldValidateAutoHookBait || item is not Fish { IsSpearFish: false } fish)
+        if (!ShouldValidateAutoHookBait || GatherableSources.Canonical(item) is not Fish { IsSpearFish: false } fish)
         {
             return true;
         }
 
         try
         {
-            static uint GetInventoryItemCount(uint itemRowId)
-            {
-                return (uint)FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance()->GetInventoryItemCount(itemRowId < 100000 ? itemRowId : itemRowId - 100000, itemRowId >= 100000);
-            }
-
-            const uint VersatileLureId = 29717;
-            var baitId = fish.InitialBait?.Id ?? 0;
-
-            if (baitId == 0)
-            {
-                return true;
-            }
-
-            if (GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Existing)
-            {
-                var customBaitId = GetCustomPresetBaitId(fish.ItemId);
-                if (customBaitId.HasValue)
-                {
-                    baitId = customBaitId.Value;
-                }
-            }
-
-            if (GetInventoryItemCount(baitId) == 0 && GetInventoryItemCount(VersatileLureId) == 0)
+            var baitId = MissingAutoHookBait(fish);
+            if (baitId != 0)
             {
                 Communicator.PrintError($"[Auto-Gather] Cannot add/enable {fish.Name[GatherBuddy.Language]}: Missing bait {GetBaitItemName(baitId)} and no Versatile Lure");
                 GatherBuddy.Log.Error($"[Auto-Gather] Fish {fish.ItemId} not enabled: Missing bait ID {baitId} and no Versatile Lure");
@@ -304,6 +300,19 @@ public partial class AutoGatherListsManager
         }
     }
 
+    private unsafe uint MissingAutoHookBait(Fish fish)
+    {
+        var baitId = fish.InitialBait?.Id ?? 0;
+        if (baitId == 0) return 0;
+        if (GatherBuddy.Config.AutoGatherConfig.AutoHookPresetMode == AutoHookPresetMode.Existing)
+            baitId = GetCustomPresetBaitId(fish.ItemId) ?? baitId;
+        var inventory = FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance();
+        const uint VersatileLureId = 29717;
+        if (inventory == null) return baitId;
+        return inventory->GetInventoryItemCount(baitId >= 100000 ? baitId - 100000 : baitId, baitId >= 100000) > 0
+            || inventory->GetInventoryItemCount(VersatileLureId) > 0 ? 0 : baitId;
+    }
+
     private static string GetBaitItemName(uint itemId)
     {
         var itemSheet = Dalamud.GameData.GetExcelSheet<Item>();
@@ -317,7 +326,7 @@ public partial class AutoGatherListsManager
         return $"Item #{itemId}";
     }
 
-    private static bool ValidateGatherablePerception(AutoGatherList list)
+    private bool ValidateGatherablePerception(AutoGatherList list)
     {
         try
         {
@@ -364,7 +373,8 @@ public partial class AutoGatherListsManager
 
                 GatherBuddy.Log.Debug($"[Auto-Gather] Validating {gatherable.Name[GatherBuddy.Language]}: requires {requiredPerception} perception (current: {playerPerception})");
 
-                if (playerPerception < requiredPerception)
+                if (playerPerception < requiredPerception
+                    && (GatherableSources.FishingAlternative(gatherable) is not { } fish || !CanUseAlternativeFishingSource(fish)))
                 {
                     insufficientPerception.Add((gatherable.Name[GatherBuddy.Language], requiredPerception, playerPerception));
                 }
@@ -387,9 +397,9 @@ public partial class AutoGatherListsManager
         }
     }
 
-    private static bool ValidateSingleGatherablePerception(IGatherable item)
+    private bool ValidateSingleGatherablePerception(IGatherable item)
     {
-        if (item is not Gatherable gatherable)
+        if (GatherableSources.Canonical(item) is not Gatherable gatherable)
         {
             return true;
         }
@@ -423,7 +433,8 @@ public partial class AutoGatherListsManager
 
             GatherBuddy.Log.Debug($"[Auto-Gather] Validating {gatherable.Name[GatherBuddy.Language]}: requires {requiredPerception} perception (current: {playerPerception})");
 
-            if (playerPerception < requiredPerception)
+            if (playerPerception < requiredPerception
+                && (GatherableSources.FishingAlternative(gatherable) is not { } fish || !CanUseAlternativeFishingSource(fish)))
             {
                 Communicator.PrintError($"[Auto-Gather] Cannot add/enable {gatherable.Name[GatherBuddy.Language]}: Insufficient perception (needs {requiredPerception}, current: {playerPerception})");
                 GatherBuddy.Log.Error($"[Auto-Gather] Gatherable {gatherable.ItemId} not enabled: Needs {requiredPerception} perception, current: {playerPerception}");
@@ -563,6 +574,7 @@ public partial class AutoGatherListsManager
 
     private bool RemoveCompletedItemsFromEnabledLists(IGatherable? onlyItem)
     {
+        if (onlyItem != null) onlyItem = GatherableSources.Canonical(onlyItem);
         var removedAny = false;
         foreach (var list in _fileSystem.Values)
         {
@@ -754,6 +766,7 @@ public partial class AutoGatherListsManager
         if (list.SetPreferredLocation(item, location))
         {
             Save();
+            if (list.Enabled) SetActiveItems();
         }
     }
 
@@ -819,6 +832,7 @@ public partial class AutoGatherListsManager
 
     public ILocation? GetPreferredLocation(IGatherable item)
     {
+        item = GatherableSources.Canonical(item);
         foreach (var list in _fileSystem.Values)
         {
             if (list.Enabled && !list.Fallback && list.PreferredLocations.TryGetValue(item, out var loc))

@@ -301,6 +301,7 @@ public partial class Interface
                     }
                 }
 
+                item = GatherableSources.Canonical(item);
                 if (!list.Add(item, quantity))
                 {
                     list.SetQuantity(item, quantity + list.Quantities[item]);

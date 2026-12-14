@@ -442,9 +442,12 @@ public class VulcanGatherPanel
                 var prefLoc = list.PreferredLocations.GetValueOrDefault(item);
                 var (bestLoc, bestTime) = GatherBuddy.UptimeManager.BestLocation(item);
                 var loc = prefLoc ?? bestLoc;
-                var uptime = prefLoc != null && item is Fish fish
-                    ? UptimeManager.NextUptime(fish, prefLoc.Territory, now)
-                    : bestTime;
+                var uptime = prefLoc switch
+                {
+                    FishingSpot spot when GatherableSources.Source(item, spot) is Fish fish => UptimeManager.NextUptime(fish, spot.Territory, now),
+                    GatheringNode node => node.Times.NextUptime(now),
+                    _ => bestTime,
+                };
                 var quantity = list.Quantities.TryGetValue(item, out var q) ? q : 1u;
                 var enabled = list.EnabledItems[item];
 

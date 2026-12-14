@@ -28,6 +28,18 @@ public partial class AutoGather
     internal static bool WahToolsLoaded => Dalamud.PluginInterface.InstalledPlugins
         .Any(plugin => plugin.IsLoaded && plugin.InternalName == "WahTools");
 
+    internal static bool FeeshAvailable(bool collectable)
+    {
+        if (!WahToolsLoaded) return false;
+        var ipc = Dalamud.PluginInterface;
+        return (collectable
+                ? ipc.GetIpcSubscriber<uint, int, int, bool>(FeeshPrefix + "CatchCollectable").HasFunction
+                : ipc.GetIpcSubscriber<uint, int, bool>(FeeshPrefix + "Catch").HasFunction)
+            && ipc.GetIpcSubscriber<bool>(FeeshPrefix + "Stop").HasFunction
+            && ipc.GetIpcSubscriber<bool>(FeeshPrefix + "ReleaseHeldFish").HasFunction
+            && ipc.GetIpcSubscriber<string>(FeeshPrefix + "CatchStatus").HasFunction;
+    }
+
     private bool UsesFeesh(GatherTarget target)
         => GatherBuddy.Config.AutoGatherConfig.UseWahTools && target.Fish is { IsSpearFish: false };
 
@@ -71,9 +83,7 @@ public partial class AutoGather
         try
         {
             // Do not touch external state if the Feesh module/contract is unavailable.
-            if (!(collectable ? catchCollectable.HasFunction : catchFish.HasFunction)
-                || !ipc.GetIpcSubscriber<bool>(FeeshPrefix + "Stop").HasFunction
-                || !ipc.GetIpcSubscriber<bool>(FeeshPrefix + "ReleaseHeldFish").HasFunction)
+            if (!FeeshAvailable(collectable))
             {
                 AbortAutoGather("WahTools Feesh is missing the required fishing IPCs.");
                 return;
