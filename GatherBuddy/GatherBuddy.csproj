@@ -67,6 +67,7 @@
 
   <ItemGroup>
     <None Include="Dependencies\KamiToolKit\LICENSE" Link="KamiToolKit.LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\images\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 	<ItemGroup>
@@ -83,8 +84,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <EmbeddedResource Include="RebornUI\Images\*.png">
-	    <LogicalName>GatherBuddy.RebornUI.Images.%(Filename)%(Extension)</LogicalName>
+	  <EmbeddedResource Include="..\images\icon.png">
+	    <LogicalName>GatherBuddy.RebornUI.Images.Logo.png</LogicalName>
 	  </EmbeddedResource>
 	</ItemGroup>
 

@@ -4,6 +4,7 @@ using Dalamud.Interface.Windowing;
 using GatherBuddy.Crafting;
 using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
+using GatherBuddy.RebornUI;
 using GatherBuddy.Utility;
 using Lumina.Excel.Sheets;
 using RebornMaterial;
@@ -38,7 +39,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
 
     private static readonly M3WindowAction[] VulcanWindowActions =
     [
-        new("##vulcan_open_gbr", FontAwesomeIcon.Seedling, $"Open {GatherBuddy.DisplayName}"),
+        new("##vulcan_open_gbr", MaterialUI.ProductIcon, $"Open {GatherBuddy.DisplayName}"),
         new("##vulcan_open_collectables", FontAwesomeIcon.BoxOpen, "Open the collectables turn-in and purchase window"),
         new("##vulcan_open_craft_status", FontAwesomeIcon.Tasks, "Reopen the Craft Status window for the active crafting queue"),
     ];

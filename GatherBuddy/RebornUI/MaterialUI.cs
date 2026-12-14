@@ -11,6 +11,7 @@ namespace GatherBuddy.RebornUI;
 internal static class MaterialUI
 {
     public const string ProductName = GatherBuddy.DisplayName;
+    public const FontAwesomeIcon ProductIcon = FontAwesomeIcon.Compass;
 
     private const string LogoResource = "GatherBuddy.RebornUI.Images.Logo.png";
 
@@ -46,7 +47,7 @@ internal static class MaterialUI
 
         M3Brand.Name = ProductName;
         M3Brand.Version = GatherBuddy.Version;
-        M3Brand.FallbackIcon = FontAwesomeIcon.Seedling;
+        M3Brand.FallbackIcon = ProductIcon;
         M3Brand.LogoCornerFraction = LogoCornerFraction;
         M3Brand.SetLogoResource(typeof(MaterialUI).Assembly, LogoResource);
     }
