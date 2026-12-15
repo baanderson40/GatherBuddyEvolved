@@ -19,7 +19,6 @@ using KamiToolKit.UI.Nodes.Simplified;
 using Lumina.Text.ReadOnly;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
@@ -29,7 +28,7 @@ using NodeType = GatherBuddy.Enums.NodeType;
 
 namespace GatherBuddy.Gui;
 
-internal sealed class GatheringLogAddon : NativeAddon
+internal sealed partial class GatheringLogAddon : IDisposable
 {
     private const uint LocationFontSize = 14;
     private const float SearchInputInset = 4;
@@ -64,51 +63,27 @@ internal sealed class GatheringLogAddon : NativeAddon
     private bool _sortByUptime;
     private bool _sortDescending;
     private bool _closingForUnload;
-    private bool _reopeningAfterHide;
     private ViewState? _hiddenView;
-    private Vector2? _pendingRestorePosition;
     private long _nextRefresh;
 
-    [SetsRequiredMembers]
     public GatheringLogAddon()
     {
-        InternalName = "GBEGatheringLog";
-        Title = "Gathering Log Evolved";
-        Subtitle = GatherBuddy.DisplayName;
-        Size = new Vector2(868, 600);
-        DisableClamping = false;
-        CreateWindowNode = static () =>
-        {
-            var window = new WindowNode { NodeId = 2 };
-            window.TitleNode.AddTextFlags(TextFlags.Emboss);
-            return window;
-        };
-    }
-
-    internal unsafe bool HasNativeInstance
-        => InternalAddon != null;
-
-    internal void ReopenAfterHide()
-    {
-        _reopeningAfterHide = true;
-        Open();
+        _hostController = CreateHostController();
+        _hostController.Enable();
     }
 
     internal void CloseForUnload()
     {
         _closingForUnload = true;
-        if (HasNativeInstance)
-        {
-            Close();
-        }
+        _hostController.Disable();
     }
 
-    protected override unsafe void OnSetup(AtkUnitBase* addon, Span<AtkValue> values)
+    public void Dispose()
+        => CloseForUnload();
+
+    private void BuildLayout()
     {
-        addon->DisableCloseOnLoadScreen = true;
-        var view = _reopeningAfterHide ? _hiddenView : null;
-        _pendingRestorePosition = GatherBuddy.Config.NativeGatheringLogPosition;
-        _reopeningAfterHide = false;
+        var view = _hiddenView;
         _hiddenView = null;
 
         _entries = GatherBuddy.GameData.Gatherables.Values
@@ -205,7 +180,7 @@ internal sealed class GatheringLogAddon : NativeAddon
         }
     }
 
-    protected override unsafe void OnUpdate(AtkUnitBase* addon)
+    private unsafe void UpdateLayout(AtkUnitBase* addon)
     {
         if (_closingForUnload || !IsOpen)
         {
@@ -247,41 +222,12 @@ internal sealed class GatheringLogAddon : NativeAddon
             if (collisionListDirty)
             {
                 // The tree binds row tooltips while rows are still hidden. Rebuild after layout.
-                addon->UpdateCollisionNodeList(false);
+                RefreshCollisionNodes();
             }
         }
     }
 
-    protected override unsafe void OnDraw(AtkUnitBase* addon)
-    {
-        if (_closingForUnload || !IsOpen || !addon->IsReady)
-        {
-            return;
-        }
-
-        if (_pendingRestorePosition is { } position)
-        {
-            // Apply after the client has finished positioning the newly opened window.
-            if (float.IsFinite(position.X) && float.IsFinite(position.Y))
-            {
-                var screen = AtkStage.Instance()->ScreenSize;
-                var maxX = Math.Max(0, screen.Width - addon->GetScaledWidth(true));
-                var maxY = Math.Max(0, screen.Height - addon->GetScaledHeight(true));
-                SetWindowPosition(new Vector2(Math.Clamp(position.X, 0, maxX), Math.Clamp(position.Y, 0, maxY)));
-            }
-
-            _pendingRestorePosition = null;
-        }
-
-        var visiblePosition = new Vector2(addon->X, addon->Y);
-        if (GatherBuddy.Config.NativeGatheringLogPosition != visiblePosition)
-        {
-            GatherBuddy.Config.NativeGatheringLogPosition = visiblePosition;
-            GatherBuddy.Config.Save();
-        }
-    }
-
-    protected override unsafe void OnFinalize(AtkUnitBase* addon)
+    private void HideLayout()
     {
         if (!_closingForUnload && _levelList is { } levels && _itemList is { } items && _locationList is { } locations)
         {
@@ -290,7 +236,10 @@ internal sealed class GatheringLogAddon : NativeAddon
                 LocationScrollRowField?.GetValue(locations) as int?,
                 (CollapsedRegionsField?.GetValue(locations) as List<ReadOnlySeString>)?.ToArray() ?? []);
         }
+    }
 
+    private void ClearLayout()
+    {
         _levelList = null;
         _itemList = null;
         _locationList = null;

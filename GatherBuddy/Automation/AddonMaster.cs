@@ -52,6 +52,19 @@ public abstract unsafe class AddonMasterBase<T> where T : unmanaged
 
 public static unsafe class AddonMaster
 {
+    public class RecipeNote : AddonMasterBase<AddonRecipeNote>
+    {
+        public RecipeNote(AddonRecipeNote* addon) : base(addon) { }
+
+        public bool TryStartSynthesis(bool quick)
+        {
+            var button = quick ? Addon->QuickSynthesisButton : Addon->TrialSynthesisButton;
+            return button != null && button->AtkComponentBase.OwnerNode != null
+                && button->AtkComponentBase.OwnerNode->AtkResNode.AtkEventManager.Event != null
+                && ClickButtonIfEnabled(button);
+        }
+    }
+
     public class SelectYesno : AddonMasterBase<AddonSelectYesno>
     {
         public SelectYesno(nint addon) : base(addon) { }

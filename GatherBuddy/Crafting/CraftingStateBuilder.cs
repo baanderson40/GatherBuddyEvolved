@@ -70,7 +70,7 @@ public static class CraftingStateBuilder
         }
     }
 
-    private static int? GetCraftsmanshipStat()
+    internal static int? GetCraftsmanshipStat()
     {
         try
         {
@@ -91,7 +91,7 @@ public static class CraftingStateBuilder
         }
     }
 
-    private static int? GetControlStat()
+    internal static int? GetControlStat()
     {
         try
         {

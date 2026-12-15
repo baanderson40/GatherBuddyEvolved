@@ -76,6 +76,7 @@ public partial class CraftingQueueProcessor
     private readonly Dictionary<uint, int> _missingIngredientFailures = [];
     private string _pauseReason = string.Empty;
     private AutoRetainerCompletionTicket? _completionTicket;
+    internal System.Action? AfterCleanup { get; set; }
     internal AutoRetainerCompletionTicket? SuccessfulCompletionTicket
     {
         get

@@ -32,6 +32,8 @@ public class RecipeCraftSettings
     public ConsumableOverrideMode SquadronManualMode { get; set; } = ConsumableOverrideMode.Inherit;
     public uint? SquadronManualItemId { get; set; }
     public Dictionary<uint, int> IngredientPreferences { get; set; } = [];
+    [JsonIgnore]
+    internal bool RequireExactIngredientQualities { get; set; }
     public bool UseAllNQ { get; set; } = false;
     public string? SelectedMacroId { get; set; }
     public MacroOverrideMode MacroMode { get; set; } = MacroOverrideMode.Inherit;
@@ -68,6 +70,7 @@ public class RecipeCraftSettings
             SquadronManualMode = SquadronManualMode,
             SquadronManualItemId = SquadronManualItemId,
             IngredientPreferences = [with(IngredientPreferences)],
+            RequireExactIngredientQualities = RequireExactIngredientQualities,
             UseAllNQ = UseAllNQ,
             SelectedMacroId = SelectedMacroId,
             MacroMode = MacroMode,
@@ -88,6 +91,7 @@ public class RecipeCraftSettings
         SquadronManualMode = ConsumableOverrideMode.Inherit;
         SquadronManualItemId = null;
         IngredientPreferences.Clear();
+        RequireExactIngredientQualities = false;
         UseAllNQ = false;
         SelectedMacroId = null;
         MacroMode = MacroOverrideMode.Inherit;

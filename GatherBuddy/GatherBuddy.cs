@@ -114,7 +114,6 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
     internal readonly FishRecorder FishRecorder;
     internal VulcanWindow? _vulcanWindow;
     internal Gui.CraftingStatusWindow? _craftingStatusWindow;
-    internal Gui.CraftingLogCraftControls? _craftingLogCraftControls;
     private bool _isDisposed;
     private bool _kamiToolKitReady;
     internal Gui.CraftingMaterialsWindow? _craftingMaterialsWindow;
@@ -274,7 +273,6 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
             await Dalamud.Framework.RunOnFrameworkThread(() =>
             {
                 _kamiToolKitReady = true;
-                _craftingLogCraftControls = new Gui.CraftingLogCraftControls();
             });
         }
         catch (Exception ex)
@@ -334,6 +332,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         }
 
         UpdateGatheringLog();
+        UpdateNativeCraftingLog();
         Config.SaveIfDirty();
         Ipc?.UpdateVendorPurchases();
         CraftingGatherBridge.UpdateTrackedCraftingRun();
@@ -429,19 +428,19 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         var framework = Dalamud.Framework;
         try
         {
-            var waitingForNativeLog = await framework.RunOnFrameworkThread(() =>
+            var waitingForNativeLogs = await framework.RunOnFrameworkThread(() =>
             {
                 _isDisposed = true;
                 _nativeGatheringLog?.CloseForUnload();
-                return _nativeGatheringLog?.HasNativeInstance == true;
+                _nativeCraftingLog?.CloseForUnload();
+                return HasActiveNativeLog();
             }).ConfigureAwait(false);
 
             // KamiToolKit clears the native instance in the game's destructor,
             // which runs after the close transition rather than inside Close().
-            while (waitingForNativeLog && !framework.IsFrameworkUnloading)
+            while (waitingForNativeLogs && !framework.IsFrameworkUnloading)
             {
-                waitingForNativeLog = await framework.RunOnTick(
-                    () => _nativeGatheringLog?.HasNativeInstance == true, delayTicks: 1).ConfigureAwait(false);
+                waitingForNativeLogs = await framework.RunOnTick(HasActiveNativeLog, delayTicks: 1).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (framework.IsFrameworkUnloading)
@@ -453,6 +452,9 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
             await framework.RunOnFrameworkThread(DisposeCore).ConfigureAwait(false);
         }
     }
+
+    private bool HasActiveNativeLog()
+        => _nativeGatheringLog?.HasNativeInstance == true || _nativeCraftingLog?.HasNativeInstance == true;
 
     private void DisposeCore()
     {
@@ -495,8 +497,8 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         Ipc?.Dispose();
         _nativeGatheringLog?.Dispose();
         _nativeGatheringLog = null;
-        _craftingLogCraftControls?.Dispose();
-        _craftingLogCraftControls = null;
+        _nativeCraftingLog?.Dispose();
+        _nativeCraftingLog = null;
         if (_kamiToolKitReady)
         {
             KamiToolKitLibrary.Dispose();

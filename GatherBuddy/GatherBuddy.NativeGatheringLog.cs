@@ -14,14 +14,11 @@ public partial class GatherBuddy
     private bool _openNativeGatheringLogRequested;
     private bool _gatherablesKeyDown;
     private bool _gatherablesImGuiTextInput;
-    private bool _previousNativeGatherables;
-    private bool _nativeGatheringLogWasOpen;
-    private bool _restoreNativeGatheringLogAfterHide;
-    private long _nativeGatheringLogRestoreAt;
+    private readonly NativeLogVisibility _gatheringLogVisibility = new();
 
-    internal string? NativeGatheringLogUnavailable
+    internal string? NativeLogUnavailable
         => !_kamiToolKitReady ? "KamiToolKit is not ready."
-            : !Dalamud.ClientState.IsLoggedIn ? "Log in to open Gathering Log Evolved."
+            : !Dalamud.ClientState.IsLoggedIn ? "Log in to open a native log."
             : null;
 
     internal void RequestNativeGatheringLog()
@@ -30,24 +27,28 @@ public partial class GatherBuddy
     private unsafe void UpdateGatheringLog()
     {
         var useNative = Config.UseNativeGatherables;
-        if (_previousNativeGatherables && !useNative)
-        {
-            _nativeGatheringLogWasOpen = false;
-            _restoreNativeGatheringLogAfterHide = false;
-            _nativeGatheringLog?.Close();
-        }
-
-        _previousNativeGatherables = useNative;
         if (_openNativeGatheringLogRequested)
         {
             _openNativeGatheringLogRequested = false;
-            if (NativeGatheringLogUnavailable == null)
+            if (NativeLogUnavailable == null)
             {
-                (_nativeGatheringLog ??= new GatheringLogAddon()).Open();
+                _nativeGatheringLog ??= new GatheringLogAddon();
+                GatheringLogAddon.Open();
             }
         }
 
-        RestoreGatheringLogAfterHide();
+        if (NativeLogUnavailable != null)
+        {
+            _gatheringLogVisibility.Reset();
+        }
+        else
+        {
+            var log = _nativeGatheringLog ??= new GatheringLogAddon();
+            if (_gatheringLogVisibility.ShouldReopen(log.IsOpen, log.HasNativeInstance))
+            {
+                GatheringLogAddon.Open();
+            }
+        }
 
         var keyDown = Functions.CheckKeyState(Config.GatherablesHotkey, false);
         var pressed = keyDown && !_gatherablesKeyDown;
@@ -63,61 +64,60 @@ public partial class GatherBuddy
             return;
         }
 
-        _nativeGatheringLogWasOpen = false;
-        var cancelRestore = _restoreNativeGatheringLogAfterHide && _nativeGatheringLog is { IsOpen: false };
-        _restoreNativeGatheringLogAfterHide = false;
+        var cancelRestore = _gatheringLogVisibility.RestorePending && _nativeGatheringLog is { IsOpen: false };
+        _gatheringLogVisibility.Reset();
         if (!useNative)
         {
-            _nativeGatheringLog?.Close();
             Interface.ToggleGatherables();
         }
-        else if (!cancelRestore && NativeGatheringLogUnavailable == null)
+        else if (!cancelRestore && NativeLogUnavailable == null)
         {
             Interface.CloseGatherables();
             (_nativeGatheringLog ??= new GatheringLogAddon()).Toggle();
         }
     }
 
-    private unsafe void RestoreGatheringLogAfterHide()
+    private sealed class NativeLogVisibility
     {
-        if (_nativeGatheringLog is not { } log || NativeGatheringLogUnavailable != null)
+        private bool _wasOpen;
+        private long _restoreAt;
+
+        public bool RestorePending { get; private set; }
+
+        public void Reset()
         {
-            _nativeGatheringLogWasOpen = false;
-            _restoreNativeGatheringLogAfterHide = false;
-            return;
+            _wasOpen = false;
+            RestorePending = false;
         }
 
-        var confirmationVisible = GenericHelpers.TryGetAddonByName<AtkUnitBase>("SelectYesno", out var confirmation)
-            && confirmation->IsVisible;
-        if (confirmationVisible || Functions.BetweenAreas()
-            || Dalamud.Conditions[ConditionFlag.OccupiedInEvent]
-            || Dalamud.Conditions[ConditionFlag.OccupiedInQuestEvent])
+        public unsafe bool ShouldReopen(bool isOpen, bool hasNativeInstance)
         {
-            _restoreNativeGatheringLogAfterHide |= _nativeGatheringLogWasOpen || log.IsOpen;
-            // Allow the loading state to start after an accepted prompt disappears.
-            _nativeGatheringLogRestoreAt = Environment.TickCount64 + 250;
-            return;
-        }
-
-        if (!GenericHelpers.IsScreenReady())
-        {
-            return;
-        }
-
-        if (_restoreNativeGatheringLogAfterHide)
-        {
-            if (Environment.TickCount64 < _nativeGatheringLogRestoreAt || (!log.IsOpen && log.HasNativeInstance))
+            var confirmationVisible = GenericHelpers.TryGetAddonByName<AtkUnitBase>("SelectYesno", out var confirmation)
+                && confirmation->IsVisible;
+            if (confirmationVisible || Functions.BetweenAreas()
+                || Dalamud.Conditions[ConditionFlag.OccupiedInEvent]
+                || Dalamud.Conditions[ConditionFlag.OccupiedInQuestEvent])
             {
-                return;
+                RestorePending |= _wasOpen || isOpen;
+                // Allow loading to start after an accepted prompt disappears.
+                _restoreAt = Environment.TickCount64 + 250;
+                return false;
             }
 
-            _restoreNativeGatheringLogAfterHide = false;
-            if (!log.IsOpen)
+            if (!GenericHelpers.IsScreenReady())
             {
-                log.ReopenAfterHide();
+                return false;
             }
-        }
 
-        _nativeGatheringLogWasOpen = log.IsOpen;
+            if (RestorePending && (Environment.TickCount64 < _restoreAt || (!isOpen && hasNativeInstance)))
+            {
+                return false;
+            }
+
+            var reopen = RestorePending && !isOpen;
+            RestorePending = false;
+            _wasOpen = isOpen || reopen;
+            return reopen;
+        }
     }
 }

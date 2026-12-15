@@ -6,7 +6,7 @@ namespace GatherBuddy.Crafting;
 public static partial class CraftingGatherBridge
 {
     private sealed record PendingCraftingStart(CraftingListDefinition List, bool InventoryOnly, int? EphemeralListId,
-        QueuedCraftInventoryPoll InventoryPoll)
+        QueuedCraftInventoryPoll InventoryPoll, Action? OnCompleted)
     {
         public string Message { get; set; } = "Waiting for player inventory.";
     }
@@ -16,7 +16,8 @@ public static partial class CraftingGatherBridge
     internal static string? PendingCraftingStartMessage => _pendingCraftingStart is { } pending
         ? $"{pending.List.Name}: {pending.Message}" : null;
 
-    internal static bool QueueCraftingList(CraftingListDefinition list, bool inventoryOnly = false, int? ephemeralListId = null)
+    internal static bool QueueCraftingList(CraftingListDefinition list, bool inventoryOnly = false, int? ephemeralListId = null,
+        Action? onCompleted = null)
     {
         var characterId = Dalamud.PlayerState.ContentId;
         if (characterId == 0 || HasFolderRun || !CanStartCraftingQueue())
@@ -26,16 +27,22 @@ public static partial class CraftingGatherBridge
         }
 
         if (CraftingQueueProcessor.IsCraftPlanningInventoryReady())
-            return StartReadyCraftingList(list, inventoryOnly, ephemeralListId);
+            return StartReadyCraftingList(list, inventoryOnly, ephemeralListId, onCompleted);
 
         _pendingCraftingStart = new(list.CreateRetainerPlanningSnapshot(), inventoryOnly, ephemeralListId,
-            new QueuedCraftInventoryPoll(characterId));
+            new QueuedCraftInventoryPoll(characterId), onCompleted);
         GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
         return true;
     }
 
-    private static bool StartReadyCraftingList(CraftingListDefinition list, bool inventoryOnly, int? ephemeralListId)
-        => StartQueueCraftAndGather(CraftingExecutionPlan.Create(list, inventoryOnly), list.Consumables, ephemeralListId);
+    private static bool StartReadyCraftingList(CraftingListDefinition list, bool inventoryOnly, int? ephemeralListId, Action? onCompleted)
+    {
+        if (!StartQueueCraftAndGather(CraftingExecutionPlan.Create(list, inventoryOnly), list.Consumables, ephemeralListId))
+            return false;
+
+        _queueProcessor!.AfterCleanup = onCompleted;
+        return true;
+    }
 
     private static void UpdatePendingCraftingStart()
     {
@@ -54,7 +61,7 @@ public static partial class CraftingGatherBridge
         _pendingCraftingStart = null;
         try
         {
-            if (StartReadyCraftingList(pending.List, pending.InventoryOnly, pending.EphemeralListId)) return;
+            if (StartReadyCraftingList(pending.List, pending.InventoryOnly, pending.EphemeralListId, pending.OnCompleted)) return;
             if (TrackedCancellationPending) return;
             FailPendingCraftingStart("Gather + Craft could not start after inventory became ready.");
         }

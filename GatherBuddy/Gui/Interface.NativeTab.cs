@@ -7,11 +7,17 @@ public partial class Interface
 {
     private void DrawNativePage()
     {
-        var unavailable = _plugin.NativeGatheringLogUnavailable;
+        var unavailable = _plugin.NativeLogUnavailable;
         if (M3Widgets.Button("##open_native_gathering_log", "Open Gathering Log Evolved", M3ButtonStyle.Filled,
                 FontAwesomeIcon.WindowMaximize, enabled: unavailable == null, tooltip: unavailable))
         {
             _plugin.RequestNativeGatheringLog();
+        }
+
+        if (M3Widgets.Button("##open_native_crafting_log", "Open Crafting Log Evolved", M3ButtonStyle.Filled,
+                FontAwesomeIcon.WindowMaximize, enabled: unavailable == null, tooltip: unavailable))
+        {
+            _plugin.RequestNativeCraftingLog();
         }
 
         if (unavailable != null)
