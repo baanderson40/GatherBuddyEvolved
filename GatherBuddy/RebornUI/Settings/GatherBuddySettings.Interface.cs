@@ -13,6 +13,7 @@ namespace GatherBuddy.RebornUI;
 internal sealed partial class GatherBuddySettings
 {
     private static readonly string[] ThemeNames = ["Dark Gray", "Warm Light"];
+    private static readonly string[] GatherablesLayouts = ["ImGui", "Native"];
 
     private M3SettingsPage BuildInterfacePage()
         => new(InterfacePageId, "Interface settings", FontAwesomeIcon.Palette, "Theme, windows, overlays and colors",
@@ -36,6 +37,13 @@ internal sealed partial class GatherBuddySettings
                 Toggle("Icons-only sidebar", "Turn the sidebar into a narrow strip of icons. Hover an icon to see its name.",
                     () => Config.UiIconSidebar, v => Config.UiIconSidebar = v, "navigation narrow collapse strip"),
                 Custom("Reset sizes", DrawResetSizes)),
+            new M3SettingsGroup("gatherables_layout", "Gatherables", FontAwesomeIcon.Seedling, null,
+                Custom("Gatherables layout ImGui native Gathering Log Evolved", () =>
+                    SettingRows.Combo("Gatherables layout", "Which window the Gatherables keybind opens.",
+                        Config.UseNativeGatherables ? 1 : 0, GatherablesLayouts, i => Config.UseNativeGatherables = i == 1)),
+                Custom("Gatherables hotkey keybind Gathering Log Evolved", () =>
+                    SettingRows.Hotkey("Gathering Log Evolved keybind", "Toggles the configured layout. Clear the game's Gathering Log binding first if you want to reuse its key.",
+                        Config.GatherablesHotkey, v => Config.GatherablesHotkey = v))),
             new M3SettingsGroup("main_window", "Main window", FontAwesomeIcon.WindowMaximize, null,
                 Toggle("Open on start", "Show the GatherBuddy window when you start the game.",
                     () => Config.OpenOnStart, v => Config.OpenOnStart = v, "open config ui on start"),

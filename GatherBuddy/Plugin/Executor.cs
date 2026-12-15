@@ -13,7 +13,6 @@ using System;
 using System.Collections.Generic;
 using Aetheryte = GatherBuddy.Classes.Aetheryte;
 using GatheringType = GatherBuddy.Enums.GatheringType;
-using MapType = FFXIVClientStructs.FFXIV.Client.UI.Agent.MapType;
 
 namespace GatherBuddy.Plugin;
 
@@ -327,11 +326,7 @@ public partial class Executor
             if (GatherBuddy.Config.UseCoordinates)
             {
                 var icon = GatherBuddy.GameData.GatheringIcons[_location.GatheringType];
-                instance->TempMapMarkerCount = 0;
-                instance->AddGatheringTempMarker(Maps.IntegerToInternal(_location.IntegralXCoord, _location.Territory.SizeFactor) - _location.Territory.Data.Map.ValueNullable?.OffsetX ?? 0,
-                    Maps.IntegerToInternal(_location.IntegralYCoord, _location.Territory.SizeFactor) - _location.Territory.Data.Map.ValueNullable?.OffsetY ?? 0, _location.Radius, icon.Item1, 4u, _item?.Name[GatherBuddy.Language] ?? _location.Name);
-                instance->OpenMap(_location.Territory.Data.Map.RowId, _location.Territory.Id, _item?.Name[GatherBuddy.Language] ?? _location.Name,
-                    MapType.GatheringLog);
+                Maps.OpenGatheringMap(instance, _location, icon.Item1, _item?.Name[GatherBuddy.Language] ?? _location.Name);
             }
         }
     }

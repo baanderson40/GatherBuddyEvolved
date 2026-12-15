@@ -78,9 +78,9 @@ public class Gatherable : IComparable<Gatherable>, IGatherable
     private static readonly string[] StarsArray =
     [
         "",
-        "*",
-        "**",
-        "***",
-        "****",
+        "★",
+        "★★",
+        "★★★",
+        "★★★★",
     ];
 }
