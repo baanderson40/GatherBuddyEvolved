@@ -30,6 +30,19 @@ internal sealed partial class CraftingLogAddon
     internal unsafe bool IsOpen => _layoutVisible && _host != null && _host->IsVisible;
     internal bool HasNativeInstance => _materialsAddon?.HasNativeInstance == true;
 
+    internal unsafe bool TryGetHostBounds(out Vector2 position, out Vector2 size)
+    {
+        if (IsOpen)
+        {
+            position = new Vector2(_host->X, _host->Y);
+            size = new Vector2(_host->GetScaledWidth(true), _host->GetScaledHeight(true));
+            return true;
+        }
+
+        position = size = default;
+        return false;
+    }
+
     internal static unsafe bool Open()
     {
         var agent = AgentRecipeNote.Instance();

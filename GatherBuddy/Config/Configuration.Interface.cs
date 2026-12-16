@@ -31,6 +31,7 @@ public partial class Configuration : IM3Settings
     public bool UiIconSidebar { get; set; } = false;
     public bool UseNativeGatherables { get; set; }
     public Vector2? NativeCraftingLogPosition { get; set; }
+    public Vector2? NativeNavigationPosition { get; set; }
     public bool NativeCraftingMaterialsDockRight { get; set; } = true;
     public ModifiableHotkey GatherablesHotkey { get; set; } = new();
 

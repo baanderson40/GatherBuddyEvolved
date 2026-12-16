@@ -101,48 +101,63 @@ public partial class Interface : M3ShellWindow, IDisposable
         BuildPages();
     }
 
+    private readonly List<M3Page> _navPages = [];
+    private string? _currentNavPageId;
+
+    internal IReadOnlyList<M3Page> NavigationPages
+        => _navPages;
+
+    internal string? CurrentNavigationPageId
+        => _currentNavPageId ?? _navPages.Find(page => page.IsVisible)?.Id;
+
+    private void AddNavPage(M3Page page)
+    {
+        _navPages.Add(page);
+        AddPage(page);
+    }
+
     private void BuildPages()
     {
-        AddPage(new M3Page(ItemsPageId, "Gatherables", FontAwesomeIcon.Seedling, SectionBrowse,
+        AddNavPage(new M3Page(ItemsPageId, "Gatherables", FontAwesomeIcon.Seedling, SectionBrowse,
             "Every item miners and botanists can gather, with where and when to find it", Panels(DrawItemPage), false,
             tooltip: "Breaking rocks with a pickaxe or felling trees counts as gathering, why do you ask?"));
-        AddPage(new M3Page(FishPageId, "Fish", FontAwesomeIcon.Fish, SectionBrowse,
+        AddNavPage(new M3Page(FishPageId, "Fish", FontAwesomeIcon.Fish, SectionBrowse,
             "Every fish, with its bait, conditions and uptimes", Panels(DrawFishPage), false,
             tooltip: "There are plenty of fish in the sea. And the air. And the sand. And the lava. And space, for some reason."));
-        AddPage(new M3Page("weather", "Weather", FontAwesomeIcon.CloudSun, SectionBrowse,
+        AddNavPage(new M3Page("weather", "Weather", FontAwesomeIcon.CloudSun, SectionBrowse,
             "The weather forecast in every zone for the coming days, and the last weather", Panels(DrawWeatherPage), false,
             tooltip: "Yes, 'Gloom' is weather."));
-        AddPage(new M3Page("locations", "Locations", FontAwesomeIcon.MapMarkedAlt, SectionBrowse,
+        AddNavPage(new M3Page("locations", "Locations", FontAwesomeIcon.MapMarkedAlt, SectionBrowse,
             "Custom aetherytes and map marker locations for specific nodes", Panels(DrawLocationsPage), false));
 
-        AddPage(new M3Page(AutoGatherPageId, "Auto-Gather", FontAwesomeIcon.Robot, SectionPlan,
+        AddNavPage(new M3Page(AutoGatherPageId, "Auto-Gather", FontAwesomeIcon.Robot, SectionPlan,
             "Lists of items for auto-gather to collect", Panels(DrawAutoGatherPage), false,
             tooltip: "You read that right! Auto-gather!"));
-        AddPage(new M3Page("alarms", "Alarms", FontAwesomeIcon.Bell, SectionPlan,
+        AddNavPage(new M3Page("alarms", "Alarms", FontAwesomeIcon.Bell, SectionPlan,
             "Alarms that tell you when nodes and fish come up", Panels(DrawAlarmPage), false,
             tooltip: "Do you often find yourself late for a very important date? Set up your very own alarm clock."));
-        AddPage(new M3Page("gather_groups", "Gather Groups", FontAwesomeIcon.LayerGroup, SectionPlan,
+        AddNavPage(new M3Page("gather_groups", "Gather Groups", FontAwesomeIcon.LayerGroup, SectionPlan,
             "Gather different things depending on the time of day, and share them with others", Panels(DrawGatherGroupPage), false));
-        AddPage(new M3Page("gather_window", "Gather Window", FontAwesomeIcon.ListUl, SectionPlan,
+        AddNavPage(new M3Page("gather_window", "Gather Window", FontAwesomeIcon.ListUl, SectionPlan,
             "Presets for the small window that shows only the items you care about", Panels(DrawGatherWindowPage), false));
 
-        AddPage(new M3Page("fish_records", "Fish Records", FontAwesomeIcon.Book, SectionFishing,
+        AddNavPage(new M3Page("fish_records", "Fish Records", FontAwesomeIcon.Book, SectionFishing,
             "Find, clean up and share the fishing data you have collected", Panels(DrawRecordPage), false));
-        AddPage(new M3Page("fish_stats", "Fishing Spot Stats", FontAwesomeIcon.ChartBar, SectionFishing,
+        AddNavPage(new M3Page("fish_stats", "Fishing Spot Stats", FontAwesomeIcon.ChartBar, SectionFishing,
             "Your fish records summed up per fishing spot", Panels(DrawStatsPage), false, () => GatherBuddy.Config.EnableFishStats));
 
         foreach (var page in _settings.Pages)
         {
-            AddPage(new M3Page(page.Id, page.Label, page.Icon, SectionSettings, page.Description, page.Draw));
+            AddNavPage(new M3Page(page.Id, page.Label, page.Icon, SectionSettings, page.Description, page.Draw));
         }
 
-        AddPage(new M3Page(ConfigPresetsPageId, "Config Presets", FontAwesomeIcon.SlidersH, SectionSettings,
+        AddNavPage(new M3Page(ConfigPresetsPageId, "Config Presets", FontAwesomeIcon.SlidersH, SectionSettings,
             "Which actions and consumables auto-gather uses, for which items", DrawConfigPresetsPage, false));
 
-        AddPage(new M3Page("debug", "Debug", FontAwesomeIcon.Bug, SectionTools,
+        AddNavPage(new M3Page("debug", "Debug", FontAwesomeIcon.Bug, SectionTools,
             "Internal data, for troubleshooting", Panels(DrawDebugPage), false, tool: true,
             tooltip: "I really hope there is a good reason for you seeing this."));
-        AddPage(new M3Page("native", "Native", FontAwesomeIcon.WindowMaximize, SectionTools,
+        AddNavPage(new M3Page("native", "Native", FontAwesomeIcon.WindowMaximize, SectionTools,
             "Open native layouts in development", Panels(DrawNativePage), false, tool: true));
     }
 
@@ -189,7 +204,10 @@ public partial class Interface : M3ShellWindow, IDisposable
         => SetupValues();
 
     protected override void OnPageChanged(M3Page page)
-        => FlushConfigPresets();
+    {
+        _currentNavPageId = page.Id;
+        FlushConfigPresets();
+    }
 
     public override void OnClose()
     {
