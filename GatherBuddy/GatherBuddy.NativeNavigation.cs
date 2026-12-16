@@ -23,7 +23,8 @@ public partial class GatherBuddy
 
         var navigation = _nativeNavigation ??= new NavigationAddon(TryGetNativeLogBounds,
             new NavigationAddon.NativePages(TryOpenNativePage, OpenNativePageId));
-        var hostRestorePending = _gatheringLogVisibility.RestorePending || _craftingLogVisibility.RestorePending;
+        var hostRestorePending = _gatheringLogVisibility.RestorePending || _craftingLogVisibility.RestorePending
+            || _fishingLogVisibility.RestorePending;
         // Always observe, so a zoning or dialog is seen while a log is also waiting to come back.
         var visibilityReopen = _navigationVisibility.ShouldReopen(navigation.IsOpen, navigation.HasNativeInstance);
         navigation.Tick(hostRestorePending, visibilityReopen, ref _openNativeNavigationRequested);

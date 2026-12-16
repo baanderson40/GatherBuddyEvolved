@@ -20,6 +20,12 @@ public partial class Interface
             _plugin.RequestNativeCraftingLog();
         }
 
+        if (M3Widgets.Button("##open_native_fishing_log", "Open Fishing Log Evolved", M3ButtonStyle.Filled,
+                FontAwesomeIcon.WindowMaximize, enabled: unavailable == null, tooltip: unavailable))
+        {
+            _plugin.RequestNativeFishingLog();
+        }
+
         if (M3Widgets.Button("##open_native_navigation", "Open Navigation", M3ButtonStyle.Filled,
                 FontAwesomeIcon.WindowMaximize, enabled: unavailable == null, tooltip: unavailable))
         {

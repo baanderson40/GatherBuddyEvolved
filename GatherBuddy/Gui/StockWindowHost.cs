@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Core.Primitives;
 using KamiToolKit.Services.Controllers;
@@ -64,6 +65,7 @@ internal abstract unsafe class StockWindowHost : IDisposable
 
     protected bool ClosingForUnload { get; private set; }
 
+
     /// <summary>Asks the game to open the stock window. False if it can't be opened right now.</summary>
     internal abstract bool Open();
 
@@ -103,13 +105,17 @@ internal abstract unsafe class StockWindowHost : IDisposable
         if (IsOpen)
         {
             position = new Vector2(Host->X, Host->Y);
-            size = new Vector2(Host->GetScaledWidth(true), Host->GetScaledHeight(true));
+            size = GetVisibleSize(Host);
             return true;
         }
 
         position = size = default;
         return false;
     }
+
+    /// <summary>The size of the visible window frame, scaled. A stock addon whose root is wider than its frame overrides this.</summary>
+    protected virtual Vector2 GetVisibleSize(AtkUnitBase* addon)
+        => new(addon->GetScaledWidth(true), addon->GetScaledHeight(true));
 
     internal virtual void CloseForUnload()
     {
@@ -132,6 +138,13 @@ internal abstract unsafe class StockWindowHost : IDisposable
     protected virtual void DrawLayout(AtkUnitBase* addon)
     {
     }
+
+    /// <summary>
+    /// A stock pane to leave alone instead of hiding it, such as the Fishing Log's map: the game keeps controlling it.
+    /// Checked once, when the layout is attached.
+    /// </summary>
+    protected virtual bool IsPaneRevealed(AtkResNode* pane)
+        => false;
 
     /// <summary>The stock window was shown (also after being hidden by a zone change or dialog).</summary>
     protected virtual void OnShown()
@@ -175,7 +188,9 @@ internal abstract unsafe class StockWindowHost : IDisposable
             || root->Width != _expectedRootSize.X || root->Height != _expectedRootSize.Y)
         {
             _failedHost = addon;
-            GatherBuddy.Log.Warning($"[{_evolvedTitle}] {_addonName} has an unsupported layout; using the stock view.");
+            var actual = root == null ? "no root" : $"root {root->Width}x{root->Height}";
+            GatherBuddy.Log.Warning($"[{_evolvedTitle}] {_addonName} has an unsupported layout ({actual}, expected "
+                + $"{_expectedRootSize.X}x{_expectedRootSize.Y}); using the stock view.");
             return;
         }
 
@@ -185,7 +200,7 @@ internal abstract unsafe class StockWindowHost : IDisposable
             // The stock artwork and controls are siblings of the window frame, which stays.
             for (var pane = root->ChildNode; pane != null; pane = pane->PrevSiblingNode)
             {
-                if (pane != (AtkResNode*)frame && pane->GetNodeType() != NodeType.Collision)
+                if (pane != (AtkResNode*)frame && pane->GetNodeType() != NodeType.Collision && !IsPaneRevealed(pane))
                 {
                     _stockPaneAlpha.Add((nint)pane, pane->Color.A);
                 }
@@ -241,7 +256,19 @@ internal abstract unsafe class StockWindowHost : IDisposable
         for (var pane = addon->RootNode->ChildNode; pane != null; pane = pane->PrevSiblingNode)
         {
             // Keep visibility and enabled flags intact: the game's own logic still reads them.
-            if (_stockPaneAlpha.ContainsKey((nint)pane) && pane->Color.A != 0)
+            if (!_stockPaneAlpha.TryGetValue((nint)pane, out var alpha))
+            {
+                continue;
+            }
+
+            if (IsPaneRevealed(pane))
+            {
+                if (pane->Color.A == 0)
+                {
+                    pane->SetAlpha(alpha);
+                }
+            }
+            else if (pane->Color.A != 0)
             {
                 _stockPaneAlpha[(nint)pane] = pane->Color.A;
                 pane->SetAlpha(0);
@@ -294,11 +321,6 @@ internal abstract unsafe class StockWindowHost : IDisposable
             return;
         }
 
-        if (IsStockPaneNode(addon->FocusNode) && addon->WindowHeaderCollisionNode != null)
-        {
-            addon->SetFocusNode((AtkResNode*)addon->WindowHeaderCollisionNode);
-        }
-
         // Filter hit targets, not the nodes themselves: direct game callbacks still work.
         uint kept = 0;
         for (uint index = 0; index < addon->CollisionNodeListCount; index++)
@@ -329,7 +351,7 @@ internal abstract unsafe class StockWindowHost : IDisposable
             node = node->ParentNode;
         }
 
-        return node != null && _stockPaneAlpha.ContainsKey((nint)node);
+        return node != null && _stockPaneAlpha.ContainsKey((nint)node) && !IsPaneRevealed(node);
     }
 
     private static AtkTextNode* GetTitleNode(AtkUnitBase* addon)
