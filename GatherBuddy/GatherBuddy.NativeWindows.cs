@@ -18,7 +18,8 @@ public partial class GatherBuddy
     }
 
     private bool HasActiveNativeLog()
-        => _nativeWindows.Any(window => window.HasNativeInstance) || _nativeNavigation?.HasNativeInstance == true;
+        => _nativeWindows.Any(window => window.HasNativeInstance) || _nativeNavigation?.HasNativeInstance == true
+            || _nativeWeather?.HasNativeInstance == true;
 
     private void CloseNativeWindowsForUnload()
     {
@@ -28,6 +29,7 @@ public partial class GatherBuddy
         }
 
         _nativeNavigation?.CloseForUnload();
+        _nativeWeather?.CloseForUnload();
     }
 
     private void DisposeNativeWindows()
@@ -40,6 +42,8 @@ public partial class GatherBuddy
         _nativeWindows.Clear();
         _nativeNavigation?.Dispose();
         _nativeNavigation = null;
+        _nativeWeather?.Dispose();
+        _nativeWeather = null;
     }
 
     // The first open Evolved log; the navigation window docks to it.
@@ -60,10 +64,16 @@ public partial class GatherBuddy
     // A navigation page with a native window opens it; false falls back to the ImGui page.
     private bool TryOpenNativePage(string pageId)
     {
+        if (pageId == WeatherForecastAddon.PageId)
+        {
+            return TryOpenNativeWeather();
+        }
+
         var window = _nativeWindows.Find(entry => entry.NavigationPageId == pageId);
         return window != null && NativeLogUnavailable == null && (window.IsOpen || window.Open());
     }
 
     private string? OpenNativePageId()
-        => _nativeWindows.Find(window => window.IsOpen && window.NavigationPageId != null)?.NavigationPageId;
+        => _nativeWindows.Find(window => window.IsOpen && window.NavigationPageId != null)?.NavigationPageId
+            ?? (_nativeWeather?.IsOpen == true ? WeatherForecastAddon.PageId : null);
 }

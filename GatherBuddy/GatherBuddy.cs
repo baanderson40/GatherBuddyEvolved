@@ -335,6 +335,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         UpdateNativeCraftingLog();
         UpdateNativeFishingLog();
         UpdateNativeNavigation();
+        UpdateNativeWeather();
         Config.SaveIfDirty();
         Ipc?.UpdateVendorPurchases();
         CraftingGatherBridge.UpdateTrackedCraftingRun();
