@@ -19,7 +19,7 @@ namespace GatherBuddy.Gui;
 /// zone names are on the left and stay put; the weather columns are to the right, and a horizontal scroll bar moves them
 /// a column at a time. One vertical list holds both, so a zone and its weather can not drift apart.
 /// </summary>
-internal sealed class WeatherForecastAddon : NativeAddon
+internal sealed class WeatherForecastAddon : NativeAddon, IDockedPage
 {
     internal const string PageId = "weather";
 
@@ -64,7 +64,9 @@ internal sealed class WeatherForecastAddon : NativeAddon
 
     internal unsafe bool HasNativeInstance => InternalAddon != null;
 
-    internal unsafe bool TryGetBounds(out Vector2 position, out Vector2 size)
+    string IDockedPage.NavigationPageId => PageId;
+
+    public unsafe bool TryGetBounds(out Vector2 position, out Vector2 size)
     {
         if (!IsOpen || InternalAddon == null)
         {
@@ -77,7 +79,7 @@ internal sealed class WeatherForecastAddon : NativeAddon
         return true;
     }
 
-    internal void MoveTo(Vector2 position)
+    public void MoveTo(Vector2 position)
         => SetWindowPosition(position);
 
     internal void CloseForUnload()

@@ -20,7 +20,7 @@ public partial class GatherBuddy
 
     private bool HasActiveNativeLog()
         => _nativeWindows.Any(window => window.HasNativeInstance) || _nativeNavigation?.HasNativeInstance == true
-            || _nativeWeather?.HasNativeInstance == true;
+            || _nativeWeather?.HasNativeInstance == true || _nativeLocations?.HasNativeInstance == true;
 
     private void CloseNativeWindowsForUnload()
     {
@@ -31,6 +31,7 @@ public partial class GatherBuddy
 
         _nativeNavigation?.CloseForUnload();
         _nativeWeather?.CloseForUnload();
+        _nativeLocations?.CloseForUnload();
     }
 
     private void DisposeNativeWindows()
@@ -45,6 +46,8 @@ public partial class GatherBuddy
         _nativeNavigation = null;
         _nativeWeather?.Dispose();
         _nativeWeather = null;
+        _nativeLocations?.Dispose();
+        _nativeLocations = null;
     }
 
     // The active page; the navigation window docks to it.
@@ -93,10 +96,15 @@ public partial class GatherBuddy
         {
             yield return _nativeWeather;
         }
+
+        if (_nativeLocations != null)
+        {
+            yield return _nativeLocations;
+        }
     }
 
     private static bool IsPageOpen(object page)
-        => page is StockWindowHost host ? host.IsOpen : page is WeatherForecastAddon weather && weather.IsOpen;
+        => page is StockWindowHost host ? host.IsOpen : page is IDockedPage docked && docked.IsOpen;
 
     private static void ClosePage(object page)
     {
@@ -104,9 +112,9 @@ public partial class GatherBuddy
         {
             host.Close();
         }
-        else if (page is WeatherForecastAddon weather)
+        else if (page is IDockedPage docked)
         {
-            weather.Close();
+            docked.Close();
         }
     }
 
@@ -114,7 +122,7 @@ public partial class GatherBuddy
     {
         position = size = default;
         return page is StockWindowHost host ? host.TryGetHostBounds(out position, out size)
-            : page is WeatherForecastAddon weather && weather.TryGetBounds(out position, out size);
+            : page is IDockedPage docked && docked.TryGetBounds(out position, out size);
     }
 
     private static void MovePage(object page, Vector2 position)
@@ -123,14 +131,14 @@ public partial class GatherBuddy
         {
             host.MoveTo(position);
         }
-        else if (page is WeatherForecastAddon weather)
+        else if (page is IDockedPage docked)
         {
-            weather.MoveTo(position);
+            docked.MoveTo(position);
         }
     }
 
     private static string? PageId(object page)
-        => page is StockWindowHost host ? host.NavigationPageId : page is WeatherForecastAddon ? WeatherForecastAddon.PageId : null;
+        => page is StockWindowHost host ? host.NavigationPageId : (page as IDockedPage)?.NavigationPageId;
 
     // Kept after the pair closes, in memory and in the configuration, so it opens where it was left.
     private void SavePagePosition()
@@ -267,6 +275,10 @@ public partial class GatherBuddy
             {
                 TryOpenNativeWeather();
             }
+            else if (_lastPage is LocationsAddon)
+            {
+                TryOpenNativeLocations();
+            }
         }
 
         _openPages = open;
@@ -278,6 +290,11 @@ public partial class GatherBuddy
         if (pageId == WeatherForecastAddon.PageId)
         {
             return TryOpenNativeWeather();
+        }
+
+        if (pageId == LocationsAddon.PageId)
+        {
+            return TryOpenNativeLocations();
         }
 
         var window = _nativeWindows.Find(entry => entry.NavigationPageId == pageId);
