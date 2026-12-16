@@ -23,17 +23,17 @@ public partial class GatherBuddy
             return;
         }
 
-        var log = _nativeCraftingLog ??= new CraftingLogAddon();
+        var log = _nativeCraftingLog ??= RegisterNativeWindow(new CraftingLogAddon());
         if (_openNativeCraftingLogRequested)
         {
             _openNativeCraftingLogRequested = false;
-            CraftingLogAddon.Open();
+            log.Open();
         }
 
         // Let the game and Vulcan manage RecipeNote while synthesis is in progress.
         if (!CraftingGatherBridge.IsQueueActive && !Dalamud.Conditions[ConditionFlag.Crafting])
         {
-            if (_craftingLogVisibility.ShouldReopen(log.IsOpen, hasNativeInstance: false) && CraftingLogAddon.Open())
+            if (_craftingLogVisibility.ShouldReopen(log.IsOpen, hasNativeInstance: false) && log.Open())
             {
                 return;
             }

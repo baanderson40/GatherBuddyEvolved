@@ -28,7 +28,7 @@ using NodeType = GatherBuddy.Enums.NodeType;
 
 namespace GatherBuddy.Gui;
 
-internal sealed partial class GatheringLogAddon : IDisposable
+internal sealed partial class GatheringLogAddon : StockWindowHost
 {
     private const uint LocationFontSize = 14;
     private const float SearchInputInset = 4;
@@ -62,26 +62,15 @@ internal sealed partial class GatheringLogAddon : IDisposable
     private int _expansion = -1;
     private bool _sortByUptime;
     private bool _sortDescending;
-    private bool _closingForUnload;
     private ViewState? _hiddenView;
     private long _nextRefresh;
 
     public GatheringLogAddon()
+        : base("GatheringNote", new Vector2(868, 600), "Gathering Log Evolved")
     {
-        _hostController = CreateHostController();
-        _hostController.Enable();
     }
 
-    internal void CloseForUnload()
-    {
-        _closingForUnload = true;
-        _hostController.Disable();
-    }
-
-    public void Dispose()
-        => CloseForUnload();
-
-    private void BuildLayout()
+    protected override void BuildLayout()
     {
         var view = _hiddenView;
         _hiddenView = null;
@@ -180,9 +169,9 @@ internal sealed partial class GatheringLogAddon : IDisposable
         }
     }
 
-    private unsafe void UpdateLayout(AtkUnitBase* addon)
+    protected override unsafe void UpdateLayout(AtkUnitBase* addon)
     {
-        if (_closingForUnload || !IsOpen)
+        if (ClosingForUnload || !IsOpen)
         {
             return;
         }
@@ -227,9 +216,9 @@ internal sealed partial class GatheringLogAddon : IDisposable
         }
     }
 
-    private void HideLayout()
+    protected override void HideLayout()
     {
-        if (!_closingForUnload && _levelList is { } levels && _itemList is { } items && _locationList is { } locations)
+        if (!ClosingForUnload && _levelList is { } levels && _itemList is { } items && _locationList is { } locations)
         {
             _hiddenView = new ViewState(_selected?.Item.ItemId, _selectedLocation,
                 levels.ScrollBarNode.ScrollPosition, items.ScrollBarNode.ScrollPosition, locations.ScrollBarNode.ScrollPosition,
@@ -238,7 +227,7 @@ internal sealed partial class GatheringLogAddon : IDisposable
         }
     }
 
-    private void ClearLayout()
+    protected override void ClearLayout()
     {
         _levelList = null;
         _itemList = null;
@@ -579,7 +568,7 @@ internal sealed partial class GatheringLogAddon : IDisposable
 
     private void SelectLocation(GatheringNode? location)
     {
-        if (_closingForUnload || location == null)
+        if (ClosingForUnload || location == null)
         {
             return;
         }
@@ -591,7 +580,7 @@ internal sealed partial class GatheringLogAddon : IDisposable
 
     private unsafe void OpenLocationMap(GatheringNode? location)
     {
-        if (!_closingForUnload && location != null)
+        if (!ClosingForUnload && location != null)
         {
             var (icon, _) = GatherBuddy.GameData.GatheringIcons[location.GatheringType];
             Maps.OpenGatheringMap(AgentMap.Instance(), location, icon, _selected?.Name ?? location.Name);
@@ -627,7 +616,7 @@ internal sealed partial class GatheringLogAddon : IDisposable
 
     private void TeleportToDisplayedAetheryte()
     {
-        if (!_closingForUnload && _displayedAetheryte is { Id: not 0 } aetheryte)
+        if (!ClosingForUnload && _displayedAetheryte is { Id: not 0 } aetheryte)
         {
             Executor.TeleportToAetheryte(aetheryte);
         }

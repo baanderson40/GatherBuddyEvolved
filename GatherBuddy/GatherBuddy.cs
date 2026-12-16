@@ -432,9 +432,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
             var waitingForNativeLogs = await framework.RunOnFrameworkThread(() =>
             {
                 _isDisposed = true;
-                _nativeGatheringLog?.CloseForUnload();
-                _nativeCraftingLog?.CloseForUnload();
-                _nativeNavigation?.CloseForUnload();
+                CloseNativeWindowsForUnload();
                 return HasActiveNativeLog();
             }).ConfigureAwait(false);
 
@@ -454,10 +452,6 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
             await framework.RunOnFrameworkThread(DisposeCore).ConfigureAwait(false);
         }
     }
-
-    private bool HasActiveNativeLog()
-        => _nativeGatheringLog?.HasNativeInstance == true || _nativeCraftingLog?.HasNativeInstance == true
-            || _nativeNavigation?.HasNativeInstance == true;
 
     private void DisposeCore()
     {
@@ -498,12 +492,9 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         Crafting.CraftingGatherBridge.StopQueueImmediately();
         AutoGather?.Dispose();
         Ipc?.Dispose();
-        _nativeGatheringLog?.Dispose();
+        DisposeNativeWindows();
         _nativeGatheringLog = null;
-        _nativeCraftingLog?.Dispose();
         _nativeCraftingLog = null;
-        _nativeNavigation?.Dispose();
-        _nativeNavigation = null;
         if (_kamiToolKitReady)
         {
             KamiToolKitLibrary.Dispose();

@@ -28,7 +28,7 @@ using Recipe = Lumina.Excel.Sheets.Recipe;
 
 namespace GatherBuddy.Gui;
 
-internal sealed partial class CraftingLogAddon : IDisposable
+internal sealed partial class CraftingLogAddon : StockWindowHost
 {
     private const uint CrystalUiCategory = 59;
     private const float FooterY = 488;
@@ -73,7 +73,6 @@ internal sealed partial class CraftingLogAddon : IDisposable
     private TextButtonNode? _retainerColumn;
     private TextButtonNode? _materialsToggle;
     private MaterialsAddon? _materialsAddon;
-    private bool _closingForUnload;
     private HiddenCraftingView? _hiddenView;
     private Vector2? _pendingRestorePosition;
     private float? _lastVisibleMaterialsScroll;
@@ -98,30 +97,29 @@ internal sealed partial class CraftingLogAddon : IDisposable
     private int _quantity = 1;
     private long _nextInventoryRefresh;
 
-    public unsafe CraftingLogAddon()
+    public CraftingLogAddon()
+        : base("RecipeNote", new Vector2(900, 650), "Crafting Log Evolved")
     {
         var currentJob = Dalamud.Objects.LocalPlayer?.ClassJob.RowId;
         _job = currentJob is >= 8 and <= 15 ? currentJob.Value : 0;
-        _hostController = CreateHostController();
-        _hostController.Enable();
     }
 
-    internal void CloseForUnload()
+    internal override void CloseForUnload()
     {
-        _closingForUnload = true;
         _materialsAddon?.Close();
-        _hostController.Disable();
+        base.CloseForUnload();
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
-        CloseForUnload();
+        base.Dispose();
         _materialsAddon?.Dispose();
         _materialsAddon = null;
     }
 
-    private void BuildLayout()
+    protected override void BuildLayout()
     {
+        _stockRecipeId = ReadStockRecipeId();
         var view = _hiddenView;
         _hiddenView = null;
         _lastVisibleMaterialsScroll = null;
@@ -169,9 +167,9 @@ internal sealed partial class CraftingLogAddon : IDisposable
         }
     }
 
-    private void UpdateLayout()
+    private void UpdateLayoutCore()
     {
-        if (_closingForUnload || !IsOpen || _ingredientList == null)
+        if (ClosingForUnload || !IsOpen || _ingredientList == null)
         {
             return;
         }
@@ -199,9 +197,9 @@ internal sealed partial class CraftingLogAddon : IDisposable
         }
     }
 
-    private unsafe void DrawLayout(AtkUnitBase* addon)
+    protected override unsafe void DrawLayout(AtkUnitBase* addon)
     {
-        if (_closingForUnload || !IsOpen || !addon->IsReady)
+        if (ClosingForUnload || !IsOpen || !addon->IsReady)
         {
             return;
         }
@@ -311,9 +309,9 @@ internal sealed partial class CraftingLogAddon : IDisposable
         _efficiencyPanel.IsVisible = _progressGain.IsVisible = _qualityGain.IsVisible = showGains;
     }
 
-    private void HideLayout()
+    protected override void HideLayout()
     {
-        if (!_closingForUnload)
+        if (!ClosingForUnload)
         {
             if (_levelList is { } levels && _recipeList is { } recipes && _ingredientList is { } ingredients)
             {
@@ -329,7 +327,7 @@ internal sealed partial class CraftingLogAddon : IDisposable
         }
     }
 
-    private void ClearLayout()
+    protected override void ClearLayout()
     {
         _selected = null;
         _ingredients = [];
@@ -512,7 +510,7 @@ internal sealed partial class CraftingLogAddon : IDisposable
 
     private void ToggleMaterials()
     {
-        if (_closingForUnload)
+        if (ClosingForUnload)
         {
             return;
         }

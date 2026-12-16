@@ -172,7 +172,7 @@ internal sealed partial class CraftingLogAddon
             }
 
             const float gap = 1;
-            var main = _owner._host;
+            var main = _owner.Host;
             var screen = AtkStage.Instance()->ScreenSize;
             var width = addon->GetScaledWidth(true);
             var height = addon->GetScaledHeight(true);

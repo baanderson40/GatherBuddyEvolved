@@ -16,6 +16,9 @@ public partial class GatherBuddy
     private bool _gatherablesImGuiTextInput;
     private readonly NativeLogVisibility _gatheringLogVisibility = new();
 
+    private GatheringLogAddon NativeGatheringLog
+        => _nativeGatheringLog ??= RegisterNativeWindow(new GatheringLogAddon());
+
     internal string? NativeLogUnavailable
         => !_kamiToolKitReady ? "KamiToolKit is not ready."
             : !Dalamud.ClientState.IsLoggedIn ? "Log in to open a native log."
@@ -32,8 +35,7 @@ public partial class GatherBuddy
             _openNativeGatheringLogRequested = false;
             if (NativeLogUnavailable == null)
             {
-                _nativeGatheringLog ??= new GatheringLogAddon();
-                GatheringLogAddon.Open();
+                NativeGatheringLog.Open();
             }
         }
 
@@ -43,10 +45,10 @@ public partial class GatherBuddy
         }
         else
         {
-            var log = _nativeGatheringLog ??= new GatheringLogAddon();
+            var log = NativeGatheringLog;
             if (_gatheringLogVisibility.ShouldReopen(log.IsOpen, log.HasNativeInstance))
             {
-                GatheringLogAddon.Open();
+                log.Open();
             }
         }
 
@@ -73,7 +75,7 @@ public partial class GatherBuddy
         else if (!cancelRestore && NativeLogUnavailable == null)
         {
             Interface.CloseGatherables();
-            (_nativeGatheringLog ??= new GatheringLogAddon()).Toggle();
+            NativeGatheringLog.Toggle();
         }
     }
 

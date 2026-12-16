@@ -31,6 +31,7 @@ internal sealed class NavigationAddon : NativeAddon
     // The scroll pane ends this far inside the window panel.
     private const float BottomInset = 2;
     private const float StripWidth = 44;
+    private const long ReopenTimeout = 5000;
     private const float DefaultHeight = 650;
     private const float ScrollGutter = 10;
     private const float IconBox = 26;
@@ -55,11 +56,15 @@ internal sealed class NavigationAddon : NativeAddon
     private int _scroll;
     private string _signature = string.Empty;
     private string? _selectedId;
+    // Survives closing and reopening, so the same row is selected afterwards.
+    private string? _selection;
+    private string? _lastNative;
+    private string? _lastInterface;
     private int _generation;
     private int _session;
     private bool _closingForUnload;
-    private bool _docked;
-    private bool _restoreWithHost;
+    private bool _reopenQueued;
+    private long _reopenExpiresAt;
     private Vector2? _pendingRestorePosition;
 
     [SetsRequiredMembers]
@@ -70,6 +75,12 @@ internal sealed class NavigationAddon : NativeAddon
         InternalName = "GBENavigation";
         Title = GatherBuddy.DisplayName;
         Subtitle = string.Empty;
+        CreateWindowNode = static () =>
+        {
+            var window = new KamiToolKit.UI.Nodes.Components.WindowNode { NodeId = 2 };
+            window.TitleNode.AddTextFlags(TextFlags.Emboss);
+            return window;
+        };
         Size = new Vector2(240, 400);
         DisableClamping = false;
         RememberClosePosition = false;
@@ -86,31 +97,50 @@ internal sealed class NavigationAddon : NativeAddon
         }
     }
 
-    internal void Tick(bool hostOpen, ref bool openRequested)
+    /// <summary>
+    /// Keeps the window open the way the logs do: it reopens after a zoning or dialog it was open for
+    /// (<paramref name="visibilityReopen"/>). A window the user closed by hand stays closed. Closing a log does not close
+    /// it; it stays where it was, with the same size, scroll position and selection.
+    /// </summary>
+    /// <param name="hostRestorePending">A log is hidden by a zoning or dialog and will come back; wait for it so this docks at once.</param>
+    /// <param name="visibilityReopen">The visibility tracker says this window was open through a zoning or dialog.</param>
+    /// <param name="openRequested">Open requested from the Tools tab; consumed here.</param>
+    internal void Tick(bool hostRestorePending, bool visibilityReopen, ref bool openRequested)
     {
         if (_closingForUnload)
         {
             return;
         }
 
-        if (openRequested)
+        if (openRequested || visibilityReopen)
         {
             openRequested = false;
-            if (!IsOpen)
-            {
-                Open();
-            }
+            _reopenQueued = true;
+            _reopenExpiresAt = Environment.TickCount64 + ReopenTimeout;
         }
 
-        if (IsOpen && _docked && !hostOpen)
+        if (hostRestorePending && _reopenQueued)
         {
-            _restoreWithHost = true;
-            _docked = false;
-            Close();
+            // The timeout starts once the log is back, not while a long loading screen is still running.
+            _reopenExpiresAt = Environment.TickCount64 + ReopenTimeout;
         }
-        else if (hostOpen && _restoreWithHost && !IsOpen)
+
+        if (!_reopenQueued || hostRestorePending)
         {
-            _restoreWithHost = false;
+            return;
+        }
+
+        if (IsOpen)
+        {
+            _reopenQueued = false;
+        }
+        else if (Environment.TickCount64 > _reopenExpiresAt)
+        {
+            _reopenQueued = false;
+        }
+        else if (!HasNativeInstance)
+        {
+            // Opening while the previous instance is still closing is ignored, so wait until it is gone.
             Open();
         }
     }
@@ -120,6 +150,8 @@ internal sealed class NavigationAddon : NativeAddon
         addon->DisableCloseOnLoadScreen = true;
         _pendingRestorePosition = GatherBuddy.Config.NativeNavigationPosition;
         _session++;
+        _lastNative = _nativePages.OpenPageId();
+        _lastInterface = GatherBuddy.MainInterface?.CurrentNavigationPageId;
         _chrome = Size - ContentSize;
         _signature = string.Empty;
         AddHeaderLogo();
@@ -139,14 +171,32 @@ internal sealed class NavigationAddon : NativeAddon
             return;
         }
 
-        var current = EffectiveSelection(navigation);
         if (_signature != ComputeSignature(navigation))
         {
             Rebuild();
+            return;
         }
-        else if (current != _selectedId)
+
+        // The selection follows what changes: a native window opening, or the ImGui window changing page. Closing a
+        // native window leaves it where it is.
+        var native = _nativePages.OpenPageId();
+        var page = navigation.CurrentNavigationPageId;
+        string? target = null;
+        if (native != _lastNative)
         {
-            SetSelected(current);
+            _lastNative = native;
+            target = native;
+        }
+
+        if (page != _lastInterface)
+        {
+            _lastInterface = page;
+            target ??= page;
+        }
+
+        if (target != null && target != _selectedId)
+        {
+            SetSelected(target);
         }
     }
 
@@ -165,7 +215,7 @@ internal sealed class NavigationAddon : NativeAddon
         if (_hostBounds(out var hostPosition, out var hostSize))
         {
             // Dock to the left of the open Evolved log; the materials sidecar uses the right.
-            _docked = true;
+            _pendingRestorePosition = null;
             ApplyHeight(hostSize.Y / addon->Scale);
             var x = hostPosition.X - width - 1;
             if (x < 0)
@@ -183,8 +233,7 @@ internal sealed class NavigationAddon : NativeAddon
             return;
         }
 
-        _docked = false;
-        ApplyHeight(DefaultHeight);
+        // Undocked it stays where it was, at the size it had.
         if (_pendingRestorePosition is { } position)
         {
             if (float.IsFinite(position.X) && float.IsFinite(position.Y))
@@ -214,7 +263,6 @@ internal sealed class NavigationAddon : NativeAddon
         _viewport = null;
         _content = null;
         _scrollBar = null;
-        _docked = false;
         _selectedId = null;
         _signature = string.Empty;
     }
@@ -246,10 +294,11 @@ internal sealed class NavigationAddon : NativeAddon
         var pages = navigation.NavigationPages.Where(page => page.IsVisible).ToList();
 
         // Rows are slim by default (36 px, as in the ImGui tight density); Compact layout tightens them further.
-        var rowGap = tight ? 2f : 3f;
+        var rowGap = 0f;
         var padLeft = tight ? 10f : 12f;
         var iconGap = tight ? 8f : 10f;
-        var rowHeight = strip ? (tight ? 30f : 34f) : (tight ? 32f : 36f);
+        // Rows match the Gathering Log middle pane: 35 px with no gap (31 px in compact layout).
+        var rowHeight = tight ? 31f : 35f;
         var widest = 0f;
         if (!strip)
         {
@@ -279,7 +328,7 @@ internal sealed class NavigationAddon : NativeAddon
         _content = new ResNode { Position = new Vector2(inset, 0), Size = new Vector2(width, 100) };
         _content.AttachNode(_viewport);
 
-        var y = rowGap;
+        var y = 2f;
         string? section = null;
         for (var i = 0; i < pages.Count; i++)
         {
@@ -326,7 +375,7 @@ internal sealed class NavigationAddon : NativeAddon
         root.AttachNode(this);
         ApplyHeight(_targetHeight, force: true);
         _selectedId = null;
-        SetSelected(EffectiveSelection(navigation));
+        SetSelected(_selection ?? EffectiveSelection(navigation), scrollIntoView: false);
         InternalAddon->UpdateCollisionNodeList(false);
     }
 
@@ -496,6 +545,7 @@ internal sealed class NavigationAddon : NativeAddon
         // Pages with a native window open that; the rest open their ImGui page.
         if (_nativePages.TryOpen(pageId))
         {
+            SetSelected(pageId);
             return;
         }
 
@@ -507,15 +557,19 @@ internal sealed class NavigationAddon : NativeAddon
     private string? EffectiveSelection(Interface navigation)
         => _nativePages.OpenPageId() ?? navigation.CurrentNavigationPageId;
 
-    private void SetSelected(string? pageId)
+    private void SetSelected(string? pageId, bool scrollIntoView = true)
     {
         _selectedId = pageId;
+        _selection = pageId ?? _selection;
         foreach (var row in _rows)
         {
             row.SetSelected(row.PageId == pageId);
         }
 
-        EnsureVisible(pageId);
+        if (scrollIntoView)
+        {
+            EnsureVisible(pageId);
+        }
     }
 
     // Native image nodes multiply the texture by Color; zero it and add the target so a white glyph takes any colour.
@@ -619,9 +673,20 @@ internal sealed class NavigationAddon : NativeAddon
                 Refresh();
             });
 
-            var label = strip ? null : MakeText(page.Label,
-                new Vector2(padLeft + Math.Max(iconBox, 18) + iconGap, 0),
-                new Vector2(width - (padLeft + Math.Max(iconBox, 18) + iconGap) - 12, height), 14);
+            // Same style as an item name in the Gathering Log middle pane.
+            var labelX = padLeft + Math.Max(iconBox, 18) + iconGap;
+            var label = strip ? null : new TextNode
+            {
+                Position = new Vector2(labelX, 0),
+                Size = new Vector2(width - labelX - 12, height),
+                String = page.Label,
+                FontType = FontType.Axis,
+                FontSize = 14,
+                AlignmentType = AlignmentType.Left,
+                TextColor = SelectedText,
+                TextOutlineColor = new Vector4(0, 0, 0, 1),
+                TextFlags = TextFlags.Ellipsis | TextFlags.Emboss,
+            };
             _label = label;
             label?.AttachNode(this);
 
@@ -663,10 +728,6 @@ internal sealed class NavigationAddon : NativeAddon
             _selectedBackground.IsVisible = _selected;
             _hoverBackground.IsVisible = (_hovered || _pressed) && !_selected;
             Tint(_icon, _selected ? SelectedText : _scheme.OnSurfaceVariant);
-            if (_label != null)
-            {
-                _label.TextColor = _selected ? SelectedText : _scheme.OnSurfaceVariant with { W = 0.95f };
-            }
         }
     }
 }

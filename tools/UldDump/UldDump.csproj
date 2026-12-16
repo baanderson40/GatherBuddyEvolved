@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Dumps a stock .uld layout (nodes, sizes, parts) for building an Evolved window. Not part of GatherBuddy.sln. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <DalamudHooks Condition="'$(DalamudHooks)' == ''">$(APPDATA)\XIVLauncher\addon\Hooks\dev</DalamudHooks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Lumina"><HintPath>$(DalamudHooks)\Lumina.dll</HintPath></Reference>
+    <Reference Include="Lumina.Excel"><HintPath>$(DalamudHooks)\Lumina.Excel.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>
