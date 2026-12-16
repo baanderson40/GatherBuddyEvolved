@@ -32,6 +32,7 @@ public partial class Configuration : IM3Settings
     public bool UseNativeGatherables { get; set; }
     public Vector2? NativeCraftingLogPosition { get; set; }
     public Vector2? NativeNavigationPosition { get; set; }
+    public Vector2? NativePagePosition { get; set; }
     public bool NativeCraftingMaterialsDockRight { get; set; } = true;
     public ModifiableHotkey GatherablesHotkey { get; set; } = new();
 

@@ -64,6 +64,22 @@ internal sealed class WeatherForecastAddon : NativeAddon
 
     internal unsafe bool HasNativeInstance => InternalAddon != null;
 
+    internal unsafe bool TryGetBounds(out Vector2 position, out Vector2 size)
+    {
+        if (!IsOpen || InternalAddon == null)
+        {
+            position = size = default;
+            return false;
+        }
+
+        position = new Vector2(InternalAddon->X, InternalAddon->Y);
+        size = new Vector2(InternalAddon->GetScaledWidth(true), InternalAddon->GetScaledHeight(true));
+        return true;
+    }
+
+    internal void MoveTo(Vector2 position)
+        => SetWindowPosition(position);
+
     internal void CloseForUnload()
     {
         _closingForUnload = true;

@@ -100,6 +100,15 @@ internal abstract unsafe class StockWindowHost : IDisposable
         }
     }
 
+    /// <summary>Moves the stock window, for keeping it docked with Navigation.</summary>
+    internal void MoveTo(Vector2 position)
+    {
+        if (IsOpen)
+        {
+            Host->SetPosition((short)position.X, (short)position.Y);
+        }
+    }
+
     internal bool TryGetHostBounds(out Vector2 position, out Vector2 size)
     {
         if (IsOpen)

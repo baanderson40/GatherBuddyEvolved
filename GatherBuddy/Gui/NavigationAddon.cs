@@ -24,7 +24,7 @@ internal sealed class NavigationAddon : NativeAddon
     internal delegate bool HostBounds(out Vector2 position, out Vector2 size);
 
     /// <summary>Pages that have a native window: <see cref="TryOpen"/> opens it, <see cref="OpenPageId"/> names the one that is showing.</summary>
-    internal sealed record NativePages(Func<string, bool> TryOpen, Func<string?> OpenPageId);
+    internal sealed record NativePages(Func<string, bool> TryOpen, Func<string?> OpenPageId, Action<Vector2> MovePage);
 
     private const float HeaderLogoSize = 24;
     private const float HeaderLogoShift = 30;
@@ -66,6 +66,8 @@ internal sealed class NavigationAddon : NativeAddon
     private bool _reopenQueued;
     private long _reopenExpiresAt;
     private Vector2? _pendingRestorePosition;
+    private Vector2? _lastDocked;
+    private bool _dockedLeft = true;
 
     [SetsRequiredMembers]
     public NavigationAddon(HostBounds hostBounds, NativePages nativePages)
@@ -149,6 +151,7 @@ internal sealed class NavigationAddon : NativeAddon
     {
         addon->DisableCloseOnLoadScreen = true;
         _pendingRestorePosition = GatherBuddy.Config.NativeNavigationPosition;
+        _lastDocked = null;
         _session++;
         _lastNative = _nativePages.OpenPageId();
         _lastInterface = GatherBuddy.MainInterface?.CurrentNavigationPageId;
@@ -217,12 +220,21 @@ internal sealed class NavigationAddon : NativeAddon
             // Dock to the left of the open Evolved log; the materials sidecar uses the right.
             _pendingRestorePosition = null;
             ApplyHeight(hostSize.Y / addon->Scale);
-            var x = hostPosition.X - width - 1;
-            if (x < 0)
+            var current = new Vector2(addon->X, addon->Y);
+            if (_lastDocked is { } last && current != last)
             {
-                x = hostPosition.X + hostSize.X + 1;
+                // This window was dragged, so the docked window goes with it.
+                var target = hostPosition + (current - last);
+                var pageMaxX = Math.Max(0, screen.Width - hostSize.X - (_dockedLeft ? 0 : width + 1));
+                var pageMinX = _dockedLeft ? width + 1 : 0;
+                target = new Vector2(Math.Clamp(target.X, Math.Min(pageMinX, pageMaxX), pageMaxX),
+                    Math.Clamp(target.Y, 0, Math.Max(0, screen.Height - hostSize.Y)));
+                _nativePages.MovePage(target);
+                hostPosition = target;
             }
 
+            _dockedLeft = hostPosition.X - width - 1 >= 0;
+            var x = _dockedLeft ? hostPosition.X - width - 1 : hostPosition.X + hostSize.X + 1;
             var dockedX = (short)Math.Clamp(x, 0, maxX);
             var dockedY = (short)Math.Clamp(hostPosition.Y, 0, maxY);
             if (addon->X != dockedX || addon->Y != dockedY)
@@ -230,8 +242,11 @@ internal sealed class NavigationAddon : NativeAddon
                 SetWindowPosition(new Vector2(dockedX, dockedY));
             }
 
+            _lastDocked = new Vector2(dockedX, dockedY);
             return;
         }
+
+        _lastDocked = null;
 
         // Undocked it stays where it was, at the size it had.
         if (_pendingRestorePosition is { } position)

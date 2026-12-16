@@ -86,6 +86,15 @@ public partial class GatherBuddy
 
         public bool RestorePending { get; private set; }
 
+        /// <summary>A zoning, dialog or event has the windows hidden, or the screen is not ready.</summary>
+        public static unsafe bool Interrupted()
+        {
+            var confirmationVisible = GenericHelpers.TryGetAddonByName<AtkUnitBase>("SelectYesno", out var confirmation)
+                && confirmation->IsVisible;
+            return confirmationVisible || Functions.BetweenAreas() || Dalamud.Conditions[ConditionFlag.OccupiedInEvent]
+                || Dalamud.Conditions[ConditionFlag.OccupiedInQuestEvent] || !GenericHelpers.IsScreenReady();
+        }
+
         public void Reset()
         {
             _wasOpen = false;
