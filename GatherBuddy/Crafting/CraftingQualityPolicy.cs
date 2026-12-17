@@ -119,7 +119,18 @@ public static class CraftingQualityPolicyResolver
     }
 
     public static bool HasExplicitQualitySettings(RecipeCraftSettings? settings)
-        => settings?.UseAllNQ == true || (settings?.IngredientPreferences.Count ?? 0) > 0;
+        => settings?.UseAllNQ == true || settings?.RequireExactIngredientQualities == true
+            || (settings?.IngredientPreferences.Count ?? 0) > 0;
+
+    internal static RecipeCraftSettings WithExactIngredientQualities(RecipeCraftSettings? source,
+        IReadOnlyDictionary<uint, int> selectedHq)
+    {
+        var settings = source?.Clone() ?? new RecipeCraftSettings();
+        settings.RequireExactIngredientQualities = true;
+        settings.UseAllNQ = false;
+        settings.IngredientPreferences = new Dictionary<uint, int>(selectedHq);
+        return settings;
+    }
 
     public static Dictionary<uint, int> BuildAllHQPreferences(Recipe recipe)
     {
@@ -171,6 +182,7 @@ public static class CraftingQualityPolicyResolver
         {
             settings ??= new RecipeCraftSettings();
             settings.UseAllNQ = true;
+            settings.RequireExactIngredientQualities = false;
             settings.IngredientPreferences.Clear();
             return settings;
         }
@@ -228,6 +240,11 @@ public static class CraftingQualityPolicyResolver
             else if (overrideMode == CraftingQualityOverrideMode.PreferNQWithHQFallback)
             {
                 demand = IngredientQualityDemand.FromPreferNQ(amount);
+            }
+            else if (settings?.RequireExactIngredientQualities == true)
+            {
+                var requiredHQ = Math.Clamp(explicitPreferences.GetValueOrDefault(itemId), 0, amount);
+                demand = new IngredientQualityDemand(requiredHQ, amount - requiredHQ, 0, 0);
             }
             else if (hasExplicitHQRequirements)
             {

@@ -192,68 +192,14 @@ public partial class VulcanWindow
 
     private static void StartBrowserQuickSynth(Recipe recipe, int quantity)
     {
-        var settings = GatherBuddy.RecipeBrowserSettings.Get(recipe.RowId);
-        var retainerRestock = _browserRetainerRestock && AllaganTools.Enabled;
-        var list = CreateBrowserCraftingList(recipe, quantity, settings, true, retainerRestock);
         GatherBuddy.Log.Information($"[VulcanWindow] Browser quick synth: {recipe.ItemResult.Value.Name.ExtractText()} x{quantity}");
-        CraftingGatherBridge.QueueCraftingList(list);
+        CraftingGatherBridge.StartRecipeBrowserQueue(recipe, quantity, quickSynthesis: true, retainerRestock: _browserRetainerRestock);
     }
 
     private static void StartBrowserCraft(Recipe recipe, int quantity)
     {
-        var settings = GatherBuddy.RecipeBrowserSettings.Get(recipe.RowId);
-        RecipeCraftSettings? craftSettings = null;
-        if (settings != null && settings.HasAnySettings())
-        {
-            craftSettings = new RecipeCraftSettings
-            {
-                FoodMode = settings.FoodMode,
-                FoodItemId = settings.FoodItemId,
-                FoodHQ = settings.FoodHQ,
-                MedicineMode = settings.MedicineMode,
-                MedicineItemId = settings.MedicineItemId,
-                MedicineHQ = settings.MedicineHQ,
-                ManualMode = settings.ManualMode,
-                ManualItemId = settings.ManualItemId,
-                SquadronManualMode = settings.SquadronManualMode,
-                SquadronManualItemId = settings.SquadronManualItemId,
-                UseAllNQ = settings.UseAllNQ,
-                SelectedMacroId = settings.SelectedMacroId,
-                MacroMode = settings.MacroMode,
-                SolverOverride = settings.SolverOverride,
-                IngredientPreferences = [with(settings.IngredientPreferences)],
-            };
-        }
-
-        var retainerRestock = _browserRetainerRestock && AllaganTools.Enabled;
-        var list = CreateBrowserCraftingList(recipe, quantity, craftSettings, false, retainerRestock);
-
         GatherBuddy.Log.Information($"[VulcanWindow] Browser craft: {recipe.ItemResult.Value.Name.ExtractText()} x{quantity}");
-        CraftingGatherBridge.QueueCraftingList(list);
-    }
-
-    private static CraftingListDefinition CreateBrowserCraftingList(Recipe recipe, int quantity, RecipeCraftSettings? craftSettings, bool nqOnly, bool retainerRestock)
-    {
-        var list = new CraftingListDefinition
-        {
-            ID = -1,
-            Name = recipe.ItemResult.Value.Name.ExtractText(),
-            SkipIfEnough = true,
-            SkipFinalIfEnough = false,
-            RetainerRestock = retainerRestock,
-        };
-
-        list.Recipes.Add(new CraftingListItem(recipe.RowId, quantity)
-        {
-            IsOriginalRecipe = true,
-            CraftSettings = craftSettings?.Clone(),
-            Options = new ListItemOptions
-            {
-                NQOnly = nqOnly,
-            },
-        });
-
-        return list;
+        CraftingGatherBridge.StartRecipeBrowserQueue(recipe, quantity, quickSynthesis: false, retainerRestock: _browserRetainerRestock);
     }
 
 }

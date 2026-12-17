@@ -489,6 +489,7 @@ public static partial class CraftingGatherBridge
                     || !CheckFolderHandoff(folder)))
                     return;
                 var completion = _queueProcessor.SuccessfulCompletionTicket;
+                var afterCleanup = _queueProcessor.AfterCleanup;
                 GatherBuddy.Log.Information("[CraftingGatherBridge] All completion tasks done, cleaning up");
                 RaiseQueueEnding(_queueProcessor, false);
                 RestoreDisabledGatherLists();
@@ -520,6 +521,7 @@ public static partial class CraftingGatherBridge
                     GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
                     FinishTrackedCraftingRun("Completed", "Crafting and queue cleanup completed.");
                     GatherBuddy.AutoRetainerIntegration?.RequestCompletion(completion);
+                    afterCleanup?.Invoke();
                 }
             }
         }
@@ -631,27 +633,33 @@ public static partial class CraftingGatherBridge
         return true;
     }
 
-    public static bool StartCraftingLogQueue(uint recipeId, int quantity)
+    internal static bool StartRecipeBrowserQueue(Recipe recipe, int quantity, bool quickSynthesis, bool retainerRestock,
+        IReadOnlyDictionary<uint, int>? selectedHq = null, System.Action? onCompleted = null)
     {
-        if (quantity <= 0 || RecipeManager.GetRecipe(recipeId) is not { } recipe)
+        if (quantity <= 0)
             return false;
 
         var list = new CraftingListDefinition
         {
             ID = -1,
-            Name = $"Crafting Log: {recipe.ItemResult.Value.Name.ExtractText()}",
-            SkipIfEnough = false,
+            Name = recipe.ItemResult.Value.Name.ExtractText(),
+            SkipIfEnough = true,
             SkipFinalIfEnough = false,
-            RetainerRestock = false,
-            VendorPurchases = new VendorPurchaseListSettings { Mode = VendorPurchaseOverrideMode.Disabled },
+            RetainerRestock = retainerRestock && AllaganTools.Enabled,
         };
-        list.Recipes.Add(new CraftingListItem(recipeId, quantity)
+        var savedSettings = GatherBuddy.RecipeBrowserSettings.Get(recipe.RowId);
+        var settings = selectedHq != null
+            ? CraftingQualityPolicyResolver.WithExactIngredientQualities(savedSettings, selectedHq)
+            : quickSynthesis || savedSettings?.HasAnySettings() == true ? savedSettings?.Clone() : null;
+
+        list.Recipes.Add(new CraftingListItem(recipe.RowId, quantity)
         {
             IsOriginalRecipe = true,
-            CraftSettings = GatherBuddy.RecipeBrowserSettings.Get(recipeId)?.Clone(),
+            CraftSettings = settings,
+            Options = new ListItemOptions { NQOnly = quickSynthesis },
         });
 
-        return QueueCraftingList(list, inventoryOnly: true);
+        return QueueCraftingList(list, onCompleted: onCompleted);
     }
 
     public static void CreateGatherListForMissingIngredients(Dictionary<uint, int> missing)
