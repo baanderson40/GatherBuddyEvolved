@@ -21,7 +21,8 @@ public partial class GatherBuddy
     private bool HasActiveNativeLog()
         => _nativeWindows.Any(window => window.HasNativeInstance) || _nativeNavigation?.HasNativeInstance == true
             || _nativeWeather?.HasNativeInstance == true || _nativeLocations?.HasNativeInstance == true
-            || _nativeAutoGather?.HasNativeInstance == true || _nativeAlarms?.HasNativeInstance == true;
+            || _nativeAutoGather?.HasNativeInstance == true || _nativeAlarms?.HasNativeInstance == true
+            || _nativeGatherGroups?.HasNativeInstance == true;
 
     private void CloseNativeWindowsForUnload()
     {
@@ -35,6 +36,7 @@ public partial class GatherBuddy
         _nativeLocations?.CloseForUnload();
         _nativeAutoGather?.CloseForUnload();
         _nativeAlarms?.CloseForUnload();
+        _nativeGatherGroups?.CloseForUnload();
     }
 
     private void DisposeNativeWindows()
@@ -55,6 +57,8 @@ public partial class GatherBuddy
         _nativeAutoGather = null;
         _nativeAlarms?.Dispose();
         _nativeAlarms = null;
+        _nativeGatherGroups?.Dispose();
+        _nativeGatherGroups = null;
         AutoGatherAddon.Handoff = null;
     }
 
@@ -118,6 +122,11 @@ public partial class GatherBuddy
         if (_nativeAlarms != null)
         {
             yield return _nativeAlarms;
+        }
+
+        if (_nativeGatherGroups != null)
+        {
+            yield return _nativeGatherGroups;
         }
     }
 
@@ -305,6 +314,10 @@ public partial class GatherBuddy
             {
                 TryOpenNativeAlarms();
             }
+            else if (_lastPage is GatherGroupsAddon)
+            {
+                TryOpenNativeGatherGroups();
+            }
         }
 
         _openPages = open;
@@ -331,6 +344,11 @@ public partial class GatherBuddy
         if (pageId == AlarmsAddon.PageId)
         {
             return TryOpenNativeAlarms();
+        }
+
+        if (pageId == GatherGroupsAddon.PageId)
+        {
+            return TryOpenNativeGatherGroups();
         }
 
         var window = _nativeWindows.Find(entry => entry.NavigationPageId == pageId);
