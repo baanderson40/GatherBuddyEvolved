@@ -22,7 +22,8 @@ public partial class GatherBuddy
         => _nativeWindows.Any(window => window.HasNativeInstance) || _nativeNavigation?.HasNativeInstance == true
             || _nativeWeather?.HasNativeInstance == true || _nativeLocations?.HasNativeInstance == true
             || _nativeAutoGather?.HasNativeInstance == true || _nativeAlarms?.HasNativeInstance == true
-            || _nativeGatherGroups?.HasNativeInstance == true;
+            || _nativeGatherGroups?.HasNativeInstance == true || _nativeGatherWindowPresets?.HasNativeInstance == true
+            || _nativeGatherWindow?.HasNativeInstance == true;
 
     private void CloseNativeWindowsForUnload()
     {
@@ -37,6 +38,8 @@ public partial class GatherBuddy
         _nativeAutoGather?.CloseForUnload();
         _nativeAlarms?.CloseForUnload();
         _nativeGatherGroups?.CloseForUnload();
+        _nativeGatherWindowPresets?.CloseForUnload();
+        _nativeGatherWindow?.CloseForUnload();
     }
 
     private void DisposeNativeWindows()
@@ -59,6 +62,10 @@ public partial class GatherBuddy
         _nativeAlarms = null;
         _nativeGatherGroups?.Dispose();
         _nativeGatherGroups = null;
+        _nativeGatherWindowPresets?.Dispose();
+        _nativeGatherWindowPresets = null;
+        _nativeGatherWindow?.Dispose();
+        _nativeGatherWindow = null;
         AutoGatherAddon.Handoff = null;
     }
 
@@ -127,6 +134,11 @@ public partial class GatherBuddy
         if (_nativeGatherGroups != null)
         {
             yield return _nativeGatherGroups;
+        }
+
+        if (_nativeGatherWindowPresets != null)
+        {
+            yield return _nativeGatherWindowPresets;
         }
     }
 
@@ -318,6 +330,10 @@ public partial class GatherBuddy
             {
                 TryOpenNativeGatherGroups();
             }
+            else if (_lastPage is GatherWindowPresetsAddon)
+            {
+                TryOpenNativeGatherWindowPresets();
+            }
         }
 
         _openPages = open;
@@ -349,6 +365,11 @@ public partial class GatherBuddy
         if (pageId == GatherGroupsAddon.PageId)
         {
             return TryOpenNativeGatherGroups();
+        }
+
+        if (pageId == GatherWindowPresetsAddon.PageId)
+        {
+            return TryOpenNativeGatherWindowPresets();
         }
 
         var window = _nativeWindows.Find(entry => entry.NavigationPageId == pageId);

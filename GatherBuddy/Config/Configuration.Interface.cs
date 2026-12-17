@@ -30,6 +30,7 @@ public partial class Configuration : IM3Settings
     public bool UiInlineDescriptions { get; set; } = true;
     public bool UiIconSidebar { get; set; } = false;
     public bool UseNativeGatherables { get; set; }
+    public bool UseNativeGatherWindow { get; set; }
     public Vector2? NativeCraftingLogPosition { get; set; }
     public Vector2? NativeNavigationPosition { get; set; }
     public Vector2? NativePagePosition { get; set; }

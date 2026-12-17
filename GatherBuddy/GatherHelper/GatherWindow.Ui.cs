@@ -407,6 +407,12 @@ public class GatherWindow : Window
 
     private void CheckHotkeys()
     {
+        // The native Gather Window handles the hotkey when it is the one in use; two would toggle it twice.
+        if (GatherBuddy.Config.UseNativeGatherWindow)
+        {
+            return;
+        }
+
         if (_earliestKeyboardToggle > GatherBuddy.Time.ServerTime || !Functions.CheckKeyState(GatherBuddy.Config.GatherWindowHotkey, false))
         {
             return;
@@ -467,7 +473,7 @@ public class GatherWindow : Window
     }
 
     public override bool DrawConditions()
-        => !(CheckHoldKey() || CheckDuty() || CheckAvailable()) && Dalamud.ClientState.IsLoggedIn;
+        => !GatherBuddy.Config.UseNativeGatherWindow && !(CheckHoldKey() || CheckDuty() || CheckAvailable()) && Dalamud.ClientState.IsLoggedIn;
 
     public override void PreDraw()
     {
