@@ -20,7 +20,8 @@ public partial class GatherBuddy
 
     private bool HasActiveNativeLog()
         => _nativeWindows.Any(window => window.HasNativeInstance) || _nativeNavigation?.HasNativeInstance == true
-            || _nativeWeather?.HasNativeInstance == true || _nativeLocations?.HasNativeInstance == true;
+            || _nativeWeather?.HasNativeInstance == true || _nativeLocations?.HasNativeInstance == true
+            || _nativeAutoGather?.HasNativeInstance == true;
 
     private void CloseNativeWindowsForUnload()
     {
@@ -32,6 +33,7 @@ public partial class GatherBuddy
         _nativeNavigation?.CloseForUnload();
         _nativeWeather?.CloseForUnload();
         _nativeLocations?.CloseForUnload();
+        _nativeAutoGather?.CloseForUnload();
     }
 
     private void DisposeNativeWindows()
@@ -48,6 +50,9 @@ public partial class GatherBuddy
         _nativeWeather = null;
         _nativeLocations?.Dispose();
         _nativeLocations = null;
+        _nativeAutoGather?.Dispose();
+        _nativeAutoGather = null;
+        AutoGatherAddon.Handoff = null;
     }
 
     // The active page; the navigation window docks to it.
@@ -100,6 +105,11 @@ public partial class GatherBuddy
         if (_nativeLocations != null)
         {
             yield return _nativeLocations;
+        }
+
+        if (_nativeAutoGather != null)
+        {
+            yield return _nativeAutoGather;
         }
     }
 
@@ -279,6 +289,10 @@ public partial class GatherBuddy
             {
                 TryOpenNativeLocations();
             }
+            else if (_lastPage is AutoGatherAddon)
+            {
+                TryOpenNativeAutoGather();
+            }
         }
 
         _openPages = open;
@@ -295,6 +309,11 @@ public partial class GatherBuddy
         if (pageId == LocationsAddon.PageId)
         {
             return TryOpenNativeLocations();
+        }
+
+        if (pageId == AutoGatherAddon.PageId)
+        {
+            return TryOpenNativeAutoGather();
         }
 
         var window = _nativeWindows.Find(entry => entry.NavigationPageId == pageId);

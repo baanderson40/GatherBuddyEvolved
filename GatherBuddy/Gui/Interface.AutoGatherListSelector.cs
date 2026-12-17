@@ -15,7 +15,7 @@ namespace GatherBuddy.Gui;
 
 public partial class Interface
 {
-    private sealed class AutoGatherListSelector
+    internal sealed class AutoGatherListSelector
     {
         private const string TreeDragDropLabel = "AutoGatherListTreeNode";
         private const string NewListDialogId = "##agNewList";
@@ -25,7 +25,7 @@ public partial class Interface
         private const string DeleteFolderDialogId = "##agDeleteFolder";
         private const string BaitResultDialogId = "##agBaitResult";
 
-        private sealed record BaitBuyListGenerationResult(
+        internal sealed record BaitBuyListGenerationResult(
             bool VendorDataReady,
             IReadOnlyList<string> AllBaitNames,
             IReadOnlyList<VendorBuyListManager.VendorTargetRequest> Targets,
@@ -626,7 +626,7 @@ public partial class Interface
             }
         }
 
-        private static BaitBuyListGenerationResult BuildVendorBuyListGenerationResult(AutoGatherList list,
+        internal static BaitBuyListGenerationResult BuildVendorBuyListGenerationResult(AutoGatherList list,
             VendorBuyListManager? vendorBuyListManager)
         {
             var sortedBaits = new List<(Structs.Bait Bait, int Index)>();

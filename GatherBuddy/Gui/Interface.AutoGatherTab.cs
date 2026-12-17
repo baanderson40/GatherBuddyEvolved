@@ -243,85 +243,9 @@ public partial class Interface
 
         try
         {
-            var matches = Regex.Matches(clipboardText, @"\b(\d+)x\s(.+)\b");
-            Dictionary<ReadOnlySeString, uint>? diademItems = null;
-            Lumina.Excel.ExcelSheet<Lumina.Excel.Sheets.Item>? itemSheet = null;
-            Dictionary<string, IGatherable> normalItems = [with(GatherBuddy.GameData.Gatherables.Count + GatherBuddy.GameData.Fishes.Count)];
-            foreach (var gatherableItem in GatherBuddy.GameData.Gatherables.Values)
-            {
-                normalItems[gatherableItem.Name[GatherBuddy.Language]] = gatherableItem;
-            }
-
-            foreach (var fishItem in GatherBuddy.GameData.Fishes.Values)
-            {
-                normalItems[fishItem.Name[GatherBuddy.Language]] = fishItem;
-            }
-
-            var added = 0;
-            foreach (Match match in matches)
-            {
-                var quantity = uint.Parse(match.Groups[1].Value);
-                var itemName = match.Groups[2].Value;
-
-                if (normalItems.TryGetValue(itemName, out var item))
-                {
-                    if (item.Locations.Count == 0)
-                    {
-                        continue;
-                    }
-                }
-                else
-                {
-                    itemSheet ??= Dalamud.GameData.GetExcelSheet<Lumina.Excel.Sheets.Item>(GatherBuddy.Language);
-                    if (diademItems == null)
-                    {
-                        diademItems = new Dictionary<ReadOnlySeString, uint>(Diadem.ApprovedToRawItemIds.Count);
-                        foreach (var (approvedId, rawItemId) in Diadem.ApprovedToRawItemIds)
-                        {
-                            diademItems[itemSheet.GetRow(approvedId).Name] = rawItemId;
-                        }
-                    }
-
-                    if (!diademItems.TryGetValue(itemName, out var rawId))
-                    {
-                        continue;
-                    }
-
-                    if (GatherBuddy.GameData.Gatherables.TryGetValue(rawId, out var gatherable))
-                    {
-                        item = gatherable;
-                    }
-                    else if (GatherBuddy.GameData.Fishes.TryGetValue(rawId, out var fish))
-                    {
-                        item = fish;
-                    }
-                    else
-                    {
-                        continue;
-                    }
-                }
-
-                item = GatherableSources.Canonical(item);
-                if (!list.Add(item, quantity))
-                {
-                    list.SetQuantity(item, quantity + list.Quantities[item]);
-                }
-
-                ++added;
-            }
-
-            _plugin.AutoGatherListsManager.Save();
-            if (list.Enabled)
-            {
-                _plugin.AutoGatherListsManager.SetActiveItems();
-            }
-
+            var added = TeamCraftImport.Import(list, clipboardText);
             M3Snackbar.Show(added == 0 ? "No gatherable items were found in your clipboard." : $"Added {added} items from TeamCraft.",
                 severity: added == 0 ? M3Severity.Warning : M3Severity.Neutral);
-            if (added > 0)
-            {
-                GatherBuddy.VulcanGatherPanel?.InvalidateCache();
-            }
         }
         catch (Exception e)
         {

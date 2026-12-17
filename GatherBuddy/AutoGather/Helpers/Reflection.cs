@@ -54,12 +54,24 @@ namespace GatherBuddy.AutoGather.Helpers
                 }
             }
 
-            public void StartArtisanImport(KeyValuePair<int, string> listKvp)
+            /// <summary>Imports an Artisan list in the background. <paramref name="completed"/> gets the new list, or null if it failed.</summary>
+            public void StartArtisanImport(KeyValuePair<int, string> listKvp, Action<AutoGatherList?>? completed = null)
             {
-                Task.Run(() => ImportArtisanList(listKvp));
+                Task.Run(() =>
+                {
+                    AutoGatherList? created = null;
+                    try
+                    {
+                        created = ImportArtisanList(listKvp);
+                    }
+                    finally
+                    {
+                        completed?.Invoke(created);
+                    }
+                });
             }
 
-            private bool ImportArtisanList(KeyValuePair<int, string> listKvp)
+            private AutoGatherList? ImportArtisanList(KeyValuePair<int, string> listKvp)
             {
                 try
                 {
@@ -89,7 +101,7 @@ namespace GatherBuddy.AutoGather.Helpers
                         if (targetList == null)
                         {
                             GatherBuddy.Log.Error($"Artisan list '{listKvp.Value}' ({listKvp.Key}) could not be found");
-                            return false;
+                            return null;
                         }
 
                         var matList = (Dictionary<uint, int>)listMaterialsMethodInfo!.Invoke(null, [targetList])!;
@@ -125,9 +137,9 @@ namespace GatherBuddy.AutoGather.Helpers
                         }
                         _listsManager.AddList(list);
                         Communicator.Print($"List '{listKvp.Value}' imported successfully!");
-                        return true;
+                        return list;
                     }
-                    return false;
+                    return null;
 #pragma warning restore CS8600, CS8602, CS8604, CS8605
                 }
                 catch (Exception e)

@@ -74,11 +74,42 @@ public class VulcanGatherPanel
 
         GatherBuddy.VulcanGatherPanel._editor = editor;
         GatherBuddy.MainInterface?.SelectAutoGatherList(created);
-        GatherBuddy.MainInterface?.Open(Interface.AutoGatherPageId);
+        // The native window takes it when it is available; otherwise the ImGui page opens.
+        if (AutoGatherAddon.Handoff?.Invoke(created) != true)
+        {
+            GatherBuddy.MainInterface?.Open(Interface.AutoGatherPageId);
+        }
     }
 
     public static void StopGatherFromEditor()
         => GatherBuddy.VulcanGatherPanel?.DisableGatherOnly();
+
+    /// <summary>Starts or pauses Auto-Gather, resuming a Start Gather session if one is under way. Used by every UI.</summary>
+    public void ToggleAutoGather()
+    {
+        var auto = GatherBuddy.AutoGather;
+        if (auto == null || CraftingGatherBridge.LocksGatherWindowActions)
+        {
+            return;
+        }
+
+        if (auto.Enabled)
+        {
+            auto.Enabled = false;
+        }
+        else if (CraftingGatherBridge.IsGatherOnlySessionActive && _editor != null)
+        {
+            if (StartGatherOnly(_editor, CraftingGatherBridge.GatherOnlyCountsRetainers) is { } resumed)
+            {
+                GatherBuddy.MainInterface?.SelectAutoGatherList(resumed);
+                AutoGatherAddon.RequestSelect(resumed);
+            }
+        }
+        else
+        {
+            auto.Enabled = true;
+        }
+    }
 
     public void DrawAutoGatherControls()
     {
@@ -98,21 +129,7 @@ public class VulcanGatherPanel
                 enabled: !CraftingGatherBridge.LocksGatherWindowActions,
                 tooltip: agOn ? "Pauses gathering. Your list stays as it is." : null))
         {
-            if (agOn)
-            {
-                auto.Enabled = false;
-            }
-            else if (session && _editor != null)
-            {
-                if (StartGatherOnly(_editor, CraftingGatherBridge.GatherOnlyCountsRetainers) is { } resumed)
-                {
-                    GatherBuddy.MainInterface?.SelectAutoGatherList(resumed);
-                }
-            }
-            else
-            {
-                auto.Enabled = true;
-            }
+            ToggleAutoGather();
         }
 
         if (session)
@@ -179,9 +196,9 @@ public class VulcanGatherPanel
         ImGui.Spacing();
     }
 
-    private readonly record struct Warning(string Text, bool IsError);
+    internal readonly record struct Warning(string Text, bool IsError);
 
-    private List<Warning> GetCachedWarnings(IReadOnlyList<IGatherable> items)
+    internal IReadOnlyList<Warning> GetCachedWarnings(IReadOnlyList<IGatherable> items)
     {
         var cfg = GatherBuddy.Config.AutoGatherConfig;
         var useNav = cfg.UseNavigation;
