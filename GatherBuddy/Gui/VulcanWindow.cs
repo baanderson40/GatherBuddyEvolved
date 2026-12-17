@@ -22,7 +22,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     private const string SectionCraft = "Craft";
     private const string SectionBuySell = "Buy and sell";
     private const string SectionSolvers = "Solvers";
-    private const string SectionSettings = "General";
+    private const string SectionSettings = "Settings";
     private const string SectionTools = "Tools";
 
     private const string CraftingListsPageId = "crafting_lists";
@@ -45,6 +45,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     ];
 
     private readonly Interface _mainWindow;
+    private readonly SidebarCustomizer _sidebar = new("vulcan");
 
     // Shared state
     private CraftingListDefinition? _editingList = null;
@@ -95,31 +96,35 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
 
     private void BuildPages()
     {
-        AddPage(new M3Page(CraftingListsPageId, "Crafting Lists", FontAwesomeIcon.ClipboardList, SectionCraft,
+        AddPage(_sidebar.Page(CraftingListsPageId, "Crafting Lists", FontAwesomeIcon.ClipboardList, SectionCraft,
             "Lists of things to craft, with their materials and precrafts", DrawCraftingListsPage, false));
-        AddPage(new M3Page(RecipesPageId, "Recipes", FontAwesomeIcon.BookOpen, SectionCraft,
+        AddPage(_sidebar.Page(RecipesPageId, "Recipes", FontAwesomeIcon.BookOpen, SectionCraft,
             "Browse every recipe, craft it now or add it to a list", Panels(DrawRecipesPage), false));
-        AddPage(new M3Page("workshops", "Workshops", FontAwesomeIcon.Industry, SectionCraft,
+        AddPage(_sidebar.Page("workshops", "Workshops", FontAwesomeIcon.Industry, SectionCraft,
             "Company workshop projects and what they still need", Panels(DrawWorkshopsPage), false));
 
-        AddPage(new M3Page(VendorsPageId, "Vendors", FontAwesomeIcon.Store, SectionBuySell,
+        AddPage(_sidebar.Page(VendorsPageId, "Vendors", FontAwesomeIcon.Store, SectionBuySell,
             "Find vendors for items and keep buy lists", Panels(DrawVendorsPage), false));
-        AddPage(new M3Page(MarketboardPageId, "Marketboard", FontAwesomeIcon.ChartLine, SectionBuySell,
+        AddPage(_sidebar.Page(MarketboardPageId, "Marketboard", FontAwesomeIcon.ChartLine, SectionBuySell,
             "Marketboard prices and sale history", Panels(DrawMarketboardPage), false));
 
-        AddPage(new M3Page("adaptive_solver", "Adaptive Solver", FontAwesomeIcon.ExclamationTriangle, SectionSolvers,
+        AddPage(_sidebar.Page("adaptive_solver", "Adaptive Solver", FontAwesomeIcon.ExclamationTriangle, SectionSolvers,
             "Experimental adaptive crafting settings and diagnostics", DrawAdaptiveSolverPage));
-        AddPage(new M3Page("macros", "Macros", FontAwesomeIcon.Scroll, SectionSolvers,
+        AddPage(_sidebar.Page("macros", "Macros", FontAwesomeIcon.Scroll, SectionSolvers,
             "Your own crafting macros", Panels(DrawMacrosPage), false));
-        AddPage(new M3Page("raphael_solver", "Raphael Solver", FontAwesomeIcon.Brain, SectionSolvers,
+        AddPage(_sidebar.Page("raphael_solver", "Raphael Solver", FontAwesomeIcon.Brain, SectionSolvers,
             "Configuration, status and saved solutions for Raphael-generated crafting rotations", DrawRaphaelSolverPage));
-        AddPage(new M3Page("standard_solver", "Standard Solver", FontAwesomeIcon.Cogs, SectionSolvers,
+        AddPage(_sidebar.Page("standard_solver", "Standard Solver", FontAwesomeIcon.Cogs, SectionSolvers,
             "How the dynamic Standard Solver behaves", DrawStandardSolverPage));
 
-        AddPage(new M3Page("settings", "Settings", FontAwesomeIcon.Cog, SectionSettings,
-            "Repair, materia, retainer and general crafting settings", DrawSettingsPage));
+        AddPage(_sidebar.Page("settings", "Crafting", FontAwesomeIcon.Cog, SectionSettings,
+            "Solver, action delay, repair, materia, retainer bell and macros", DrawCraftingSettingsPage));
+        AddPage(_sidebar.Page("settings_acquisition", "Acquisition", FontAwesomeIcon.ShoppingCart, SectionSettings,
+            "Buying and hunting materials, AutoRetainer, travel and in-game menus", DrawAcquisitionSettingsPage));
+        AddPage(_sidebar.Page("settings_appearance", "Appearance", FontAwesomeIcon.Palette, SectionSettings,
+            "Theme and layout shared with the main window, and chat messages", DrawAppearanceSettingsPage));
 
-        AddPage(new M3Page("debug", "Debug", FontAwesomeIcon.Bug, SectionTools,
+        AddPage(_sidebar.Page("debug", "Debug", FontAwesomeIcon.Bug, SectionTools,
             "Internal crafting data, for troubleshooting", Panels(DrawDebugPage), false, tool: true));
     }
 
@@ -319,11 +324,21 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         }
     }
 
+    protected override float NavigationFooterHeight(bool expanded)
+        => SidebarCustomizer.FooterHeight;
+
+    protected override void DrawNavigationFooter(float width, bool expanded)
+        => _sidebar.DrawContextMenu(this, VisiblePages);
+
+    protected override void OnPageChanged(M3Page page)
+        => _sidebar.PageChanged(page.Id);
+
     protected override void PreDrawFold()
     {
         if (_recipesTabRequestFocus)
         {
             _recipesTabRequestFocus = false;
+            _sidebar.Reveal(RecipesPageId);
             ShowPage(RecipesPageId);
             ImGui.SetNextWindowFocus();
         }
@@ -331,18 +346,21 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         if (_craftingListsRequestFocus)
         {
             _craftingListsRequestFocus = false;
+            _sidebar.Reveal(CraftingListsPageId);
             ShowPage(CraftingListsPageId);
         }
 
         if (_vendorsTabRequestFocus)
         {
             _vendorsTabRequestFocus = false;
+            _sidebar.Reveal(VendorsPageId);
             ShowPage(VendorsPageId);
         }
 
         if (_mbRequestFocus)
         {
             _mbRequestFocus = false;
+            _sidebar.Reveal(MarketboardPageId);
             ShowPage(MarketboardPageId);
         }
     }
@@ -362,6 +380,11 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
 
     protected override void BeforeDrawShell()
     {
+        if (_sidebar.TakePending() is { } pendingPage)
+        {
+            ShowPage(pendingPage);
+        }
+
         ArmPendingMarketboardPurchaseReview();
         var nowTick = Environment.TickCount64;
         if (nowTick >= _nextArtisanChipRefreshTick)

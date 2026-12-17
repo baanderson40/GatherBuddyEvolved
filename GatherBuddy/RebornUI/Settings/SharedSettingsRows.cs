@@ -73,7 +73,15 @@ internal static class SharedSettingsRows
         GatherBuddySettings.ResetSizes();
     }
 
-    public static void ChatChannels()
+    public static void Notifications()
+    {
+        ChatChannels();
+        SettingRows.Switch("Print clipboard information",
+            "Print to chat whenever you copy something to the clipboard. Failures are always printed.",
+            Config.PrintClipboardMessages, v => Config.PrintClipboardMessages = v);
+    }
+
+    private static void ChatChannels()
     {
         SettingRows.Combo("Chat type for messages", $"The chat type used for regular messages. {ChatNote}",
             Config.ChatTypeMessage, v => Config.ChatTypeMessage = v, search: true);

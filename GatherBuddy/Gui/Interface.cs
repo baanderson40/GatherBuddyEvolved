@@ -43,6 +43,7 @@ public partial class Interface : M3ShellWindow, IDisposable
     private static GatherBuddy _plugin = null!;
     private TimeStamp _earliestKeyboardToggle = TimeStamp.Epoch;
     private readonly GatherBuddySettings _settings;
+    private readonly SidebarCustomizer _sidebar = new("main");
 
     private static List<ExtendedFish>? _extendedFishList;
 
@@ -101,43 +102,43 @@ public partial class Interface : M3ShellWindow, IDisposable
 
     private void BuildPages()
     {
-        AddPage(new M3Page(ItemsPageId, "Gatherables", FontAwesomeIcon.Seedling, SectionBrowse,
+        AddPage(_sidebar.Page(ItemsPageId, "Gatherables", FontAwesomeIcon.Seedling, SectionBrowse,
             "Every item miners and botanists can gather, with where and when to find it", Panels(DrawItemPage), false,
             tooltip: "Breaking rocks with a pickaxe or felling trees counts as gathering, why do you ask?"));
-        AddPage(new M3Page(FishPageId, "Fish", FontAwesomeIcon.Fish, SectionBrowse,
+        AddPage(_sidebar.Page(FishPageId, "Fish", FontAwesomeIcon.Fish, SectionBrowse,
             "Every fish, with its bait, conditions and uptimes", Panels(DrawFishPage), false,
             tooltip: "There are plenty of fish in the sea. And the air. And the sand. And the lava. And space, for some reason."));
-        AddPage(new M3Page("weather", "Weather", FontAwesomeIcon.CloudSun, SectionBrowse,
+        AddPage(_sidebar.Page("weather", "Weather", FontAwesomeIcon.CloudSun, SectionBrowse,
             "The weather forecast in every zone for the coming days, and the last weather", Panels(DrawWeatherPage), false,
             tooltip: "Yes, 'Gloom' is weather."));
-        AddPage(new M3Page("locations", "Locations", FontAwesomeIcon.MapMarkedAlt, SectionBrowse,
+        AddPage(_sidebar.Page("locations", "Locations", FontAwesomeIcon.MapMarkedAlt, SectionBrowse,
             "Custom aetherytes and map marker locations for specific nodes", Panels(DrawLocationsPage), false));
 
-        AddPage(new M3Page(AutoGatherPageId, "Auto-Gather", FontAwesomeIcon.Robot, SectionPlan,
+        AddPage(_sidebar.Page(AutoGatherPageId, "Auto-Gather", FontAwesomeIcon.Robot, SectionPlan,
             "Lists of items for auto-gather to collect", Panels(DrawAutoGatherPage), false,
             tooltip: "You read that right! Auto-gather!"));
-        AddPage(new M3Page("alarms", "Alarms", FontAwesomeIcon.Bell, SectionPlan,
+        AddPage(_sidebar.Page("alarms", "Alarms", FontAwesomeIcon.Bell, SectionPlan,
             "Alarms that tell you when nodes and fish come up", Panels(DrawAlarmPage), false,
             tooltip: "Do you often find yourself late for a very important date? Set up your very own alarm clock."));
-        AddPage(new M3Page("gather_groups", "Gather Groups", FontAwesomeIcon.LayerGroup, SectionPlan,
+        AddPage(_sidebar.Page("gather_groups", "Gather Groups", FontAwesomeIcon.LayerGroup, SectionPlan,
             "Gather different things depending on the time of day, and share them with others", Panels(DrawGatherGroupPage), false));
-        AddPage(new M3Page("gather_window", "Gather Window", FontAwesomeIcon.ListUl, SectionPlan,
+        AddPage(_sidebar.Page("gather_window", "Gather Window", FontAwesomeIcon.ListUl, SectionPlan,
             "Presets for the small window that shows only the items you care about", Panels(DrawGatherWindowPage), false));
 
-        AddPage(new M3Page("fish_records", "Fish Records", FontAwesomeIcon.Book, SectionFishing,
+        AddPage(_sidebar.Page("fish_records", "Fish Records", FontAwesomeIcon.Book, SectionFishing,
             "Find, clean up and share the fishing data you have collected", Panels(DrawRecordPage), false));
-        AddPage(new M3Page("fish_stats", "Fishing Spot Stats", FontAwesomeIcon.ChartBar, SectionFishing,
+        AddPage(_sidebar.Page("fish_stats", "Fishing Spot Stats", FontAwesomeIcon.ChartBar, SectionFishing,
             "Your fish records summed up per fishing spot", Panels(DrawStatsPage), false, () => GatherBuddy.Config.EnableFishStats));
 
         foreach (var page in _settings.Pages)
         {
-            AddPage(new M3Page(page.Id, page.Label, page.Icon, SectionSettings, page.Description, page.Draw));
+            AddPage(_sidebar.Page(page.Id, page.Label, page.Icon, SectionSettings, page.Description, page.Draw));
         }
 
-        AddPage(new M3Page(ConfigPresetsPageId, "Config Presets", FontAwesomeIcon.SlidersH, SectionSettings,
+        AddPage(_sidebar.Page(ConfigPresetsPageId, "Config Presets", FontAwesomeIcon.SlidersH, SectionSettings,
             "Which actions and consumables auto-gather uses, for which items", DrawConfigPresetsPage, false));
 
-        AddPage(new M3Page("debug", "Debug", FontAwesomeIcon.Bug, SectionTools,
+        AddPage(_sidebar.Page("debug", "Debug", FontAwesomeIcon.Bug, SectionTools,
             "Internal data, for troubleshooting", Panels(DrawDebugPage), false, tool: true,
             tooltip: "I really hope there is a good reason for you seeing this."));
     }
@@ -181,10 +182,23 @@ public partial class Interface : M3ShellWindow, IDisposable
     }
 
     protected override void BeforeDrawShell()
-        => SetupValues();
+    {
+        SetupValues();
+        if (_sidebar.TakePending() is { } pending)
+            ShowPage(pending);
+    }
 
     protected override void OnPageChanged(M3Page page)
-        => FlushConfigPresets();
+    {
+        _sidebar.PageChanged(page.Id);
+        FlushConfigPresets();
+    }
+
+    protected override float NavigationFooterHeight(bool expanded)
+        => SidebarCustomizer.FooterHeight;
+
+    protected override void DrawNavigationFooter(float width, bool expanded)
+        => _sidebar.DrawContextMenu(this, VisiblePages);
 
     public override void OnClose()
     {
@@ -205,6 +219,7 @@ public partial class Interface : M3ShellWindow, IDisposable
 
     public void Open(string pageId)
     {
+        _sidebar.Reveal(pageId);
         ShowPage(pageId);
         OpenAndRestore();
     }
@@ -250,6 +265,7 @@ public partial class Interface : M3ShellWindow, IDisposable
     {
         if (_settings.DrawSearch(text) is { } page)
         {
+            _sidebar.Reveal(page.Id);
             ShowPage(page.Id);
         }
     }

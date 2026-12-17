@@ -70,6 +70,8 @@ public partial class Configuration : IPluginConfiguration
     public float AutoGatherListSelectorWidth { get; set; } = 225f;
     /// <summary>Per-window pin, clickthrough, always-on-top, opacity and blur, keyed by window id.</summary>
     public Dictionary<string, SavedWindowSettings> SavedWindows { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Sidebar pages the user chose to hide, per window.</summary>
+    public Dictionary<string, HashSet<string>> HiddenSidebarPages { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, HashSet<string>> HiddenTableColumns { get; set; } = new(StringComparer.Ordinal);
 
     // Collectable Config
