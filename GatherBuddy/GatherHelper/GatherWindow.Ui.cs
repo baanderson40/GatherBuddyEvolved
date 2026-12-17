@@ -78,7 +78,7 @@ public class GatherWindow : Window
 
     private static void DrawTime(ILocation? loc, TimeInterval time, string countdown, bool active, bool uptimeDependency)
     {
-        using var color = ImRaii.PushColor(ImGuiCol.Text, MaterialUI.UptimeColor(active, uptimeDependency));
+        using var color = ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(MaterialUI.UptimeColor(active, uptimeDependency)));
         ImGui.TextUnformatted(countdown);
         color.Pop();
 
@@ -246,7 +246,7 @@ public class GatherWindow : Window
                         ? (ColorId.GatherWindowUpcoming, scheme.Info)
                         : (ColorId.GatherWindowAvailable, scheme.Success);
 
-            using var color = ImRaii.PushColor(ImGuiCol.Text, MaterialUI.TextColor(colorId, themeColor));
+            using var color = ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(MaterialUI.TextColor(colorId, themeColor)));
             var name = item.Name[GatherBuddy.Language];
             var nameWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X - (countdown == null ? 0f : timerWidth + M3.Space2));
             var label = M3Navigation.Truncate(name, nameWidth);
@@ -555,7 +555,7 @@ public class GatherWindow : Window
         Vector2 titleSize;
         float rowHeight;
         using (ImRaii.PushFont(M3.TitleMedium))
-        using (ImRaii.PushColor(ImGuiCol.Text, MaterialUI.TextColor(ColorId.GatherWindowText, M3.Scheme.OnSurface)))
+        using (ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(MaterialUI.TextColor(ColorId.GatherWindowText, M3.Scheme.OnSurface))))
         {
             titleSize = ImGui.CalcTextSize(title);
             rowHeight = MathF.Max(logoSize, MathF.Max(titleSize.Y, controlsSize.Y));

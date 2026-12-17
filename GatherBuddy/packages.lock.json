@@ -50,9 +50,9 @@
       },
       "RebornMaterial": {
         "type": "Direct",
-        "requested": "[7.5.8.18, )",
-        "resolved": "7.5.8.18",
-        "contentHash": "CQV53nx2QlOZXaagfY5vYxhz0OOYhkRI7w7/RAwp+asYlRTpkot+5jZ1d426js70S1QnnfnIm3CUSIZBypUciw=="
+        "requested": "[7.5.8.22, )",
+        "resolved": "7.5.8.22",
+        "contentHash": "VSJhwU3duF9VFAHh3cn+ZDZdMPUYg0qARPNehhLruxM64vy+XBXIhKFDKMUw3bzet0Yo5FRdoBcNotHELqP0mA=="
       },
       "CSVFile": {
         "type": "Transitive",

@@ -93,7 +93,7 @@ public partial class Interface
     internal static void DrawTimeInterval(TimeInterval uptime, bool uptimeDependency = false, bool rightAligned = true, IGatherable? item = null)
     {
         var active = uptime.ToTimeString(GatherBuddy.Time.ServerTime, false, out var timeString);
-        using (ImRaii.PushColor(ImGuiCol.Text, MaterialUI.UptimeColor(active, uptimeDependency)))
+        using (ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(MaterialUI.UptimeColor(active, uptimeDependency))))
         {
             if (rightAligned)
             {

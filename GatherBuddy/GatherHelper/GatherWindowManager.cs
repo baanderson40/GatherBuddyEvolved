@@ -17,6 +17,7 @@ public partial class GatherWindowManager : IDisposable
     public List<GatherWindowPreset> Presets = [];
 
     public List<IGatherable> ActiveItems = [];
+    internal int ActiveItemsRevision { get; private set; }
     public List<IGatherable> SortedItems = [];
 
     private readonly AlarmManager _alarms;
@@ -84,6 +85,7 @@ public partial class GatherWindowManager : IDisposable
 
         SortedItems.Clear();
         SortedItems.InsertRange(0, ActiveItems);
+        ActiveItemsRevision++;
         _sortDirty = true;
     }
 

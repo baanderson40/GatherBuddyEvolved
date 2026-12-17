@@ -30,6 +30,7 @@ public class ManualOrderSortMode : ISortMode<AutoGatherList>
 public partial class AutoGatherListsManager : IDisposable
 {
     public event Action? ActiveItemsChanged;
+    internal int ActiveItemsRevision { get; private set; }
 
     private const string FileName = "auto_gather_lists.json";
     private const string FileNameFallback = "gather_window.json";
@@ -158,6 +159,7 @@ public partial class AutoGatherListsManager : IDisposable
             RefreshActiveItems();
         }
 
+        ActiveItemsRevision++;
         ActiveItemsChanged?.Invoke();
     }
 

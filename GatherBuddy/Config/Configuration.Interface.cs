@@ -23,6 +23,7 @@ public partial class Configuration : IM3Settings
 
     public bool UiLightTheme { get; set; }
     public float UiTextScale { get; set; } = 1f;
+    public float UiTextContrast { get; set; } = 0f;
     public float UiElementScale { get; set; } = 1f;
     public float UiPaddingScale { get; set; } = 1f;
     public float UiMotionScale { get; set; } = 1f;

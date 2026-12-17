@@ -21,6 +21,7 @@ internal sealed partial class GatherBuddySettings
                 Custom("Accent color color theme scheme", DrawAccentColor),
                 Custom("Text size scale font", () => SettingRows.Slider("Text size", "Scales the text, on top of Dalamud's own font size.",
                     Config.UiTextScale, 0.75f, 2f, "%.2fx", v => Config.UiTextScale = MathF.Round(v, 2), 0.05f)),
+                Custom("Text contrast brightness readability", DrawTextContrast),
                 Custom("Control size element scale buttons switches", () => SettingRows.Slider("Control size",
                     "Scales buttons, switches, fields and the other controls.",
                     Config.UiElementScale, 0.75f, 2f, "%.2fx", v => Config.UiElementScale = MathF.Round(v, 2), 0.05f)),
@@ -41,8 +42,6 @@ internal sealed partial class GatherBuddySettings
                     () => Config.OpenOnStart, v => Config.OpenOnStart = v, "open config ui on start"),
                 Toggle("Escape closes main window", "Pressing Escape while the main window is focused closes it.",
                     () => Config.CloseOnEscape, v => Config.CloseOnEscape = v),
-                Toggle("Lock window position", "Stop the main window from being moved.",
-                    () => Config.MainWindowLockPosition, v => Config.MainWindowLockPosition = v, "lock config ui movement"),
                 Toggle("Lock window size", "Stop the main window from being resized.",
                     () => Config.MainWindowLockResize, v => Config.MainWindowLockResize = v, "lock config ui size"),
                 Custom("Hotkey to open main interface", () => SettingRows.Hotkey("Hotkey to open the main window",
@@ -226,6 +225,17 @@ internal sealed partial class GatherBuddySettings
         Config.UiPaddingScale = 1f;
         Config.UiMotionScale = 1f;
         Config.Save();
+    }
+
+    private static void DrawTextContrast()
+    {
+        var contrast = Config.UiTextContrast * 100f;
+        if (M3Widgets.RowDragFloat("Text contrast", ref contrast, M3.MinTextContrast * 100f, M3.MaxTextContrast * 100f, "%.0f%%",
+            "Brightens text and descriptions against the background. 0% is the standard look.", step: M3Appearance.ContrastStepPercent))
+        {
+            Config.UiTextContrast = MathF.Round(contrast) / 100f;
+            Config.Save();
+        }
     }
 
     private static void DrawBiteTimeScale()

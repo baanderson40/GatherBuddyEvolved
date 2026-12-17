@@ -342,7 +342,10 @@ public partial class FishTimerWindow : Window, IDisposable
 
         if (GatherBuddy.EventFramework.FishingState == FishingState.None)
         {
-            SetSpot(null);
+            if (_spot != null)
+            {
+                SetSpot(null);
+            }
             return false;
         }
 

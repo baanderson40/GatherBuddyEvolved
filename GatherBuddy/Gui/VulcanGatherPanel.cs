@@ -150,10 +150,10 @@ public class VulcanGatherPanel
         ImGui.PushStyleColor(ImGuiCol.ChildBg, M3.Alpha(M3.Scheme.WarningContainer, 0.55f));
         if (ImGui.BeginChild("##vg_reqs", new Vector2(-1, height), true))
         {
-            ImGui.TextColored(WarnOrange, "Before you enable:");
+            ImGui.TextColored(M3.TextColor(WarnOrange), "Before you enable:");
             foreach (var w in warnings)
             {
-                ImGui.TextColored(w.IsError ? ErrRed : WarnOrange, $"  • {w.Text}");
+                ImGui.TextColored(M3.TextColor(w.IsError ? ErrRed : WarnOrange), $"  • {w.Text}");
             }
         }
 
@@ -411,7 +411,8 @@ public class VulcanGatherPanel
         _editor = null;
     }
 
-    public void DrawDetailedItemTable(AutoGatherList list, IReadOnlyList<int> visibleItemIndices, string filterText, bool isFiltering = false)
+    public void DrawDetailedItemTable(AutoGatherList list, IReadOnlyList<int> visibleItemIndices, string filterText, bool isFiltering = false,
+        IReadOnlyList<IGatherable>? changeItemCandidates = null)
     {
         var showRetainer = AllaganTools.Enabled;
         var usesRetainer = AutoGather.Extensions.GatherableExtensions.CanReadRetainerInventory
@@ -499,7 +500,7 @@ public class VulcanGatherPanel
 
         using (ImRaii.PushFont(M3.TitleMedium))
         {
-            drawList.AddText(new Vector2(titleX, y), M3.U32(s.OnSurface), title);
+            drawList.AddText(new Vector2(titleX, y), M3.TextU32(s.OnSurface), title);
         }
 
         y += titleHeight + M3.Space2;
@@ -537,6 +538,14 @@ public class VulcanGatherPanel
                 _moveToIdx = toIdx;
                 InvalidateCache();
             },
+            ChangeItemCandidates = changeItemCandidates,
+            OnChangeItem = changeItemCandidates == null
+                ? null
+                : (listIndex, newItem) =>
+                {
+                    GatherBuddy.GatherListsManager?.ChangeItem(list, newItem, listIndex);
+                    InvalidateCache();
+                },
         };
 
         ImGui.SetCursorScreenPos(new Vector2(x, y));
@@ -599,6 +608,10 @@ public class VulcanGatherPanel
                 _deleteListObj = list;
                 _deleteItemIdx = row.ListIndex;
             }
+        }
+        else if (GatherRouteTable.CanChangeItem(row))
+        {
+            GatherRouteTable.RequestChangeItem(row);
         }
         else
         {

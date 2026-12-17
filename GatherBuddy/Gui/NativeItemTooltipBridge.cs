@@ -47,6 +47,11 @@ internal sealed unsafe class NativeItemTooltipBridge : IDisposable
     public void BeginImGuiFrame()
     {
         _requestedThisFrame = false;
+        if (!_tooltipVisible)
+        {
+            return;
+        }
+
         if (!TryCheckNativeTooltipReadiness(out _))
         {
             HideTooltip();
@@ -62,7 +67,7 @@ internal sealed unsafe class NativeItemTooltipBridge : IDisposable
 
     public void EndImGuiFrame()
     {
-        if (_requestedThisFrame)
+        if (_requestedThisFrame || !_tooltipVisible)
         {
             return;
         }
@@ -160,6 +165,11 @@ internal sealed unsafe class NativeItemTooltipBridge : IDisposable
 
     private void HandleItemDetailLifecycle(AddonEvent type, AddonArgs args)
     {
+        if (!_tooltipVisible)
+        {
+            return;
+        }
+
         var itemDetailAddon = (AtkUnitBase*)args.Addon.Address;
         if (itemDetailAddon == null)
         {
