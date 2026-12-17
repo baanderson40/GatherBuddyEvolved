@@ -390,7 +390,8 @@ internal sealed class NavigationAddon : NativeAddon
         root.AttachNode(this);
         ApplyHeight(_targetHeight, force: true);
         _selectedId = null;
-        SetSelected(_selection ?? EffectiveSelection(navigation), scrollIntoView: false);
+        // The window that is open decides the highlight; what was selected last is only a fallback for when none is.
+        SetSelected(_nativePages.OpenPageId() ?? _selection ?? EffectiveSelection(navigation), scrollIntoView: false);
         InternalAddon->UpdateCollisionNodeList(false);
     }
 
