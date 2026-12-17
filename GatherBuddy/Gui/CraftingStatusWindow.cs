@@ -83,8 +83,18 @@ public class CraftingStatusWindow : M3PanelWindow
     protected override (string Text, Vector4? Color) Status
         => (string.Empty, null);
 
+    // A run in progress must not be dismissed; minimizing is still allowed.
+    private bool RunInProgress
+        => CraftingGatherBridge.HasFolderRun || CraftingGatherBridge.HasPendingCraftingStart
+            || _queueProcessor is { } processor && processor.CurrentState is not (CraftingQueueProcessor.QueueState.Complete
+                or CraftingQueueProcessor.QueueState.Cancelled or CraftingQueueProcessor.QueueState.BlockedByMaterials
+                or CraftingQueueProcessor.QueueState.AcquisitionFailed);
+
     protected override void PreDrawFold()
     {
+        var closable = !RunInProgress;
+        ShowCloseButton = closable;
+        RespectCloseHotkey = closable;
         var title = IsMinimized && _queueProcessor != null
             ? GetStatusHeader(_queueProcessor, _queueProcessor.CurrentState, _queueProcessor.Paused,
                 GatherBuddy.AutoRetainerIntegration?.Coordinator is { YieldRequested: true } coordinator ? coordinator : null)

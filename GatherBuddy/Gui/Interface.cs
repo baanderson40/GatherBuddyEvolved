@@ -87,8 +87,6 @@ public partial class Interface : M3ShellWindow, IDisposable
         : base($"{PluginName}###GatherBuddyMain", "gbr", PluginName, PluginName, DefaultSize, DefaultConstraints)
     {
         BlocksGameInput = false;
-        AllowPinning = false;
-        AllowClickthrough = false;
         _plugin = plugin;
         _gatherGroupCache = new GatherGroupCache(_plugin.GatherGroupManager);
         _autoGatherListsCache = new AutoGatherListsCache();

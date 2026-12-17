@@ -42,6 +42,18 @@ public class GatherWindow : Window
     private float? _windowOpacity;
     private float? _backgroundBlur;
 
+    public float? WindowOpacity
+    {
+        get => _windowOpacity;
+        set => _windowOpacity = value;
+    }
+
+    public float? BackgroundBlur
+    {
+        get => _backgroundBlur;
+        set => _backgroundBlur = value;
+    }
+
     private int _deleteSet = -1;
     private int _deleteItemIdx = -1;
     private bool _deleteAutoGather;
@@ -547,6 +559,8 @@ public class GatherWindow : Window
         const string title = "Auto-Gather";
         var actions = _collapsed ? ExpandActions : CollapseActions;
         var controlsSize = M3Widgets.WindowActionsSize(actions.Length);
+        var pinWidth = IsPinned && !IsClickthrough ? M3Widgets.IconButtonSize + M3.Space1 : 0f;
+        controlsSize.X += pinWidth;
         var origin = ImGui.GetCursorScreenPos();
         var right = origin.X + ImGui.GetContentRegionAvail().X;
         var logoSize = 32f * M3.Scale;
@@ -560,18 +574,34 @@ public class GatherWindow : Window
             titleSize = ImGui.CalcTextSize(title);
             rowHeight = MathF.Max(logoSize, MathF.Max(titleSize.Y, controlsSize.Y));
             ImGui.SetCursorScreenPos(new Vector2(titleX, origin.Y + (rowHeight - titleSize.Y) / 2f));
-            if (actionsLocked || IsClickthrough)
-                ImGui.TextUnformatted(title);
-            else
-                HandleGatherToggle(ImGui.Selectable($"{title}###toggle-button", false, ImGuiSelectableFlags.None, titleSize));
+            ImGui.TextUnformatted(title);
         }
 
         M3Brand.DrawLogo(ImGui.GetWindowDrawList(), origin + new Vector2(0f, (rowHeight - logoSize) / 2f), logoSize);
         var minimumRight = titleX + titleSize.X + M3.Space2 + controlsSize.X;
         var controlsRight = _collapsed ? minimumRight : MathF.Max(right, minimumRight);
-        DrawWindowControls(new Vector2(controlsRight, origin.Y + (rowHeight - controlsSize.Y) / 2f), actions);
+        DrawWindowControls(new Vector2(controlsRight, origin.Y + (rowHeight - controlsSize.Y) / 2f), actions, pinWidth);
         ImGui.SetCursorScreenPos(origin);
         ImGui.Dummy(new Vector2(controlsRight - origin.X, rowHeight));
+
+        // Double-clicking the header folds the window, like the title bar of the other windows.
+        if (!IsClickthrough && !ImGui.IsAnyItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)
+            && ImGui.IsMouseHoveringRect(origin, new Vector2(controlsRight, origin.Y + rowHeight)))
+            ToggleCollapsed();
+
+        // Right-clicking the header opens or closes the main interface, as the title used to.
+        if (!actionsLocked && !IsClickthrough && !ImGui.IsAnyItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right)
+            && ImGui.IsMouseHoveringRect(origin, new Vector2(controlsRight, origin.Y + rowHeight)))
+            _plugin.Interface.Toggle();
+    }
+
+    private void ToggleCollapsed()
+    {
+        if (_collapsed)
+            _restoreExpandedSize = true;
+        else
+            _expandedSize = ImGui.GetWindowSize();
+        _collapsed = !_collapsed;
     }
 
     private static void DrawCount(string label, int current, long target)
@@ -619,7 +649,7 @@ public class GatherWindow : Window
             _plugin.Interface.Toggle();
     }
 
-    private void DrawWindowControls(Vector2 topRight, ReadOnlySpan<M3WindowAction> actions)
+    private void DrawWindowControls(Vector2 topRight, ReadOnlySpan<M3WindowAction> actions, float pinWidth)
     {
         if (IsClickthrough)
         {
@@ -627,15 +657,19 @@ public class GatherWindow : Window
             return;
         }
 
+        if (pinWidth > 0f)
+        {
+            // Same unpin control the other windows show while pinned.
+            ImGui.SetCursorScreenPos(new Vector2(topRight.X - pinWidth - M3Widgets.WindowActionsSize(actions.Length).X, topRight.Y));
+            if (M3Widgets.IconButton("##unpin_gather", FontAwesomeIcon.Thumbtack, "Unpin window", tint: M3.Scheme.Primary))
+                IsPinned = false;
+        }
+
         var pressed = M3Widgets.WindowActions("##gather_window_actions", topRight, actions, out var closed,
             M3.Scheme.SurfaceContainerHigh, "Close Gather Window");
         if (pressed == 0)
         {
-            if (_collapsed)
-                _restoreExpandedSize = true;
-            else
-                _expandedSize = ImGui.GetWindowSize();
-            _collapsed = !_collapsed;
+            ToggleCollapsed();
         }
         else if (pressed == 1)
         {

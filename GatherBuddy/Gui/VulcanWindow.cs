@@ -89,8 +89,6 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         : base(WindowId, "vulcan", "Vulcan", "Vulcan", DefaultSize, DefaultConstraints)
     {
         _mainWindow = mainWindow;
-        AllowPinning = false;
-        AllowClickthrough = false;
         BuildPages();
         CraftingGameInterop.CraftFinished += OnCraftFinished;
     }

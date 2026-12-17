@@ -5,6 +5,7 @@ using GatherBuddy.Alarms;
 using GatherBuddy.AutoGather;
 using GatherBuddy.Crafting;
 using GatherBuddy.Enums;
+using GatherBuddy.RebornUI;
 using GatherBuddy.Vulcan.Vendors;
 using Newtonsoft.Json;
 using System;
@@ -67,6 +68,8 @@ public partial class Configuration : IPluginConfiguration
     // AutoGather Config
     public AutoGatherConfig AutoGatherConfig { get; set; } = new();
     public float AutoGatherListSelectorWidth { get; set; } = 225f;
+    /// <summary>Per-window pin, clickthrough, always-on-top, opacity and blur, keyed by window id.</summary>
+    public Dictionary<string, SavedWindowSettings> SavedWindows { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, HashSet<string>> HiddenTableColumns { get; set; } = new(StringComparer.Ordinal);
 
     // Collectable Config

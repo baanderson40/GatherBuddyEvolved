@@ -302,7 +302,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         NativeItemTooltipBridge?.BeginImGuiFrame();
         try
         {
-            M3WindowPresetReset.Apply(WindowSystem);
+            RebornUI.WindowPresetReset.Apply(WindowSystem);
             WindowSystem.Draw();
             GcSupplyOverlay?.Draw();
             NodeMarkerOverlay?.Draw();
