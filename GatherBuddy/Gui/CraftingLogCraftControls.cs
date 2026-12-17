@@ -2,9 +2,9 @@ using Dalamud.Game.Addon.Lifecycle;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using GatherBuddy.Crafting;
-using KamiToolKit.Controllers;
-using KamiToolKit.Enums;
-using KamiToolKit.Nodes;
+using KamiToolKit.Services.Controllers;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.UI.Nodes.Components;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -43,9 +43,9 @@ internal sealed unsafe class CraftingLogCraftControls : IDisposable
         _controller = new AddonController
         {
             AddonName = AddonName,
-            OnSetup = Setup,
-            OnRefresh = Refresh,
-            OnUpdate = Update,
+            OnPostSetup = Setup,
+            OnPostRefresh = Refresh,
+            OnPostUpdate = Update,
             OnFinalize = Finalize,
         };
         _controller.Enable();
