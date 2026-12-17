@@ -22,6 +22,9 @@ public partial class Configuration : IM3Settings
         => _uiAccentOverride = null;
 
     public bool UiLightTheme { get; set; }
+
+    /// <summary>Dark theme with the lighter gray surfaces. Ignored for the light theme.</summary>
+    public bool UiLightGrayTheme { get; set; }
     public float UiTextScale { get; set; } = 1f;
     public float UiTextContrast { get; set; } = 0f;
     public float UiElementScale { get; set; } = 1f;

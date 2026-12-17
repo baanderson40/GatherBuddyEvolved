@@ -11,7 +11,7 @@ internal static class SharedSettingsRows
 {
     private const string ChatNote = "The message only goes to your own chat log, whatever the channel; nobody else sees it.";
 
-    private static readonly string[] ThemeNames = ["Dark Gray", "Warm Light"];
+    private static readonly string[] ThemeNames = ["Dark Gray", "Light Gray", "Warm Light"];
 
     private static Config.Configuration Config
         => GatherBuddy.Config;
@@ -19,7 +19,11 @@ internal static class SharedSettingsRows
     public static void Theme()
     {
         if (SettingRows.Combo("Theme", "Changes window backgrounds and text colors. Applies to both windows.",
-                Config.UiLightTheme ? 1 : 0, ThemeNames, index => Config.UiLightTheme = index == 1))
+                Config.UiLightTheme ? 2 : Config.UiLightGrayTheme ? 1 : 0, ThemeNames, index =>
+                {
+                    Config.UiLightTheme = index == 2;
+                    Config.UiLightGrayTheme = index == 1;
+                }))
             ThemeSurfaces.Apply();
     }
 
