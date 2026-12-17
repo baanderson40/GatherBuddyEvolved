@@ -89,7 +89,7 @@ internal sealed partial class AlarmsAddon : NativeAddon, IDockedPage
         _manager = manager;
         _presets = presets;
         InternalName = "GBEAlarms";
-        Title = "Alarms Evolved";
+        Title = "Alarms";
         Subtitle = string.Empty;
         CreateWindowNode = static () =>
         {

@@ -157,8 +157,6 @@ public partial class Interface : M3ShellWindow, IDisposable
         AddNavPage(new M3Page("debug", "Debug", FontAwesomeIcon.Bug, SectionTools,
             "Internal data, for troubleshooting", Panels(DrawDebugPage), false, tool: true,
             tooltip: "I really hope there is a good reason for you seeing this."));
-        AddNavPage(new M3Page("native", "Native", FontAwesomeIcon.WindowMaximize, SectionTools,
-            "Open native layouts in development", Panels(DrawNativePage), false, tool: true));
     }
 
     private static Action Panels(Action draw)

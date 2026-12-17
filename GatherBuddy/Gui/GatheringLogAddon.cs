@@ -66,7 +66,7 @@ internal sealed partial class GatheringLogAddon : StockWindowHost
     private long _nextRefresh;
 
     public GatheringLogAddon()
-        : base("GatheringNote", new Vector2(868, 600), "Gathering Log Evolved")
+        : base("GatheringNote", new Vector2(868, 600), "Gathering Log")
     {
     }
 

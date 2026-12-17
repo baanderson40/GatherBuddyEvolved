@@ -25,7 +25,7 @@ namespace GatherBuddy.Gui;
 internal sealed class TemplateLogAddon : StockWindowHost
 {
     private const string StockAddonName = "GatheringNote";
-    private const string EvolvedTitle = "Template Log Evolved";
+    private const string EvolvedTitle = "Template Log";
     private static readonly Vector2 ExpectedRoot = new(868, 600);
 
     // Stock Gathering Log pane geometry, in the stock root's coordinates.

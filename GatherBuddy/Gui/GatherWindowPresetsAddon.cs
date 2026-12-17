@@ -71,7 +71,7 @@ internal sealed partial class GatherWindowPresetsAddon : NativeAddon, IDockedPag
         _manager = manager;
         _alarmManager = alarms;
         InternalName = "GBEGatherWindowPresets";
-        Title = "Gather Window Presets Evolved";
+        Title = "Gather Window Presets";
         Subtitle = string.Empty;
         CreateWindowNode = static () =>
         {

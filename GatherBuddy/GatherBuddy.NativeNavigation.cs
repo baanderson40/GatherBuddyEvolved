@@ -9,9 +9,6 @@ public partial class GatherBuddy
     private bool _openNativeNavigationRequested;
     private readonly NativeLogVisibility _navigationVisibility = new();
 
-    internal void RequestNativeNavigation()
-        => _openNativeNavigationRequested = true;
-
     private void UpdateNativeNavigation()
     {
         if (NativeLogUnavailable != null)

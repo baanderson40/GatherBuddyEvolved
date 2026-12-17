@@ -90,7 +90,7 @@ internal sealed partial class GatherGroupsAddon : NativeAddon, IDockedPage
         _presets = presets;
         _autoGatherLists = lists;
         InternalName = "GBEGatherGroups";
-        Title = "Gather Groups Evolved";
+        Title = "Gather Groups";
         Subtitle = string.Empty;
         CreateWindowNode = static () =>
         {

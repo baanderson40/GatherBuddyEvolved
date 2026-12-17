@@ -93,7 +93,7 @@ internal sealed class LocationsAddon : NativeAddon, IDockedPage
         }
 
         InternalName = "GBELocations";
-        Title = "Locations Evolved";
+        Title = "Locations";
         Subtitle = string.Empty;
         CreateWindowNode = static () =>
         {

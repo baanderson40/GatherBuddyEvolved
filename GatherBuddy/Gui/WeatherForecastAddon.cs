@@ -49,7 +49,7 @@ internal sealed class WeatherForecastAddon : NativeAddon, IDockedPage
     public WeatherForecastAddon()
     {
         InternalName = "GBEWeather";
-        Title = "Weather Forecast Evolved";
+        Title = "Weather Forecast";
         Subtitle = string.Empty;
         CreateWindowNode = static () =>
         {

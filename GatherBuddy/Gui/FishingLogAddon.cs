@@ -78,7 +78,7 @@ internal sealed partial class FishingLogAddon : StockWindowHost
     private long _nextRefresh;
 
     public FishingLogAddon()
-        : base("FishingNote", new Vector2(1012, 640), "Fishing Log Evolved")
+        : base("FishingNote", new Vector2(1012, 640), "Fishing Log")
     {
     }
 

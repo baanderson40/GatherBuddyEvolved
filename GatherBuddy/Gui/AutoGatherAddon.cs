@@ -100,7 +100,7 @@ internal sealed partial class AutoGatherAddon : NativeAddon, IDockedPage
     public AutoGatherAddon()
     {
         InternalName = "GBEAutoGather";
-        Title = "Auto-Gather Evolved";
+        Title = "Auto-Gather";
         Subtitle = string.Empty;
         CreateWindowNode = static () =>
         {

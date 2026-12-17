@@ -532,7 +532,7 @@ internal sealed class NavigationAddon : NativeAddon
 
         var logo = new ImGuiImageNode
         {
-            Position = new Vector2(10, 6),
+            Position = new Vector2(12, 10),
             Size = new Vector2(HeaderLogoSize, HeaderLogoSize),
             FitTexture = true,
         };

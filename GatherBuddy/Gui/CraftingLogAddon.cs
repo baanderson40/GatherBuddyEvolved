@@ -98,7 +98,7 @@ internal sealed partial class CraftingLogAddon : StockWindowHost
     private long _nextInventoryRefresh;
 
     public CraftingLogAddon()
-        : base("RecipeNote", new Vector2(900, 650), "Crafting Log Evolved")
+        : base("RecipeNote", new Vector2(900, 650), "Crafting Log")
     {
         var currentJob = Dalamud.Objects.LocalPlayer?.ClassJob.RowId;
         _job = currentJob is >= 8 and <= 15 ? currentJob.Value : 0;

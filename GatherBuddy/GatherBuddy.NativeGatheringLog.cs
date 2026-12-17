@@ -11,7 +11,6 @@ namespace GatherBuddy;
 public partial class GatherBuddy
 {
     private GatheringLogAddon? _nativeGatheringLog;
-    private bool _openNativeGatheringLogRequested;
     private bool _gatherablesKeyDown;
     private bool _gatherablesImGuiTextInput;
     private readonly NativeLogVisibility _gatheringLogVisibility = new();
@@ -24,21 +23,9 @@ public partial class GatherBuddy
             : !Dalamud.ClientState.IsLoggedIn ? "Log in to open a native log."
             : null;
 
-    internal void RequestNativeGatheringLog()
-        => _openNativeGatheringLogRequested = true;
-
     private unsafe void UpdateGatheringLog()
     {
         var useNative = Config.UseNativeGatherables;
-        if (_openNativeGatheringLogRequested)
-        {
-            _openNativeGatheringLogRequested = false;
-            if (NativeLogUnavailable == null)
-            {
-                NativeGatheringLog.Open();
-            }
-        }
-
         if (NativeLogUnavailable != null)
         {
             _gatheringLogVisibility.Reset();
