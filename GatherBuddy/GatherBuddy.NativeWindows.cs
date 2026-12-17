@@ -21,7 +21,7 @@ public partial class GatherBuddy
     private bool HasActiveNativeLog()
         => _nativeWindows.Any(window => window.HasNativeInstance) || _nativeNavigation?.HasNativeInstance == true
             || _nativeWeather?.HasNativeInstance == true || _nativeLocations?.HasNativeInstance == true
-            || _nativeAutoGather?.HasNativeInstance == true;
+            || _nativeAutoGather?.HasNativeInstance == true || _nativeAlarms?.HasNativeInstance == true;
 
     private void CloseNativeWindowsForUnload()
     {
@@ -34,6 +34,7 @@ public partial class GatherBuddy
         _nativeWeather?.CloseForUnload();
         _nativeLocations?.CloseForUnload();
         _nativeAutoGather?.CloseForUnload();
+        _nativeAlarms?.CloseForUnload();
     }
 
     private void DisposeNativeWindows()
@@ -52,6 +53,8 @@ public partial class GatherBuddy
         _nativeLocations = null;
         _nativeAutoGather?.Dispose();
         _nativeAutoGather = null;
+        _nativeAlarms?.Dispose();
+        _nativeAlarms = null;
         AutoGatherAddon.Handoff = null;
     }
 
@@ -110,6 +113,11 @@ public partial class GatherBuddy
         if (_nativeAutoGather != null)
         {
             yield return _nativeAutoGather;
+        }
+
+        if (_nativeAlarms != null)
+        {
+            yield return _nativeAlarms;
         }
     }
 
@@ -293,6 +301,10 @@ public partial class GatherBuddy
             {
                 TryOpenNativeAutoGather();
             }
+            else if (_lastPage is AlarmsAddon)
+            {
+                TryOpenNativeAlarms();
+            }
         }
 
         _openPages = open;
@@ -314,6 +326,11 @@ public partial class GatherBuddy
         if (pageId == AutoGatherAddon.PageId)
         {
             return TryOpenNativeAutoGather();
+        }
+
+        if (pageId == AlarmsAddon.PageId)
+        {
+            return TryOpenNativeAlarms();
         }
 
         var window = _nativeWindows.Find(entry => entry.NavigationPageId == pageId);

@@ -24,21 +24,13 @@ namespace GatherBuddy.Gui;
 // What the menus and buttons do: lists and folders, items, the region and uptime views, imports and the quick settings.
 internal sealed partial class AutoGatherAddon
 {
-    private ResNode? _promptPopup;
-    private TextNode? _promptTitle;
-    private TextNode? _promptMessage;
-    private TextInputNode? _promptInput;
-    private TextButtonNode? _promptOk;
+    private DialogPanel? _promptPopup;
     private Action<string>? _promptAction;
-    private string _promptText = string.Empty;
     private ResNode? _quickPopup;
-    private ResNode? _baitPanel;
-    private TextNode? _baitTitle;
-    private TextNode? _baitSummary;
+    private DialogPanel? _baitPanel;
     private TextNode? _baitHeading;
     private ListNode<string, ChoiceRow>? _baitList;
-    private ResNode? _undoPanel;
-    private TextNode? _undoText;
+    private DialogPanel? _undoPanel;
     private AutoGatherList? _undoList;
     private FileSystem<AutoGatherList>.Folder? _undoFolder;
     private long _undoExpiresAt;
@@ -48,57 +40,37 @@ internal sealed partial class AutoGatherAddon
 
     private void BuildPromptPopup()
     {
-        _promptPopup = MakePanel(new Vector2(380, 150));
-        _promptTitle = MakeText(string.Empty, new Vector2(12, 10), new Vector2(356, 24), 16, TextColor);
-        _promptTitle.AttachNode(_promptPopup);
-        _promptMessage = MakeText(string.Empty, new Vector2(12, 38), new Vector2(356, 40), 14, FaintColor);
-        _promptMessage.TextFlags = TextFlags.Emboss | TextFlags.WordWrap | TextFlags.MultiLine;
-        _promptMessage.AttachNode(_promptPopup);
-        _promptInput = new TextInputNode { Position = new Vector2(12, 62), Size = new Vector2(356, 28) };
-        _promptInput.CurrentTextNode.TextColor = Vector4.One;
-        _promptInput.CurrentTextNode.AddTextFlags(TextFlags.Emboss);
-        _promptInput.OnInputReceived = value => _promptText = value.ExtractText().Trim();
-        _promptInput.OnInputComplete = value =>
+        _promptPopup = new DialogPanel(new Vector2(380, 150), withInput: true, PopupParked)
         {
-            _promptText = value.ExtractText().Trim();
-            ConfirmPrompt();
+            OnEnter = ConfirmPrompt,
+            OnEscape = ClosePopup,
         };
-        _promptInput.AttachNode(_promptPopup);
-        _promptOk = MakeButton("OK", new Vector2(176, 108), new Vector2(92, 28), ConfirmPrompt);
-        _promptOk.AttachNode(_promptPopup);
-        MakeButton("Cancel", new Vector2(276, 108), new Vector2(92, 28), ClosePopup).AttachNode(_promptPopup);
         AddNode(_promptPopup);
     }
 
     // An initial text of null asks a question; any other text asks for a name, starting from it.
     private void ShowPrompt(string title, string? message, string? initialText, string confirmLabel, Action<string> onConfirm)
     {
-        if (_promptPopup == null || _promptInput == null)
+        if (_promptPopup == null)
         {
             return;
         }
 
         _promptAction = onConfirm;
-        _promptTitle!.String = title;
-        _promptMessage!.String = message ?? string.Empty;
-        _promptMessage.IsVisible = message != null;
-        _promptMessage.Y = initialText == null ? 44 : 38;
-        _promptInput.IsVisible = initialText != null;
-        _promptText = initialText ?? string.Empty;
-        _promptInput.SetValueSilent(_promptText);
-        _promptOk!.String = confirmLabel;
+        _promptPopup.Setup(title, message, initialText);
+        _promptPopup.SetButtons((confirmLabel, ConfirmPrompt), ("Cancel", ClosePopup));
         ShowPopup(_promptPopup, _windowOrigin + (_windowContent - _promptPopup.Size) / 2);
         if (initialText != null)
         {
-            _promptInput.SetFocus();
+            _promptPopup.Input?.SetFocus();
         }
     }
 
     private void ConfirmPrompt()
     {
         var action = _promptAction;
-        var text = _promptText;
-        var asksName = _promptInput?.IsVisible == true;
+        var text = _promptPopup?.Value ?? string.Empty;
+        var asksName = _promptPopup?.AsksName == true;
         if (action == null || asksName && text.Length == 0)
         {
             return;
@@ -176,6 +148,7 @@ internal sealed partial class AutoGatherAddon
         var canMoveToFolder = !leaf.Parent.IsRoot || FolderTargets(leaf.Parent).Count > 0;
         var items = new List<ContextMenuItem>
         {
+            MenuItem(list.Enabled ? "Disable list" : "Enable list", () => ToggleListEnabled(list)),
             MenuItem("Move up", () => MoveListOrder(list, up: true), index > 0),
             MenuItem("Move down", () => MoveListOrder(list, up: false), index >= 0 && index < siblings.Count - 1),
             MenuItem("Duplicate", () => DuplicateList(list)),
@@ -221,6 +194,23 @@ internal sealed partial class AutoGatherAddon
                         }
                     });
             }));
+
+    // The list that was clicked, selected or not. Enabling it only changes what is gathered; it does not start a run.
+    private void ToggleListEnabled(AutoGatherList list)
+    {
+        if (Manager == null || !Manager.Lists.Contains(list))
+        {
+            return;
+        }
+
+        Manager.ToggleList(list);
+        GatherBuddy.VulcanGatherPanel?.InvalidateCache();
+        RebuildLists();
+        if (ReferenceEquals(_selected, list))
+        {
+            RefreshDetails();
+        }
+    }
 
     private static string DisplayName(AutoGatherList list)
         => string.IsNullOrWhiteSpace(list.Name) ? "this list" : list.Name;
@@ -348,7 +338,7 @@ internal sealed partial class AutoGatherAddon
 
         _undoList = list;
         _undoFolder = folder;
-        _undoText!.String = $"Deleted {DisplayName(list)}.";
+        _undoPanel.Setup("List deleted", DisplayName(list), null);
         _undoPanel.Position = new Vector2(_windowOrigin.X - 4, _windowOrigin.Y + _windowContent.Y - _undoPanel.Height);
         _undoPanel.IsVisible = true;
         _undoExpiresAt = Environment.TickCount64 + 10_000;
@@ -388,11 +378,8 @@ internal sealed partial class AutoGatherAddon
 
     private void BuildUndoPanel()
     {
-        _undoPanel = MakePanel(new Vector2(LeftWidth - 6, 70));
-        _undoText = MakeText(string.Empty, new Vector2(12, 10), new Vector2(LeftWidth - 30, 22), 14, TextColor);
-        _undoText.AttachNode(_undoPanel);
-        MakeButton("Undo", new Vector2(12, 36), new Vector2(90, 26), UndoDelete).AttachNode(_undoPanel);
-        MakeButton("Dismiss", new Vector2(110, 36), new Vector2(90, 26), HideUndo).AttachNode(_undoPanel);
+        _undoPanel = new DialogPanel(new Vector2(LeftWidth - 6, 104), withInput: false, PopupParked);
+        _undoPanel.SetButtons(("Undo", UndoDelete), ("Dismiss", HideUndo));
         AddNode(_undoPanel);
     }
 
@@ -644,22 +631,17 @@ internal sealed partial class AutoGatherAddon
 
     private void BuildBaitPanel()
     {
-        _baitPanel = MakePanel(new Vector2(480, 300));
-        _baitTitle = MakeText(string.Empty, new Vector2(12, 10), new Vector2(456, 24), 16, TextColor);
-        _baitTitle.AttachNode(_baitPanel);
-        _baitSummary = MakeText(string.Empty, new Vector2(12, 38), new Vector2(456, 54), 14, FaintColor);
-        _baitSummary.TextFlags = TextFlags.Emboss | TextFlags.WordWrap | TextFlags.MultiLine;
-        _baitSummary.AttachNode(_baitPanel);
-        _baitHeading = MakeText("Get these yourself", new Vector2(12, 98), new Vector2(456, 20), 14, HeadingColor);
+        _baitPanel = new DialogPanel(new Vector2(480, 320), withInput: false, PopupParked);
+        _baitPanel.SetButtons(("Close", ClosePopup));
+        _baitHeading = MakeText("Get these yourself", new Vector2(16, 106), new Vector2(448, 20), 14, HeadingColor);
         _baitHeading.AttachNode(_baitPanel);
         _baitList = new ListNode<string, ChoiceRow>
         {
-            Position = new Vector2(10, 120), Size = new Vector2(460, 132), EnableSelection = false, AutoResetScroll = false,
+            Position = new Vector2(14, 128), Size = new Vector2(452, 136), EnableSelection = false, AutoResetScroll = false,
             PlaceholderString = "Every bait can be bought.",
         };
         _baitList.ScrollBarNode.HideWhenDisabled = true;
         _baitList.AttachNode(_baitPanel);
-        MakeButton("Close", new Vector2(378, 262), new Vector2(92, 28), ClosePopup).AttachNode(_baitPanel);
         AddNode(_baitPanel);
     }
 
@@ -670,8 +652,7 @@ internal sealed partial class AutoGatherAddon
             return;
         }
 
-        _baitTitle!.String = title;
-        _baitSummary!.String = summary;
+        _baitPanel.Setup(title, summary, null);
         _baitList.Options = [.. skipped];
         _baitHeading!.IsVisible = skipped.Count > 0;
         _baitList.IsVisible = skipped.Count > 0;

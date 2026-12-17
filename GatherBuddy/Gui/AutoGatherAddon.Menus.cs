@@ -94,8 +94,11 @@ internal sealed partial class AutoGatherAddon
     {
         _requirementsButton = null;
         _quickButton = null;
-        _requirementsPopup = _choicePopup = _promptPopup = _quickPopup = _baitPanel = _undoPanel = null;
-        _baitTitle = _baitSummary = _baitHeading = _undoText = null;
+        _requirementsPopup = _choicePopup = _quickPopup = null;
+        _promptPopup = null;
+        _baitPanel = null;
+        _undoPanel = null;
+        _baitHeading = null;
         _baitList = null;
         _undoList = null;
         _undoFolder = null;
@@ -104,8 +107,6 @@ internal sealed partial class AutoGatherAddon
         _choiceSearch = null;
         _choiceList = null;
         _popupDismiss = null;
-        _promptTitle = _promptMessage = null;
-        _promptInput = null;
         _promptAction = null;
         _quickRefresh.Clear();
         _choices = [];

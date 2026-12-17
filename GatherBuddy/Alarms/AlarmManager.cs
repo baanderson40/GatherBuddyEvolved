@@ -83,8 +83,38 @@ public partial class AlarmManager : IDisposable
     private static void TriggerHourAlarm()
         => UIGlobals.PlayChatSoundEffect((uint)GatherBuddy.Config.HourAlarm.ToIdx());
 
+    /// <summary>
+    /// What the alarm would do now: its sound, and its chat message if it prints one. It works whether or not the alarm,
+    /// its group or alarms in general are on, and it does not touch the schedule or the last alarm.
+    /// </summary>
+    public static void PreviewWholeAlarm(Alarm alarm)
+    {
+        PreviewAlarm(alarm.SoundId);
+        if (!alarm.PrintMessage)
+        {
+            return;
+        }
+
+        try
+        {
+            var (location, uptime) = GetUptime(alarm);
+            Plugin.Communicator.PrintAlarmPreview(alarm, location, uptime.Extend(500));
+        }
+        catch (Exception e)
+        {
+            GatherBuddy.Log.Warning($"Could not preview the alarm message: {e.Message}");
+        }
+    }
+
     public static void PreviewAlarm(Sounds id)
-        => UIGlobals.PlayChatSoundEffect((uint)id.ToIdx());
+    {
+        // The game only has chat sounds 1 to 16: No Sound and unknown values play nothing.
+        var idx = id.ToIdx();
+        if (idx is >= 1 and <= 16)
+        {
+            UIGlobals.PlayChatSoundEffect((uint)idx);
+        }
+    }
 
 
     public void AddActiveAlarm(Alarm alarm, bool trigger = true)

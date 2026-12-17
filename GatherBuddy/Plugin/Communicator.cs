@@ -208,6 +208,19 @@ public static class Communicator
         GatherBuddy.Log.Verbose(Configuration.DefaultIdentifiedGatherableFormat, item.ItemId, item.Name[ClientLanguage.English], name);
     }
 
+    /// <summary>The chat message the alarm would print, marked as a preview.</summary>
+    public static void PrintAlarmPreview(Alarm alarm, ILocation location, TimeInterval uptime)
+    {
+        if (GatherBuddy.Config.AlarmFormat.Length == 0)
+        {
+            return;
+        }
+
+        var message = FormatAlarmMessage(GatherBuddy.Config.AlarmFormat, alarm, location, uptime);
+        message.Payloads.Insert(0, new TextPayload("[Preview] "));
+        Print(message);
+    }
+
     public static void PrintAlarmMessage(Alarm alarm, ILocation location, TimeInterval uptime)
     {
         if (GatherBuddy.Config.AlarmFormat.Length > 0)
