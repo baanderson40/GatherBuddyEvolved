@@ -169,6 +169,9 @@ internal sealed partial class GatherBuddySettings
                     }
 
                     using var sub = M3SubGroup.Begin();
+                    SettingRows.Combo("Process", "Which retainer work to wait for: ventures, airships and submarines, or both. Shared with Vulcan.",
+                        AutoCfg.AutoRetainerMode, v => AutoCfg.AutoRetainerMode = v,
+                        v => v switch { AutoRetainerProcessingMode.Ventures => "Ventures", AutoRetainerProcessingMode.Deployables => "Deployables", _ => "Both" });
                     SettingRows.Number("AutoRetainer threshold",
                         "How many seconds before a retainer venture completes GBR should pause and wait for multi-mode.",
                         AutoCfg.AutoRetainerMultiModeThreshold, 0, 3600, v => AutoCfg.AutoRetainerMultiModeThreshold = v, 10, "s");
@@ -192,9 +195,7 @@ internal sealed partial class GatherBuddySettings
                     () => AutoCfg.DiademFarmCloudedNodes, v => AutoCfg.DiademFarmCloudedNodes = v),
                 Custom("Item sorting method location none", () => SettingRows.Combo("Item sorting method",
                     "What method to use when sorting items internally.", AutoCfg.SortingMethod, v => AutoCfg.SortingMethod = v)),
-                Custom("Lifestream command auto", () => SettingRows.Text("Lifestream command",
-                    "The command used when idling or done gathering. Do not include '/li'. Be careful when changing this; GBR does not validate it.",
-                    AutoCfg.LifestreamCommand, v => AutoCfg.LifestreamCommand = string.IsNullOrEmpty(v) ? "auto" : v, "auto", 100)),
+                Custom("Lifestream command auto vulcan home", SharedSettingsRows.LifestreamCommand),
                 Float("Anti-stuck cooldown", "The time in seconds before the navigation system resets if you are stuck.",
                     () => AutoCfg.NavResetCooldown, v => AutoCfg.NavResetCooldown = v, 0.1f, 10f, 0.1f, unit: "s"),
                 Float("Stuck threshold", "The time in seconds before the navigation system considers you stuck.",

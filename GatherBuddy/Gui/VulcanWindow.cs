@@ -137,6 +137,9 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     private void MinimizeWindow()
         => Minimize();
 
+    internal void OpenAutoGatherSettings()
+        => _mainWindow.Open(RebornUI.GatherBuddySettings.AutoGatherPageId);
+
     public void RestoreWindow()
         => OpenAndRestore();
 

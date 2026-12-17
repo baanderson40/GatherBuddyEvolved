@@ -12,31 +12,20 @@ namespace GatherBuddy.RebornUI;
 
 internal sealed partial class GatherBuddySettings
 {
-    private static readonly string[] ThemeNames = ["Dark Gray", "Warm Light"];
-
     private M3SettingsPage BuildInterfacePage()
         => new(InterfacePageId, "Interface settings", FontAwesomeIcon.Palette, "Theme, windows, overlays and colors",
-            new M3SettingsGroup("theme", "Appearance", FontAwesomeIcon.Palette, $"Applies to {GatherBuddy.DisplayName} and Vulcan window styling.",
-                Custom("Theme appearance dark gray warm light", DrawTheme),
-                Custom("Accent color color theme scheme", DrawAccentColor),
-                Custom("Text size scale font", () => SettingRows.Slider("Text size", "Scales the text, on top of Dalamud's own font size.",
-                    Config.UiTextScale, 0.75f, 2f, "%.2fx", v => Config.UiTextScale = MathF.Round(v, 2), 0.05f)),
-                Custom("Text contrast brightness readability", DrawTextContrast),
-                Custom("Control size element scale buttons switches", () => SettingRows.Slider("Control size",
-                    "Scales buttons, switches, fields and the other controls.",
-                    Config.UiElementScale, 0.75f, 2f, "%.2fx", v => Config.UiElementScale = MathF.Round(v, 2), 0.05f)),
-                Custom("Spacing padding scale", () => SettingRows.Slider("Spacing", "Scales the space around and between things, without resizing them.",
-                    Config.UiPaddingScale, 0.5f, 2f, "%.2fx", v => Config.UiPaddingScale = MathF.Round(v, 2), 0.05f)),
-                Custom("Animation length motion", () => SettingRows.Slider("Animation length",
-                    "How long animations take, such as folding a window or opening a card. 0% turns them off.",
-                    Config.UiMotionScale * 100f, 0f, 200f, "%.0f%%", v => Config.UiMotionScale = MathF.Round(v) / 100f, 5f)),
-                Toggle("Compact layout", "Tighter padding and shorter rows, so more fits on screen.",
-                    () => Config.UiCompactLayout, v => Config.UiCompactLayout = v, "density dense tight"),
-                Toggle("Inline descriptions", "Show each setting's description under its name. Turn it off to show descriptions on hover instead.",
-                    () => Config.UiInlineDescriptions, v => Config.UiInlineDescriptions = v, "tooltips supporting text"),
-                Toggle("Icons-only sidebar", "Turn the sidebar into a narrow strip of icons. Hover an icon to see its name.",
-                    () => Config.UiIconSidebar, v => Config.UiIconSidebar = v, "navigation narrow collapse strip"),
-                Custom("Reset sizes", DrawResetSizes)),
+            new M3SettingsGroup("theme", "Appearance", FontAwesomeIcon.Palette, $"Shared with Vulcan: these settings style both windows.",
+                Custom("Theme appearance dark gray warm light", SharedSettingsRows.Theme),
+                Custom("Accent color color theme scheme", AccentColor),
+                Custom("Text size scale font", SharedSettingsRows.TextSize),
+                Custom("Text contrast brightness readability", TextContrast),
+                Custom("Control size element scale buttons switches", SharedSettingsRows.ControlSize),
+                Custom("Spacing padding scale", SharedSettingsRows.Spacing),
+                Custom("Animation length motion", SharedSettingsRows.AnimationLength),
+                Custom("Compact layout density dense tight", SharedSettingsRows.CompactLayout),
+                Custom("Inline descriptions tooltips supporting text", SharedSettingsRows.InlineDescriptions),
+                Custom("Icons-only sidebar navigation narrow collapse strip", SharedSettingsRows.IconSidebar),
+                Custom("Reset sizes", ResetSizes)),
             new M3SettingsGroup("main_window", "Main window", FontAwesomeIcon.WindowMaximize, null,
                 Toggle("Open on start", "Show the GatherBuddy window when you start the game.",
                     () => Config.OpenOnStart, v => Config.OpenOnStart = v, "open config ui on start"),
@@ -182,16 +171,7 @@ internal sealed partial class GatherBuddySettings
                 Custom($"Colors colors {string.Join(' ', Array.ConvertAll(ColorIds, c => c.Data().Name))}", DrawColors),
                 Custom("Names in chat commands in chat arguments in chat alarm message in chat palette", DrawChatColors)));
 
-    private static void DrawTheme()
-    {
-        if (SettingRows.Combo("Theme", "Changes window backgrounds and text colors.",
-                Config.UiLightTheme ? 1 : 0, ThemeNames, index => Config.UiLightTheme = index == 1))
-        {
-            ThemeSurfaces.Apply();
-        }
-    }
-
-    private static void DrawAccentColor()
+    internal static void AccentColor()
     {
         var accent = Config.UiAccentColor;
         if (M3Widgets.RowColorChoices("Accent color", ref accent, MaterialUI.AccentPresets(Config.UiLightTheme),
@@ -212,7 +192,7 @@ internal sealed partial class GatherBuddySettings
         }
     }
 
-    private static void DrawResetSizes()
+    internal static void ResetSizes()
     {
         var isDefault = Config.UiTextScale == 1f && Config.UiElementScale == 1f && Config.UiPaddingScale == 1f && Config.UiMotionScale == 1f;
         if (!M3Widgets.Button("##theme_reset_sizes", "Reset sizes", M3ButtonStyle.Text, FontAwesomeIcon.Undo, enabled: !isDefault))
@@ -227,7 +207,7 @@ internal sealed partial class GatherBuddySettings
         Config.Save();
     }
 
-    private static void DrawTextContrast()
+    internal static void TextContrast()
     {
         var contrast = Config.UiTextContrast * 100f;
         if (M3Widgets.RowDragFloat("Text contrast", ref contrast, M3.MinTextContrast * 100f, M3.MaxTextContrast * 100f, "%.0f%%",

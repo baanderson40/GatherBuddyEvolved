@@ -25,6 +25,12 @@ public partial class VulcanWindow
 
     private void DrawSettingsPage()
     {
+        using (M3Card.Begin("vulcan_settings_appearance", "Appearance", FontAwesomeIcon.Palette, M3.AccentFor(1)))
+        {
+            M3Text.Draw($"Shared with {GatherBuddy.DisplayName}: these settings style both windows.", M3TextStyle.Muted, true);
+            SharedSettingsRows.Appearance();
+        }
+
         using (M3Card.Begin("vulcan_settings_crafting", "Crafting", FontAwesomeIcon.Hammer, M3.AccentFor(0)))
         {
             DrawSolverMode();
@@ -32,15 +38,23 @@ public partial class VulcanWindow
                 "Use the configured Lifestream command before crafting or queue retainer restock. Skip travel when already inside housing or an FC Company Workshop.",
                 GatherBuddy.Config.VulcanReturnHomeBeforeCrafting,
                 v => GatherBuddy.Config.VulcanReturnHomeBeforeCrafting = v);
+            SharedSettingsRows.LifestreamCommand();
             SettingRows.Slider("Action delay", "Delay in milliseconds between crafting actions. 0 is instant, 1000 the most.",
                 GatherBuddy.Config.VulcanExecutionDelayMs, 0, 1000, v => GatherBuddy.Config.VulcanExecutionDelayMs = v);
-            SettingRows.Switch("Context menu entries",
+            SharedSettingsRows.ContextMenus();
+            SettingRows.Switch("Vulcan context menu entries",
                 "Show Vulcan entries (Open in Vulcan, Add to Crafting List, Add to Vendor Buy List, Search Market Board) in the in-game right-click menu.",
                 GatherBuddy.Config.VulcanContextMenuEntries, v => GatherBuddy.Config.VulcanContextMenuEntries = v);
             SettingRows.Switch("Show recipe browser item tooltips", "Show the game's item tooltip when hovering recipe results on the Recipes page.",
                 GatherBuddy.Config.ShowRecipeBrowserTooltips, v => GatherBuddy.Config.ShowRecipeBrowserTooltips = v);
             SettingRows.Hotkey("Hotkey to open recipes", "Opens Vulcan straight to the Recipes page.",
                 GatherBuddy.Config.VulcanRecipesTabHotkey, v => GatherBuddy.Config.VulcanRecipesTabHotkey = v);
+        }
+
+        using (M3Card.Begin("vulcan_settings_integrations", "Integrations and notifications", FontAwesomeIcon.Plug, M3.AccentFor(0)))
+        {
+            SharedSettingsRows.GcSupplyOverlay();
+            SharedSettingsRows.ChatChannels();
         }
 
         using (M3Card.Begin("vulcan_settings_repair", "Repair", FontAwesomeIcon.Wrench, M3.AccentFor(1)))

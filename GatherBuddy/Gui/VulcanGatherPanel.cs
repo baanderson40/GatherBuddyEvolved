@@ -277,6 +277,14 @@ public class VulcanGatherPanel
 
         var cfg = GatherBuddy.Config.AutoGatherConfig;
 
+        ImGui.TextDisabled("Shared Auto-Gather settings");
+        if (ImGui.SmallButton("Open all Auto-Gather settings##vgOpenSettings"))
+        {
+            GatherBuddy.VulcanWindow?.OpenAutoGatherSettings();
+        }
+
+        ImGui.Separator();
+
         if (AllaganTools.Enabled)
         {
             var session = CraftingGatherBridge.IsGatherOnlySessionActive;

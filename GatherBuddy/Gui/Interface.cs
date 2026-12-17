@@ -209,6 +209,15 @@ public partial class Interface : M3ShellWindow, IDisposable
         OpenAndRestore();
     }
 
+    internal static void SetContextMenusEnabled(bool enabled)
+    {
+        GatherBuddy.Config.AddIngameContextMenus = enabled;
+        if (enabled)
+            _plugin.ContextMenu.Enable();
+        else
+            _plugin.ContextMenu.Disable();
+    }
+
     public void OpenSettings()
         => Open(GatherBuddySettings.AutoGatherPageId);
 

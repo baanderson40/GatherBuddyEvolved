@@ -11,8 +11,6 @@ namespace GatherBuddy.RebornUI;
 
 internal sealed partial class GatherBuddySettings
 {
-    private const string ChatNote = "The message only goes to your own chat log, whatever the channel; nobody else sees it.";
-
     private static readonly string[] PreferredJobLabels = ["No Preference", "Miner", "Botanist"];
     private static readonly GatheringType[] PreferredJobs = [GatheringType.Multiple, GatheringType.Miner, GatheringType.Botanist];
 
@@ -43,11 +41,7 @@ internal sealed partial class GatherBuddySettings
                 Toggle("Skip nearby teleports",
                     "Skip teleporting if you are in the same map and already closer to the target than the selected aetheryte.",
                     () => Config.SkipTeleportIfClose, v => Config.SkipTeleportIfClose = v),
-                Toggle("Add in-game context menus", "Add a 'Gather' entry to in-game right-click menus for gatherable items.",
-                    () => Config.AddIngameContextMenus, SetContextMenus, "right-click"),
-                Toggle("Add Vulcan overlay to GC supply window",
-                    "Adds a button to the Grand Company supply window that creates a crafting list from its items.",
-                    () => Config.EnableGcSupplyOverlay, SetGcSupplyOverlay, "grand company supply provisioning")),
+                Custom("Enable in-game context menus right-click gather vulcan", SharedSettingsRows.ContextMenus)),
             new M3SettingsGroup("set_names", "Gear sets", FontAwesomeIcon.Tshirt, "Used by gear change. The name or the number of each gear set.",
                 Custom("Miner set name", () => SettingRows.Text("Miner set", "The name of your miner set, or its number.",
                     Config.MinerSetName, v => Config.MinerSetName = v, "Miner", 15)),
@@ -66,12 +60,7 @@ internal sealed partial class GatherBuddySettings
                 Custom("Eorzea hour change alarm sound", () => DrawAlarmSound("Eorzea hour change alarm",
                     "A sound played every time the Eorzea hour changes.", Config.HourAlarm, AlarmManager.SetHourAlarm))),
             new M3SettingsGroup("messages", "Chat messages", FontAwesomeIcon.CommentDots, null,
-                Custom("Chat type for messages channel", () => SettingRows.Combo("Chat type for messages",
-                    $"The chat type used for GatherBuddy's regular messages. {ChatNote}", Config.ChatTypeMessage, v => Config.ChatTypeMessage = v,
-                    search: true)),
-                Custom("Chat type for errors channel", () => SettingRows.Combo("Chat type for errors",
-                    $"The chat type used for GatherBuddy's error messages. {ChatNote}", Config.ChatTypeError, v => Config.ChatTypeError = v,
-                    search: true)),
+                Custom("Chat type for messages errors channel shared vulcan", SharedSettingsRows.ChatChannels),
                 Toggle("Print map location", "Write a map link to the approximate location of the chosen node to chat.",
                     () => Config.WriteCoordinates, v => Config.WriteCoordinates = v),
                 Toggle("Print node uptimes on gather", "Print the uptimes of nodes you /gather to chat, if they are not always up.",
@@ -116,24 +105,6 @@ internal sealed partial class GatherBuddySettings
         Config.Save();
     }
 
-    private static void SetGcSupplyOverlay(bool enabled)
-    {
-        Config.EnableGcSupplyOverlay = enabled;
-        GatherBuddy.GcSupplyOverlay?.SetEnabled(enabled);
-    }
-
-    private void SetContextMenus(bool enabled)
-    {
-        Config.AddIngameContextMenus = enabled;
-        if (enabled)
-        {
-            _plugin.ContextMenu.Enable();
-        }
-        else
-        {
-            _plugin.ContextMenu.Disable();
-        }
-    }
 
     private void SetAlarmsEnabled(bool enabled)
     {
