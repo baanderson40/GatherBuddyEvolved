@@ -522,7 +522,7 @@ public class AdaptiveShadowBoundaryTests
     public void SettingsExposeStatusAndStopWithoutSeparateArmingOrNativeReads()
     {
         using var assembly = new AssemblyView();
-        Assert.DoesNotContain("DrawAdaptiveSolverPage", assembly.Calls("VulcanWindow", "DrawSettingsPage"));
+        Assert.DoesNotContain("DrawAdaptiveSolverPage", assembly.Calls("VulcanWindow", "DrawCraftingSettingsPage"));
         var adaptivePage = assembly.Calls("VulcanWindow", "DrawAdaptiveSolverPage");
         Assert.Contains("Save", adaptivePage);
         Assert.Contains("ReloadSolvers", adaptivePage); // Target changes revoke preparing/live context.

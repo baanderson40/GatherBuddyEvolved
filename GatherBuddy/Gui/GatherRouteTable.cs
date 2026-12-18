@@ -792,12 +792,6 @@ public static class GatherRouteTable
         var rowHeight = editing ? M3Widgets.NumberFieldHeight : lineH;
         var pad = 12f * M3.Scale;
 
-        float playIconW;
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-        {
-            playIconW = ImGui.CalcTextSize(FontAwesomeIcon.Play.ToIconString()).X + 4f;
-        }
-
         var onColW = MathF.Max(iconColW, ImGui.CalcTextSize("On").X + pad);
         var materialW = ImGui.CalcTextSize("Material").X + pad;
         var haveW = MathF.Max(ImGui.CalcTextSize("Have").X + pad, ImGui.CalcTextSize("9999").X + pad);
@@ -816,7 +810,7 @@ public static class GatherRouteTable
             }
 
             var iconsW = iconCount > 0 ? 4f + iconCount * (lineH + 2f) : 0f;
-            var nameW = 4f + lineH + 6f + playIconW + ImGui.CalcTextSize(row.Name).X + iconsW + pad;
+            var nameW = 4f + lineH + 6f + ImGui.CalcTextSize(row.Name).X + iconsW + pad;
             if (nameW > materialW)
             {
                 materialW = nameW;
@@ -849,13 +843,13 @@ public static class GatherRouteTable
         var needW = MathF.Max(ImGui.CalcTextSize("Need").X + pad, ImGui.CalcTextSize("9999").X + pad);
         if (editing)
         {
-            needW = MathF.Max(MathF.Ceiling(ImGui.CalcTextSize("Need").X + pad), M3Widgets.NumberFieldWidth(true));
+            needW = MathF.Max(MathF.Ceiling(ImGui.CalcTextSize("Need").X + pad), CompactNumberField.WidthFor());
             if (maxNeeded > 0)
             {
-                needW = MathF.Max(needW, M3Widgets.NumberFieldWidth(maxNeeded.ToString(CultureInfo.InvariantCulture), true));
+                needW = MathF.Max(needW, CompactNumberField.WidthFor(maxNeeded.ToString(CultureInfo.InvariantCulture)));
             }
 
-            needW = MathF.Ceiling(Ui.ActiveNumberFieldWidth(ref _activeQuantityInputId, needW, true));
+            needW = MathF.Ceiling(Ui.ActiveCompactNumberFieldWidth(ref _activeQuantityInputId, needW));
         }
 
         const string colTableKey = "AutoGatherRoute";
@@ -872,6 +866,7 @@ public static class GatherRouteTable
                        | ImGuiTableFlags.RowBg
                        | ImGuiTableFlags.SizingFixedFit
                        | ImGuiTableFlags.PadOuterX
+                       | ImGuiTableFlags.Reorderable
                        | ImGuiTableFlags.ScrollX // fixed columns would otherwise be squeezed to the pane and clipped with no scrollbar
                        | ImGuiTableFlags.NoSavedSettings;
 
@@ -894,54 +889,66 @@ public static class GatherRouteTable
             return;
         }
 
+        var columnNames = new List<string>(colCount);
+        void Setup(string name, float width)
+        {
+            var flags = ImGuiTableColumnFlags.WidthFixed;
+            if (!GatherTableColumnOrder.IsMovable(name))
+                flags |= ImGuiTableColumnFlags.NoReorder;
+            ImGui.TableSetupColumn(name, flags, width);
+            columnNames.Add(name);
+        }
+
         if (reorder)
         {
-            ImGui.TableSetupColumn("##drag", ImGuiTableColumnFlags.WidthFixed, iconColW);
+            Setup("##drag", iconColW);
         }
 
         if (editing)
         {
-            ImGui.TableSetupColumn("##del", ImGuiTableColumnFlags.WidthFixed, iconColW);
+            Setup("##del", iconColW);
         }
 
         if (colOn)
         {
-            ImGui.TableSetupColumn("On", ImGuiTableColumnFlags.WidthFixed, onColW);
+            Setup("On", onColW);
         }
 
-        ImGui.TableSetupColumn("Material", ImGuiTableColumnFlags.WidthFixed, materialW);
+        Setup("Material", materialW);
         if (colHave)
         {
-            ImGui.TableSetupColumn("Have", ImGuiTableColumnFlags.WidthFixed, haveW);
+            Setup("Have", haveW);
         }
 
         if (colRet)
         {
-            ImGui.TableSetupColumn("Ret", ImGuiTableColumnFlags.WidthFixed, retW);
+            Setup("Ret", retW);
         }
 
         if (colNeed)
         {
-            ImGui.TableSetupColumn("Need", ImGuiTableColumnFlags.WidthFixed, needW);
+            Setup("Need", needW);
         }
 
         if (colPct)
         {
-            ImGui.TableSetupColumn("%", ImGuiTableColumnFlags.WidthFixed, barW);
+            Setup("%", barW);
         }
 
         if (colUptime)
         {
-            ImGui.TableSetupColumn("Uptime", ImGuiTableColumnFlags.WidthFixed, uptimeW);
+            Setup("Uptime", uptimeW);
         }
 
         if (colLoc)
         {
-            ImGui.TableSetupColumn("Location", ImGuiTableColumnFlags.WidthFixed, locW);
+            Setup("Location", locW);
         }
 
+        GatherTableColumnOrder.Apply(tableId, columnNames);
         var headerMinY = ImGui.GetCursorScreenPos().Y;
         ImGui.TableHeadersRow();
+        GatherTableColumnOrder.Detect(tableId, columnNames);
         var headerMaxY = MathF.Max(ImGui.GetCursorScreenPos().Y, headerMinY + ImGui.GetFrameHeight());
         TableColumnVisibility.CheckHeaderRightClick(tableMinX, tableMaxX, headerMinY, headerMaxY);
 
@@ -1008,30 +1015,6 @@ public static class GatherRouteTable
 
         var isActiveNow = _gatherActiveItemId.HasValue && row.ItemId == _gatherActiveItemId.Value;
 
-        Vector4 rowColor;
-        if (isActiveNow)
-        {
-            rowColor = new Vector4(0.30f, 0.80f, 0.35f, 0.45f);
-        }
-        else if (editing && !row.IsEnabled)
-        {
-            rowColor = new Vector4(0.20f, 0.20f, 0.20f, 0.20f);
-        }
-        else if (row.HasTarget)
-        {
-            rowColor = row.Satisfied
-                ? new Vector4(0.15f, 0.50f, 0.15f, 0.25f)
-                : new Vector4(0.50f, 0.15f, 0.15f, 0.25f);
-        }
-        else
-        {
-            var isUp = row.Uptime == TimeInterval.Always || row.Uptime.InRange(GatherBuddy.Time.ServerTime);
-            rowColor = isUp
-                ? new Vector4(0.15f, 0.35f, 0.50f, 0.20f)
-                : new Vector4(0.35f, 0.35f, 0.15f, 0.15f);
-        }
-        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.ColorConvertFloat4ToU32(rowColor));
-
         if (reorder)
         {
             ImGui.TableNextColumn();
@@ -1080,24 +1063,12 @@ public static class GatherRouteTable
 
         ImGui.SameLine(0, 6);
         var scheme = M3.Scheme;
-        var nameColor = isActiveNow || (row.HasTarget && row.Satisfied) ? scheme.Success : scheme.OnSurface;
-        if (isActiveNow)
-        {
-            using (ImRaii.PushFont(UiBuilder.IconFont))
-            {
-                ImGui.TextColored(M3.TextColor(nameColor), FontAwesomeIcon.Play.ToIconString());
-            }
-
-            ImGui.SameLine(0, 4);
-        }
         var displayName = row.Name;
-        var nameColorU32 = isActiveNow
-            ? ImGui.ColorConvertFloat4ToU32(nameColor)
-            : editing && !row.IsEnabled
-                ? ImGui.GetColorU32(ImGuiCol.TextDisabled)
-                : (row.HasTarget && row.Satisfied) || row.GatherableRef == null
-                    ? ImGui.ColorConvertFloat4ToU32(nameColor)
-                    : ItemNameColor(row.Uptime);
+        var nameColorU32 = editing && !row.IsEnabled && !isActiveNow
+            ? ImGui.GetColorU32(ImGuiCol.TextDisabled)
+            : row.GatherableRef == null
+                ? M3.U32(scheme.OnSurface)
+                : MaterialUI.GatherItemNameColor(row.Uptime, isActiveNow, row.HasTarget && row.Satisfied);
         ImGui.PushStyleColor(ImGuiCol.Text, nameColorU32);
         if (ImGui.Selectable($"{displayName}##route_name_{row.ItemId}_{row.Kind}", false, ImGuiSelectableFlags.AllowItemOverlap))
         {
@@ -1157,7 +1128,10 @@ public static class GatherRouteTable
 
             if (row.Retainer > 0)
             {
-                CenterNum(row.Retainer, scheme.Warning);
+                var countsRetainers = _gatherEditCallbacks?.List is not { } retainerList
+                    || (AutoGather.Extensions.GatherableExtensions.CanReadRetainerInventory
+                     && retainerList.UsesRetainerInventory && !retainerList.IgnoreRetainerInventory);
+                CenterNum(row.Retainer, countsRetainers ? scheme.Warning : M3.Alpha(scheme.OnSurface, M3.DisabledContent));
             }
             else
             {
@@ -1172,7 +1146,7 @@ public static class GatherRouteTable
             {
                 var qty = row.Needed;
                 var prevActiveId = ImGuiP.GetActiveID();
-                if (M3Widgets.NumberField("##quantity", ref qty, needW, 1, 1, int.MaxValue))
+                if (CompactNumberField.Draw("##quantity", ref qty, needW, 1, 1, int.MaxValue))
                 {
                     _gatherEditCallbacks?.OnChangeQuantity(row.GatherableRef, (uint)Math.Max(1, qty));
                 }
@@ -1225,7 +1199,7 @@ public static class GatherRouteTable
                 Ui.CenterInRow(rowHeight, lineH);
             }
 
-            DrawInfoCell(row);
+            DrawInfoCell(row, nameColorU32);
         }
 
         if (vis.Location)
@@ -1300,7 +1274,7 @@ public static class GatherRouteTable
     {
         var ratio = row.Needed > 0 ? (float)row.Effective / row.Needed : 1f;
         var progress = Math.Clamp(ratio, 0f, 1f);
-        RebornMaterial.M3Table.Progress(progress, $"{progress * 100f:F0}%",
+        PillProgress.Draw(progress, $"{progress * 100f:F0}%",
             row.Satisfied ? RebornMaterial.M3.Scheme.Success : RebornMaterial.M3.Scheme.Error, lineH);
     }
 
@@ -1331,7 +1305,7 @@ public static class GatherRouteTable
         ImGui.PopStyleColor();
     }
 
-    private static void DrawInfoCell(RouteRow row)
+    private static void DrawInfoCell(RouteRow row, uint color)
     {
         var uptime = row.Uptime;
         if (uptime == TimeInterval.Invalid || uptime == TimeInterval.Never)
@@ -1344,14 +1318,14 @@ public static class GatherRouteTable
         if (uptime == TimeInterval.Always)
         {
             CenterCursorForText("Always");
-            DrawTimerText("Always", MaterialUI.UptimeColor(true, false));
+            DrawTimerText("Always", color);
             return;
         }
 
         var now = GatherBuddy.Time.ServerTime;
         var active = uptime.ToTimeString(now, shortString: true, out var timeString);
         CenterCursorForText(timeString);
-        DrawTimerText(timeString, MaterialUI.UptimeColor(active, HasPredatorTimerIssue(row.GatherableRef)));
+        DrawTimerText(timeString, color);
         if (ImGui.IsItemHovered())
         {
             var startEt = uptime.Start.ConvertToEorzea();
@@ -1359,7 +1333,9 @@ public static class GatherRouteTable
             var startStr = $"{startEt.CurrentEorzeaHour():D2}:{startEt.CurrentEorzeaMinute():D2} ET";
             var endStr = $"{endEt.CurrentEorzeaHour():D2}:{endEt.CurrentEorzeaMinute():D2} ET";
             var dur = uptime.DurationString(shortString: false);
-            ImGui.SetTooltip($"{startStr} – {endStr}\n{dur}");
+            ImGui.SetTooltip(HasPredatorTimerIssue(row.GatherableRef)
+                ? $"{startStr} – {endStr}\n{dur}\nDepends on a predator timer."
+                : $"{startStr} – {endStr}\n{dur}");
         }
     }
 

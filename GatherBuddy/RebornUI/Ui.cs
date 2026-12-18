@@ -252,6 +252,22 @@ internal static class Ui
         return null;
     }
 
+    public static float ActiveCompactNumberFieldWidth(ref uint activeId, float currentWidth)
+    {
+        var activeText = GetActiveInputText(activeId);
+        if (activeText != null)
+        {
+            return MathF.Max(currentWidth, CompactNumberField.WidthFor(activeText));
+        }
+
+        if (activeId != 0)
+        {
+            activeId = 0;
+        }
+
+        return currentWidth;
+    }
+
     public static float ActiveNumberFieldWidth(ref uint activeId, float currentWidth, bool steppers, string? unit = null)
     {
         var activeText = GetActiveInputText(activeId);

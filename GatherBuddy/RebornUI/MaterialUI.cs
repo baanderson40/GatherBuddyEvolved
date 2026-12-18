@@ -2,6 +2,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Plugin;
 using GatherBuddy.Config;
+using GatherBuddy.Time;
 using RebornMaterial;
 using System;
 using System.Numerics;
@@ -55,6 +56,24 @@ internal static class MaterialUI
     {
         var configured = color.Value();
         return configured == color.Data().DefaultColor ? M3.U32(themeColor) : configured;
+    }
+
+    private static readonly Vector4 NodeOpenAmber = M3ColorMath.FromRgb(0xF5A623);
+    private static readonly Vector4 NodeUpcomingMustard = M3ColorMath.FromRgb(0xB49A54);
+
+    /// <summary>Item-name color shared by the Auto-Gather page and window: blue gathering, green done, amber open, mustard upcoming.</summary>
+    public static uint GatherItemNameColor(TimeInterval time, bool gathering, bool complete)
+    {
+        var scheme = M3.Scheme;
+        if (gathering)
+            return M3.U32(scheme.Info);
+        if (complete)
+            return M3.U32(scheme.Success);
+        if (time == TimeInterval.Always)
+            return TextColor(ColorId.GatherWindowText, scheme.OnSurface);
+        return time.Start > GatherBuddy.Time.ServerTime
+            ? TextColor(ColorId.GatherWindowUpcoming, NodeUpcomingMustard)
+            : TextColor(ColorId.GatherWindowAvailable, NodeOpenAmber);
     }
 
     public static uint UptimeColor(bool active, bool dependsOnPredator)

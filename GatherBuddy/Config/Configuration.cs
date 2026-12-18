@@ -75,6 +75,8 @@ public partial class Configuration : IPluginConfiguration
     /// <summary>Saved list/detail split of resizable pages, as a fraction of the available width.</summary>
     public Dictionary<string, float> PaneSplitRatios { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, HashSet<string>> HiddenSidebarPages { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Saved left-to-right order of the movable Gather table columns.</summary>
+    public List<string> GatherTableColumnOrder { get; set; } = [];
     public Dictionary<string, HashSet<string>> HiddenTableColumns { get; set; } = new(StringComparer.Ordinal);
 
     // Collectable Config

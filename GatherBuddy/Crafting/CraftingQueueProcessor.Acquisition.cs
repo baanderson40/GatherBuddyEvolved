@@ -92,7 +92,7 @@ public partial class CraftingQueueProcessor
             GatherBuddy.Log.Information($"[Vulcan Acquisition][{_acquisition.SessionId}][P4][State] {_currentState}: {AcquisitionStatus}");
             StateChanged?.Invoke(_currentState);
         }
-        else if (IsAcquiringMarketboard && !string.IsNullOrEmpty(AcquisitionStatus) && AcquisitionStatus != previousStatus)
+        else if ((IsAcquiringMarketboard || _currentState == QueueState.HuntingMaterials) && !string.IsNullOrEmpty(AcquisitionStatus) && AcquisitionStatus != previousStatus)
         {
             GatherBuddy.Log.Debug($"[Vulcan Acquisition][{_acquisition.SessionId}][P4][Status] {_currentState}: {AcquisitionStatus}");
         }

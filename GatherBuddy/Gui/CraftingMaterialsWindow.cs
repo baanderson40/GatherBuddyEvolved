@@ -9,6 +9,7 @@ using GatherBuddy.Plugin;
 using GatherBuddy.Vulcan.Vendors;
 using Lumina.Excel;
 using Lumina.Excel.Sheets;
+using GatherBuddy.RebornUI;
 using RebornMaterial;
 using System;
 using System.Collections.Generic;
@@ -1276,7 +1277,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var ratio = entry.Needed > 0 ? (float)entry.EffectiveAvailable / entry.Needed : 1f;
         var progress = Math.Clamp(ratio, 0f, 1f);
         var text = $"{(_matsOvercapPercent ? ratio : progress) * 100f:F0}%";
-        M3Table.Progress(progress, text, satisfied ? M3.Scheme.Success : M3.Scheme.Error, height);
+        PillProgress.Draw(progress, text, satisfied ? M3.Scheme.Success : M3.Scheme.Error, height);
     }
 
     private static bool DrawItemContextMenu(MaterialEntry entry,

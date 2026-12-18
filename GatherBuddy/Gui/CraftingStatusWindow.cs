@@ -187,11 +187,20 @@ public class CraftingStatusWindow : M3PanelWindow
 
         var width = 300f * M3.Scale;
         var (_, stateTone, stateIcon) = DescribeState(currentState, paused);
+        var huntTooltip = currentState == CraftingQueueProcessor.QueueState.HuntingMaterials
+            ? _queueProcessor.AcquisitionStatus : null;
+        if (huntTooltip != null)
+        {
+            if (!paused)
+                stateIcon = FontAwesomeIcon.Crosshairs;
+            header = FitHuntHeader(header, stateIcon, width);
+        }
+
         M3Widgets.Pill("##craft_state", header, stateTone, stateIcon);
+        if (huntTooltip != null && ImGui.IsItemHovered() && !string.IsNullOrWhiteSpace(huntTooltip))
+            M3Tooltip.Hovered(huntTooltip);
         if (handoff != null && ImGui.IsItemHovered())
             M3Tooltip.Hovered(handoff.Status);
-        if (currentState == CraftingQueueProcessor.QueueState.HuntingMaterials)
-            M3Text.Draw(_queueProcessor.AcquisitionStatus, M3TextStyle.Muted, true);
 
         var progress = _queueProcessor.Progress;
         using (M3Card.Begin("##craftProgress", "Craft progress", FontAwesomeIcon.Tasks, M3.AccentFor(0)))
@@ -308,6 +317,19 @@ public class CraftingStatusWindow : M3PanelWindow
         }
     }
 
+    /// <summary>Shortens the item name, never the count, so the pill stays within <paramref name="maxWidth"/>.</summary>
+    private static string FitHuntHeader(string header, FontAwesomeIcon icon, float maxWidth)
+    {
+        var split = header.LastIndexOf(" · ", StringComparison.Ordinal);
+        if (split < 0 || M3Widgets.PillSize(header, icon).X <= maxWidth)
+            return header;
+
+        var name = header[..split];
+        var count = header[split..];
+        var room = maxWidth - M3Widgets.PillSize(count, icon).X;
+        return room > 0f ? M3Navigation.Truncate(name, room) + count : header;
+    }
+
     private static string GetStatusHeader(CraftingQueueProcessor processor, CraftingQueueProcessor.QueueState state,
         bool paused, AutoRetainerCoordinator? handoff)
         => GetStatusHeader(processor, state, paused, handoff, out _);
@@ -325,6 +347,9 @@ public class CraftingStatusWindow : M3PanelWindow
             && ReferenceEquals(processor, CraftingGatherBridge.AutoRetainerQueue)
             && GatherBuddy.AutoGather.CurrentRequestedTarget is { } target
                 ? target.Name[GatherBuddy.Language] : null;
+
+        if (state == CraftingQueueProcessor.QueueState.HuntingMaterials && !paused && GatherBuddy.MobHunt.Progress is { } hunt)
+            return $"{hunt.Name} · {hunt.Acquired}/{hunt.Needed}";
 
         return CraftingStatusPresentation.GetHeader(state, paused, handoff?.State, recipeName,
             processor.ActivePurchaseItemName, gatherItemName);

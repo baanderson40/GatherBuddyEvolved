@@ -117,6 +117,11 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 || node.GatheringType.ToGroup() is not (GatheringType.Miner or GatheringType.Botanist))
                 return false;
             var window = node.Times.NextUptime(now);
+            // Auto-Gather already tried this open window (gathered or found it empty), so only later windows can help.
+            if (window.Start <= now && window.End > now
+                && GatherBuddy.AutoGather?.DebugVisitedTimedLocations.TryGetValue(node, out var visited) == true
+                && visited.Start <= now && visited.End > now)
+                window = node.Times.NextUptime(window.End);
             if (window == TimeInterval.Always || window == TimeInterval.Invalid || window == TimeInterval.Never
                 || window.End <= now)
                 return false;

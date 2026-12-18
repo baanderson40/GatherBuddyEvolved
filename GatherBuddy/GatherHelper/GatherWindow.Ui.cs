@@ -88,9 +88,9 @@ public class GatherWindow : Window
             ? countdown[..^minuteSuffix.Length] : countdown;
     }
 
-    private static void DrawTime(ILocation? loc, TimeInterval time, string countdown, bool active, bool uptimeDependency)
+    private static void DrawTime(ILocation? loc, TimeInterval time, string countdown, uint nameColor)
     {
-        using var color = ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(MaterialUI.UptimeColor(active, uptimeDependency)));
+        using var color = ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(nameColor));
         ImGui.TextUnformatted(countdown);
         color.Pop();
 
@@ -250,15 +250,10 @@ public class GatherWindow : Window
 
             ImGui.SameLine(0f, M3.Space1);
             var scheme = M3.Scheme;
-            var (colorId, themeColor) = isQuantitySatisfied
-                ? (ColorId.DisabledText, scheme.OnSurfaceVariant)
-                : time == TimeInterval.Always
-                    ? (ColorId.GatherWindowText, scheme.OnSurface)
-                    : time.Start > now
-                        ? (ColorId.GatherWindowUpcoming, scheme.Info)
-                        : (ColorId.GatherWindowAvailable, scheme.Success);
+            var gathering = GatherBuddy.AutoGather?.Enabled == true && GatherBuddy.AutoGather.CurrentGatherItem?.ItemId == item.ItemId;
 
-            using var color = ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(MaterialUI.TextColor(colorId, themeColor)));
+            var nameColor = MaterialUI.GatherItemNameColor(time, gathering, isQuantitySatisfied);
+            using var color = ImRaii.PushColor(ImGuiCol.Text, Ui.TextColor(nameColor));
             var name = item.Name[GatherBuddy.Language];
             var nameWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X - (countdown == null ? 0f : timerWidth + M3.Space2));
             var label = M3Navigation.Truncate(name, nameWidth);
@@ -364,7 +359,7 @@ public class GatherWindow : Window
             {
                 ImGui.SameLine();
                 ImGui.SetCursorPosX(timerX);
-                DrawTime(loc, time, countdown, time.Start <= now, HasPredatorTimerIssue(item));
+                DrawTime(loc, time, countdown, nameColor);
             }
         }
 

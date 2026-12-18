@@ -420,7 +420,7 @@ public class VulcanGatherPanel
     }
 
     public void DrawDetailedItemTable(AutoGatherList list, IReadOnlyList<int> visibleItemIndices, string filterText, bool isFiltering = false,
-        IReadOnlyList<IGatherable>? changeItemCandidates = null)
+        IReadOnlyList<IGatherable>? changeItemCandidates = null, float minWidth = 0f)
     {
         var showRetainer = AllaganTools.Enabled;
         var usesRetainer = AutoGather.Extensions.GatherableExtensions.CanReadRetainerInventory
@@ -480,7 +480,7 @@ public class VulcanGatherPanel
             ? GatherBuddy.AutoGather.CurrentGatherItem?.ItemId
             : null;
 
-        var width = ImGui.GetContentRegionAvail().X;
+        var width = MathF.Max(ImGui.GetContentRegionAvail().X, minWidth);
         var height = MathF.Max(220f * M3.Scale, ImGui.GetContentRegionAvail().Y);
         var s = M3.Scheme;
         var accent = s.Success;

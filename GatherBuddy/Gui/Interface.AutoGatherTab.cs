@@ -516,9 +516,11 @@ public partial class Interface
             GatherBuddy.VulcanGatherPanel?.InvalidateCache();
         }
 
+        // The toolbar scrolls with the pane, so make the table card as wide as the toolbar plus a right margin.
+        var toolbarRight = ImGui.GetItemRectMax().X + M3.Space2;
         ImGui.Dummy(new Vector2(0, M3.Space1));
         GatherBuddy.VulcanGatherPanel?.DrawDetailedItemTable(list, visibleItemIndices, _autoGatherListsCache.ItemFilter, filteringItems,
-            _autoGatherListsCache.FilteredGatherables);
+            _autoGatherListsCache.FilteredGatherables, toolbarRight - ImGui.GetCursorScreenPos().X);
     }
 
     private bool DrawFilteredGatherableCombo(string id, ref int index, string emptyText, float width)

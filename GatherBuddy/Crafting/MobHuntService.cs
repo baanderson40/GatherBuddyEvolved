@@ -27,6 +27,12 @@ internal sealed class MobHuntService : IDisposable
     public Guid? Owner => _run == null ? null : _owner;
     public bool Active => _run != null;
     public string Status { get; private set; } = "";
+
+    /// <summary>Item name and how many of the needed drops the active hunt has collected, for compact displays.</summary>
+    public (string Name, int Acquired, int Needed)? Progress
+        => _run is { Accepted: true, StopWanted: false } && _have >= 0
+            ? (_name, Math.Max(0, _have - _baseline), _target - _baseline)
+            : null;
     public static bool Available => Dalamud.PluginInterface.GetIpcSubscriber<uint, int, bool>(Prefix + "Hunt").HasFunction
         && Dalamud.PluginInterface.GetIpcSubscriber<bool>(Prefix + "Stop").HasFunction
         && Dalamud.PluginInterface.GetIpcSubscriber<string>(Prefix + "HuntStatus").HasFunction;
