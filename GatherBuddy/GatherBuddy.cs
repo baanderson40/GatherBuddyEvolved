@@ -112,6 +112,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
     internal readonly ContextMenu ContextMenu;
     internal readonly FishRecorder FishRecorder;
     internal VulcanWindow? _vulcanWindow;
+    private Plugin.GlobalHotkeys? _hotkeys;
     internal Gui.CraftingStatusWindow? _craftingStatusWindow;
     internal Gui.CraftingLogMaterialsPane? _craftingLogMaterialsPane;
     private bool _isDisposed;
@@ -224,6 +225,14 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
             TeamCraftImportWindow = Gui.VulcanWindow.CreateTeamCraftImportWindow();
             VendorTeamCraftImportWindow = Gui.VendorBuyListWindow.CreateTeamCraftImportWindow();
             NativeItemTooltipBridge = new Gui.NativeItemTooltipBridge();
+            _hotkeys = new Plugin.GlobalHotkeys();
+            _hotkeys.Add(() => Config.MainInterfaceHotkey, Interface.Toggle);
+            _hotkeys.Add(() => Config.VulcanRecipesTabHotkey, () => _vulcanWindow?.Toggle());
+            _hotkeys.Add(() => Config.GatherWindowHotkey, () =>
+            {
+                Config.ShowGatherWindow = !Config.ShowGatherWindow;
+                Config.Save();
+            });
             WindowSystem.AddWindow(Interface);
             WindowSystem.AddWindow(new GatherWindow(this));
             WindowSystem.AddWindow(new FishTimerWindow(FishRecorder));
@@ -462,6 +471,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
     private void DisposeCore()
     {
         _isDisposed = true;
+        _hotkeys?.Dispose();
         MobHunt.Dispose();
         RetainerBellNavigator.StopAll();
         AutoRetainerIntegration?.Dispose();

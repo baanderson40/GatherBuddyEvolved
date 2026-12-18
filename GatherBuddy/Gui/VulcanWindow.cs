@@ -61,7 +61,6 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     private bool _openCreateListPopup = false;
     private bool _openCreateFolderPopup = false;
 
-    private DateTime _recipesTabHotkeyAvailableAt = DateTime.MinValue;
 
     // TeamCraft import state
     private string _teamCraftListName = string.Empty;
@@ -365,15 +364,17 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         }
     }
 
-    public override void PreOpenCheck()
+    /// <summary>Opens Vulcan on the page it was last showing, restores it when minimized, and closes it when it is open.</summary>
+    public new void Toggle()
     {
-        if (_recipesTabHotkeyAvailableAt > DateTime.UtcNow || !Functions.CheckKeyState(GatherBuddy.Config.VulcanRecipesTabHotkey, false))
+        if (IsOpen && IsMinimized)
         {
+            Restore();
+            BringToFront();
             return;
         }
 
-        _recipesTabHotkeyAvailableAt = DateTime.UtcNow.AddMilliseconds(500);
-        OpenToRecipes();
+        IsOpen = !IsOpen;
     }
 
     private long _nextArtisanChipRefreshTick;

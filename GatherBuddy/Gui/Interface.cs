@@ -41,7 +41,6 @@ public partial class Interface : M3ShellWindow, IDisposable
     ];
 
     private static GatherBuddy _plugin = null!;
-    private TimeStamp _earliestKeyboardToggle = TimeStamp.Epoch;
     private readonly GatherBuddySettings _settings;
     private readonly SidebarCustomizer _sidebar = new("main");
 
@@ -235,17 +234,6 @@ public partial class Interface : M3ShellWindow, IDisposable
 
     public void OpenSettings()
         => Open(GatherBuddySettings.AutoGatherPageId);
-
-    public override void PreOpenCheck()
-    {
-        if (_earliestKeyboardToggle > GatherBuddy.Time.ServerTime || !Functions.CheckKeyState(GatherBuddy.Config.MainInterfaceHotkey, false))
-        {
-            return;
-        }
-
-        _earliestKeyboardToggle = GatherBuddy.Time.ServerTime.AddMilliseconds(500);
-        Toggle();
-    }
 
     #region Search
 

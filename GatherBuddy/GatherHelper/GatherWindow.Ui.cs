@@ -58,7 +58,6 @@ public class GatherWindow : Window
     private int _deleteItemIdx = -1;
     private bool _deleteAutoGather;
     private AutoGatherList? _deleteListObj = null;
-    private TimeStamp _earliestKeyboardToggle = TimeStamp.Epoch;
     private Vector2 _lastSize = Vector2.Zero;
     private Vector2? _newPosition;
     private bool _lastDrawCollapsed;
@@ -412,18 +411,6 @@ public class GatherWindow : Window
         _deleteItemIdx = -1;
     }
 
-    private void CheckHotkeys()
-    {
-        if (_earliestKeyboardToggle > GatherBuddy.Time.ServerTime || !Functions.CheckKeyState(GatherBuddy.Config.GatherWindowHotkey, false))
-        {
-            return;
-        }
-
-        _earliestKeyboardToggle = GatherBuddy.Time.ServerTime.AddMilliseconds(500);
-        GatherBuddy.Config.ShowGatherWindow = !GatherBuddy.Config.ShowGatherWindow;
-        GatherBuddy.Config.Save();
-    }
-
     private static bool CheckHoldKey()
     {
         if (!GatherBuddy.Config.OnlyShowGatherWindowHoldingKey || GatherBuddy.Config.GatherWindowHoldKey == VirtualKey.NO_KEY)
@@ -469,7 +456,6 @@ public class GatherWindow : Window
 
     public override void PreOpenCheck()
     {
-        CheckHotkeys();
         IsOpen = GatherBuddy.Config.ShowGatherWindow;
     }
 

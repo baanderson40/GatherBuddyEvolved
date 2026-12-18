@@ -32,7 +32,7 @@ public partial class VulcanWindow
                 GatherBuddy.Config.VulcanExecutionDelayMs, 0, 1000, v => GatherBuddy.Config.VulcanExecutionDelayMs = v);
             SettingRows.Switch("Show recipe browser item tooltips", "Show the game's item tooltip when hovering recipe results on the Recipes page.",
                 GatherBuddy.Config.ShowRecipeBrowserTooltips, v => GatherBuddy.Config.ShowRecipeBrowserTooltips = v);
-            SettingRows.Hotkey("Hotkey to open recipes", "Opens Vulcan straight to the Recipes page.",
+            SettingRows.Hotkey("Hotkey to toggle Vulcan", "Opens Vulcan on the page you last used, restores it when minimized, and closes it when it is open.",
                 GatherBuddy.Config.VulcanRecipesTabHotkey, v => GatherBuddy.Config.VulcanRecipesTabHotkey = v);
         }
 
