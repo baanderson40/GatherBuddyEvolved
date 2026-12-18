@@ -353,7 +353,11 @@ public class CraftingListEditor
         ProcessPendingInventoryChanges();
         RefreshRaphaelAssessmentCaches();
         var avail = ImGui.GetContentRegionAvail();
-        var leftPaneWidth = MathF.Floor(avail.X * 0.4f);
+        const string splitKey = "vulcan_list_editor";
+        var defaultWidth = MathF.Floor(avail.X * 0.4f);
+        var minLeft = VulcanUiScaling.Scaled(260f);
+        var minRight = VulcanUiScaling.Scaled(320f);
+        var leftPaneWidth = MathF.Floor(PaneSplitter.LeftWidth(splitKey, avail.X, defaultWidth, minLeft, minRight));
 
         using (var left = M3Panel.Begin("LeftPane", new Vector2(leftPaneWidth, avail.Y), false, VulcanUiStyle.PanelBackground))
         {
@@ -363,7 +367,9 @@ public class CraftingListEditor
             }
         }
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 0f);
+        PaneSplitter.Draw(splitKey, "##editorSplitter", avail.X, avail.Y, defaultWidth, minLeft, minRight);
+        ImGui.SameLine(0f, 0f);
         using var right = ImRaii.Child("RightPane", new Vector2(0f, avail.Y), false);
         if (right)
         {
