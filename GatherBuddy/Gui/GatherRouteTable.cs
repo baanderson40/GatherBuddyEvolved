@@ -872,6 +872,7 @@ public static class GatherRouteTable
                        | ImGuiTableFlags.RowBg
                        | ImGuiTableFlags.SizingFixedFit
                        | ImGuiTableFlags.PadOuterX
+                       | ImGuiTableFlags.ScrollX // fixed columns would otherwise be squeezed to the pane and clipped with no scrollbar
                        | ImGuiTableFlags.NoSavedSettings;
 
         var colCount = 1

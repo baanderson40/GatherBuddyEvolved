@@ -59,6 +59,7 @@ public partial class Configuration : IPluginConfiguration
     public bool UseUnixTimeFishRecords { get; set; } = true;
     public bool PrintClipboardMessages { get; set; } = true;
     public bool HideClippy { get; set; } = false;
+    public bool ShowHeaderTimeWeather { get; set; } = true;
     public bool ShowStatusLine { get; set; } = true;
     public ushort UpcomingUptimesCount { get; set; } = 10;
     public ModifiableHotkey MainInterfaceHotkey { get; set; } = new();
@@ -71,6 +72,8 @@ public partial class Configuration : IPluginConfiguration
     /// <summary>Per-window pin, clickthrough, always-on-top, opacity and blur, keyed by window id.</summary>
     public Dictionary<string, SavedWindowSettings> SavedWindows { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Sidebar pages the user chose to hide, per window.</summary>
+    /// <summary>Saved list/detail split of resizable pages, as a fraction of the available width.</summary>
+    public Dictionary<string, float> PaneSplitRatios { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, HashSet<string>> HiddenSidebarPages { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, HashSet<string>> HiddenTableColumns { get; set; } = new(StringComparer.Ordinal);
 

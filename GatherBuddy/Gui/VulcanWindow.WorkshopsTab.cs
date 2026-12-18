@@ -44,9 +44,18 @@ public partial class VulcanWindow
         EnsureWorkshopSelection(projects);
 
         var avail = ImGui.GetContentRegionAvail();
-        var leftWidth = VulcanUiScaling.Scaled(240f);
-        var remainingWidth = Math.Max(0f, avail.X - leftWidth - M3.Space2 * 2f);
-        var middleWidth = remainingWidth * 0.38f;
+        const string projectsKey = "vulcan_workshops_projects";
+        var projectsDefault = VulcanUiScaling.Scaled(240f);
+        var projectsMin = VulcanUiScaling.Scaled(160f);
+        var projectsRightMin = VulcanUiScaling.Scaled(520f);
+        var leftWidth = PaneSplitter.LeftWidth(projectsKey, avail.X, projectsDefault, projectsMin, projectsRightMin);
+        var remainingWidth = Math.Max(0f, avail.X - leftWidth - PaneSplitter.Width * 2f);
+        const string splitKey = "vulcan_workshops";
+        var restWidth = Math.Max(1f, avail.X - leftWidth - PaneSplitter.Width);
+        var defaultWidth = remainingWidth * 0.38f;
+        var minLeft = VulcanUiScaling.Scaled(180f);
+        var minRight = VulcanUiScaling.Scaled(300f);
+        var middleWidth = PaneSplitter.LeftWidth(splitKey, restWidth, defaultWidth, minLeft, minRight);
 
         using (var panel = M3Panel.Begin("##WorkshopProjectsPanel", new Vector2(leftWidth, avail.Y), false, VulcanUiStyle.PanelBackground))
         {
@@ -56,7 +65,9 @@ public partial class VulcanWindow
             }
         }
 
-        ImGui.SameLine(0, M3.Space2);
+        ImGui.SameLine(0f, 0f);
+        PaneSplitter.Draw(projectsKey, "##workshopProjectsSplitter", avail.X, avail.Y, projectsDefault, projectsMin, projectsRightMin);
+        ImGui.SameLine(0f, 0f);
         using (var panel = M3Panel.Begin("##WorkshopScopesPanel", new Vector2(middleWidth, avail.Y), true, VulcanUiStyle.PanelBackground))
         {
             if (panel)
@@ -65,7 +76,9 @@ public partial class VulcanWindow
             }
         }
 
-        ImGui.SameLine(0, M3.Space2);
+        ImGui.SameLine(0f, 0f);
+        PaneSplitter.Draw(splitKey, "##workshopSplitter", restWidth, avail.Y, defaultWidth, minLeft, minRight);
+        ImGui.SameLine(0f, 0f);
         using (var panel = M3Panel.Begin("##WorkshopDetailsPanel", new Vector2(0, avail.Y), false))
         {
             if (panel)

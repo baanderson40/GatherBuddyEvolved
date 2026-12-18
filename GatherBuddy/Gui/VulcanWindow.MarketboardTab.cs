@@ -101,13 +101,19 @@ public partial class VulcanWindow
 
         ImGui.Separator();
         var available = ImGui.GetContentRegionAvail();
-        var listSize = new Vector2(Math.Min(VulcanUiScaling.Scaled(270f), Math.Max(1f, available.X * 0.4f)), Math.Max(1f, available.Y));
+        const string splitKey = "vulcan_marketboard";
+        var defaultWidth = Math.Min(VulcanUiScaling.Scaled(270f), Math.Max(1f, available.X * 0.4f));
+        var minLeft = VulcanUiScaling.Scaled(180f);
+        var minRight = VulcanUiScaling.Scaled(300f);
+        var listSize = new Vector2(PaneSplitter.LeftWidth(splitKey, available.X, defaultWidth, minLeft, minRight), Math.Max(1f, available.Y));
         using var panels = VulcanUiStyle.PushTheme();
         using (var list = ImRaii.Child("##marketItems", listSize, true))
         {
             if (list) DrawMarketboardItems(service);
         }
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 0f);
+        PaneSplitter.Draw(splitKey, "##marketSplitter", available.X, listSize.Y, defaultWidth, minLeft, minRight);
+        ImGui.SameLine(0f, 0f);
         using (var detail = ImRaii.Child("##marketDetail", new Vector2(0, 0), true, ImGuiWindowFlags.HorizontalScrollbar))
         {
             if (detail) DrawMarketboardDetail(service, scope, (MarketQuality)quality);

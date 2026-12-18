@@ -101,7 +101,11 @@ public partial class VulcanWindow
         }
 
         var avail = ImGui.GetContentRegionAvail();
-        var leftWidth = VulcanUiScaling.Scaled(300f);
+        const string splitKey = "vulcan_solutions";
+        var defaultWidth = VulcanUiScaling.Scaled(300f);
+        var minLeft = VulcanUiScaling.Scaled(200f);
+        var minRight = VulcanUiScaling.Scaled(300f);
+        var leftWidth = PaneSplitter.LeftWidth(splitKey, avail.X, defaultWidth, minLeft, minRight);
         using (var left = M3Panel.Begin("##solLeftPanel", new Vector2(leftWidth, avail.Y), fill: VulcanUiStyle.PanelBackground))
         {
             if (left)
@@ -111,7 +115,9 @@ public partial class VulcanWindow
             }
         }
 
-        ImGui.SameLine(0, M3.Space2);
+        ImGui.SameLine(0f, 0f);
+        PaneSplitter.Draw(splitKey, "##solSplitter", avail.X, avail.Y, defaultWidth, minLeft, minRight);
+        ImGui.SameLine(0f, 0f);
         using var right = M3Panel.Begin("##solRightPanel", new Vector2(0f, avail.Y));
         if (right)
         {

@@ -2,6 +2,7 @@
 using Dalamud.Interface.Utility;
 using Lumina.Excel.Sheets;
 using RebornMaterial;
+using GatherBuddy.RebornUI;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
@@ -458,7 +459,12 @@ public partial class VulcanWindow
             UpdateFilteredList();
 
             var avail = ImGui.GetContentRegionAvail();
-            using (var panel = M3Panel.Begin("##FilterPanel", new Vector2(VulcanUiScaling.Scaled(230f), avail.Y), true, VulcanUiStyle.PanelBackground))
+            const string filterKey = "vulcan_recipes_filters";
+            var filterDefault = VulcanUiScaling.Scaled(230f);
+            var filterMin = VulcanUiScaling.Scaled(180f);
+            var filterRightMin = VulcanUiScaling.Scaled(520f);
+            var filterWidth = PaneSplitter.LeftWidth(filterKey, avail.X, filterDefault, filterMin, filterRightMin);
+            using (var panel = M3Panel.Begin("##FilterPanel", new Vector2(filterWidth, avail.Y), true, VulcanUiStyle.PanelBackground))
             {
                 if (panel)
                 {
@@ -466,8 +472,16 @@ public partial class VulcanWindow
                 }
             }
 
-            ImGui.SameLine(0, M3.Space2);
-            using (var panel = M3Panel.Begin("##ResultsList", new Vector2(avail.X * 0.38f, avail.Y), false, VulcanUiStyle.PanelBackground))
+            ImGui.SameLine(0f, 0f);
+            PaneSplitter.Draw(filterKey, "##recipesFilterSplitter", avail.X, avail.Y, filterDefault, filterMin, filterRightMin);
+            ImGui.SameLine(0f, 0f);
+            const string splitKey = "vulcan_recipes";
+            var restWidth = MathF.Max(1f, avail.X - filterWidth - PaneSplitter.Width);
+            var defaultWidth = avail.X * 0.38f;
+            var minLeft = VulcanUiScaling.Scaled(220f);
+            var minRight = VulcanUiScaling.Scaled(300f);
+            var resultsWidth = PaneSplitter.LeftWidth(splitKey, restWidth, defaultWidth, minLeft, minRight);
+            using (var panel = M3Panel.Begin("##ResultsList", new Vector2(resultsWidth, avail.Y), false, VulcanUiStyle.PanelBackground))
             {
                 if (panel)
                 {
@@ -475,7 +489,9 @@ public partial class VulcanWindow
                 }
             }
 
-            ImGui.SameLine(0, M3.Space2);
+            ImGui.SameLine(0f, 0f);
+            PaneSplitter.Draw(splitKey, "##recipesSplitter", restWidth, avail.Y, defaultWidth, minLeft, minRight);
+            ImGui.SameLine(0f, 0f);
             using (var panel = M3Panel.Begin("##DetailsPanel", new Vector2(0, avail.Y), false))
             {
                 if (panel)

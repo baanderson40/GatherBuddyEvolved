@@ -88,11 +88,40 @@ public partial class Interface
 
         _headerCache.UpdateCurrentTerritory();
 
+        var showTime = GatherBuddy.Config.ShowHeaderTimeWeather;
+        var showAlarms = HasConfiguredAlarms();
+        if (!showTime && !showAlarms)
+        {
+            return;
+        }
+
         var flow = new M3Flow(M3.Space2);
-        DrawEorzeaTime(ref flow);
-        DrawWeather(ref flow);
-        DrawAlarmControls(ref flow);
+        if (showTime)
+        {
+            DrawEorzeaTime(ref flow);
+            DrawWeather(ref flow);
+        }
+
+        if (showAlarms)
+        {
+            DrawAlarmControls(ref flow);
+        }
+
         ImGui.Dummy(new Vector2(0f, M3.Space1));
+    }
+
+    private static bool HasConfiguredAlarms()
+    {
+        var groups = _plugin.AlarmManager.Alarms;
+        for (var i = 0; i < groups.Count; ++i)
+        {
+            if (groups[i].Alarms.Count > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static Vector4 HeaderColor(ColorId color, Vector4 schemeColor)
@@ -215,11 +244,6 @@ public partial class Interface
 
         if (alarmData == null)
         {
-            var empty = item ? "No item alarm yet" : "No fish alarm yet";
-            flow.Next(M3Widgets.PillSize(empty, icon).X);
-            M3Widgets.Pill(id, empty, s.Outline, icon,
-                item ? "The last item alarm that went off shows here. Click it to /gather that item."
-                     : "The last fish alarm that went off shows here. Click it to /gather that fish.");
             return;
         }
 

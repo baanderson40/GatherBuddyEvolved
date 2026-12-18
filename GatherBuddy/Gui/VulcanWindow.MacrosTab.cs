@@ -52,7 +52,11 @@ public partial class VulcanWindow
 
         ImGui.Dummy(new Vector2(0, M3.Space1));
         var avail = ImGui.GetContentRegionAvail();
-        var leftWidth = VulcanUiScaling.Scaled(290f);
+        const string splitKey = "vulcan_macros";
+        var defaultWidth = VulcanUiScaling.Scaled(290f);
+        var minLeft = VulcanUiScaling.Scaled(200f);
+        var minRight = VulcanUiScaling.Scaled(300f);
+        var leftWidth = PaneSplitter.LeftWidth(splitKey, avail.X, defaultWidth, minLeft, minRight);
         using (var left = M3Panel.Begin("##macrosLeft", new Vector2(leftWidth, avail.Y), false, VulcanUiStyle.PanelBackground))
         {
             if (left)
@@ -62,7 +66,9 @@ public partial class VulcanWindow
 
         }
 
-        ImGui.SameLine(0, M3.Space2);
+        ImGui.SameLine(0f, 0f);
+        PaneSplitter.Draw(splitKey, "##macrosSplitter", avail.X, avail.Y, defaultWidth, minLeft, minRight);
+        ImGui.SameLine(0f, 0f);
         using (var right = M3Panel.Begin("##macrosRight", new Vector2(0, avail.Y)))
         {
             if (right)

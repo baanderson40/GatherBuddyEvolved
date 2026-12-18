@@ -285,12 +285,19 @@ namespace GatherBuddy.Gui
             }
 
             var selector = _configPresetsSelector;
+            const string splitKey = "gbe_config_presets";
+            var totalWidth = ImGui.GetContentRegionAvail().X;
+            var minLeft = 150f * Scale;
+            var minRight = 300f * Scale;
+            var selectorWidth = PaneSplitter.LeftWidth(splitKey, totalWidth, SelectorWidth, minLeft, minRight);
             using (VulcanUiStyle.PushTheme())
             {
-                selector.Draw(SelectorWidth);
+                selector.Draw(selectorWidth);
             }
 
-            ImGui.SameLine();
+            ImGui.SameLine(0f, 0f);
+            PaneSplitter.Draw(splitKey, "##presetsSplitter", totalWidth, ImGui.GetContentRegionAvail().Y, SelectorWidth, minLeft, minRight);
+            ImGui.SameLine(0f, 0f);
             using var details = ImRaii.Child("##config_preset_details", -Vector2.One, false);
             if (!details)
             {

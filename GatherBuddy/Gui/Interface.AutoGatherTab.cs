@@ -527,27 +527,6 @@ public partial class Interface
         return M3Widgets.Combo(id, ref index, gatherables.Count, i => gatherables[i].Name[GatherBuddy.Language], width, emptyText, true);
     }
 
-    private static bool DrawSplitter(string id)
-    {
-        var scale = M3.Scale;
-        var width = 8f * scale;
-        ImGui.InvisibleButton(id, new Vector2(width, -1f));
-        var hovered = ImGui.IsItemHovered();
-        var active = ImGui.IsItemActive();
-        var min = ImGui.GetItemRectMin();
-        var max = ImGui.GetItemRectMax();
-        var x = MathF.Round((min.X + max.X) * 0.5f);
-        var s = M3.Scheme;
-        ImGui.GetWindowDrawList().AddLine(new Vector2(x, min.Y + 4f * scale), new Vector2(x, max.Y - 4f * scale),
-            M3.U32(active || hovered ? s.Primary : s.OutlineVariant, active ? 1f : hovered ? 0.8f : 0.55f), (active || hovered ? 2f : 1f) * scale);
-        if (hovered || active)
-        {
-            ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeEw);
-        }
-
-        return active;
-    }
-
     private void DrawAutoGatherPage()
     {
         using var id = ImRaii.PushId("AutoGatherLists");
@@ -563,12 +542,16 @@ public partial class Interface
         }
 
         ImGui.SameLine(0f, 0f);
-        if (DrawSplitter("##splitter"))
+        if (PaneSplitter.Handle("##splitter", ImGui.GetContentRegionAvail().Y, out var resetSplit))
         {
             var delta = ImGui.GetIO().MouseDelta.X;
             selectorWidth += delta;
             selectorWidth = Math.Clamp(selectorWidth, 150f * Scale, ImGui.GetWindowWidth() * 0.5f);
             AutoGatherListSelector.SelectorWidth = selectorWidth;
+        }
+        else if (resetSplit)
+        {
+            AutoGatherListSelector.SelectorWidth = 225f * Scale;
         }
 
         ImGui.SameLine(0f, 0f);

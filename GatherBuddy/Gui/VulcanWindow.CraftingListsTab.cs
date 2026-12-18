@@ -155,8 +155,11 @@ public partial class VulcanWindow
         DrawListManagerToolbar();
 
         var avail = ImGui.GetContentRegionAvail();
-        var leftWidth = Math.Clamp(avail.X * 0.3f, VulcanUiScaling.Scaled(220f), VulcanUiScaling.Scaled(340f));
-        leftWidth = MathF.Min(leftWidth, MathF.Max(1f, avail.X * 0.6f));
+        const string splitKey = "vulcan_crafting_lists";
+        var defaultWidth = Math.Clamp(avail.X * 0.3f, VulcanUiScaling.Scaled(220f), VulcanUiScaling.Scaled(340f));
+        var minLeft = VulcanUiScaling.Scaled(180f);
+        var minRight = VulcanUiScaling.Scaled(260f);
+        var leftWidth = PaneSplitter.LeftWidth(splitKey, avail.X, defaultWidth, minLeft, minRight);
 
         using (var left = M3Panel.Begin("##listSelectorPanel", new Vector2(leftWidth, avail.Y), fill: VulcanUiStyle.PanelBackground))
         {
@@ -166,7 +169,9 @@ public partial class VulcanWindow
             }
         }
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 0f);
+        PaneSplitter.Draw(splitKey, "##listSplitter", avail.X, avail.Y, defaultWidth, minLeft, minRight);
+        ImGui.SameLine(0f, 0f);
         using var right = ImRaii.Child("##listPreviewPanel", new Vector2(0f, avail.Y), false);
         if (right)
         {
