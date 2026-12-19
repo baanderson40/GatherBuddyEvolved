@@ -42,6 +42,23 @@ public static partial class CraftingGatherBridge
                   + (entries[run.Index].Passes > 1 ? $" · Run {entries[run.Index].Pass} of {entries[run.Index].Passes}" : "")
                 : $"{run.Name} · List {run.Index + 1} of {run.Count} · {run.CurrentList.Name}"
         : null;
+    internal static string? FolderCurrentListName => _folderRun?.CurrentList.Name;
+
+    /// <summary>Lines for the expandable "List queue": run progress for a repeat, folder name and per-list status for a folder.</summary>
+    internal static IEnumerable<string> ListQueueLines()
+    {
+        if (_folderRun is not { } run) yield break;
+        if (run.RepeatsList)
+        {
+            yield return $"Run {run.Index + 1} of {run.Count}";
+            yield break;
+        }
+
+        yield return run.Name;
+        foreach (var line in FolderListStatus())
+            yield return line;
+    }
+
     internal static string? FolderBlockedReason => _folderRun?.BlockedReason;
     internal static bool FolderRetryPending => _folderRun?.RetryAt.HasValue == true;
     internal static bool CaptureFolderSubmission(uint recipeId)

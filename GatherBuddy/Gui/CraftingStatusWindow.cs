@@ -133,13 +133,13 @@ public class CraftingStatusWindow : M3PanelWindow
                 CraftingGatherBridge.StopQueue();
             return;
         }
-        if (CraftingGatherBridge.FolderHeader is { } folderHeader)
+        if (CraftingGatherBridge.FolderCurrentListName is { } currentList)
         {
-            M3Text.Draw(folderHeader, M3TextStyle.Body, true);
-            if (!CraftingGatherBridge.IsRepeatingList && ImGui.CollapsingHeader("Folder lists"))
+            DrawCurrentListName(currentList);
+            if (ImGui.CollapsingHeader("List queue"))
             {
-                foreach (var status in CraftingGatherBridge.FolderListStatus())
-                    M3Text.Draw(status, M3TextStyle.Muted, true);
+                foreach (var line in CraftingGatherBridge.ListQueueLines())
+                    M3Text.Draw(line, M3TextStyle.Muted, true);
             }
         }
         if (CraftingGatherBridge.FolderBlockedReason is { } reason)
@@ -315,6 +315,16 @@ public class CraftingStatusWindow : M3PanelWindow
                     M3Text.Draw(shortage, M3TextStyle.Muted, true);
             }
         }
+    }
+
+    /// <summary>One-line subheader for the list being crafted; long names are cut with an ellipsis and shown in full on hover.</summary>
+    private static void DrawCurrentListName(string name)
+    {
+        using var font = M3Text.Push(M3TextStyle.Title);
+        var shown = M3Navigation.Truncate(name, MathF.Max(8f * M3.Scale, ImGui.GetContentRegionAvail().X));
+        ImGui.TextUnformatted(shown);
+        if (shown != name && ImGui.IsItemHovered())
+            ImGui.SetTooltip(name);
     }
 
     /// <summary>Shortens the item name, never the count, so the pill stays within <paramref name="maxWidth"/>.</summary>
