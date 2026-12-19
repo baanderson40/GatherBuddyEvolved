@@ -714,6 +714,7 @@ public partial class VulcanWindow
         var materialsTooltip = folderRunning ? "Show materials for the active list."
             : firstList != null ? $"Preview materials for {firstList.Name}, the first runnable list in this folder."
             : "This folder has no runnable lists. Select a subfolder to preview its materials.";
+        flow.Next(M3Widgets.ButtonWidth(FontAwesomeIcon.Boxes, "Materials"));
         if (M3Widgets.Button("##folder_preview_materials", "Materials",
                 materialsShown ? M3ButtonStyle.Tonal : M3ButtonStyle.Outlined, FontAwesomeIcon.Boxes,
                 enabled: materialsWindow != null && (folderRunning || firstList != null), tooltip: materialsTooltip))
@@ -776,7 +777,7 @@ public partial class VulcanWindow
                 foreach (var (label, list) in entries)
                 {
                     if (CraftingGatherBridge.HasFolderWork(list))
-                        M3Text.Draw($"{++number}. {label}");
+                        M3Text.Draw($"{++number}. {label}{(list.RepeatCount > 1 ? $" × {list.RepeatCount}" : "")}");
                     else
                         M3Text.Draw($"{label} — skipped (no enabled recipes)", M3TextStyle.Muted);
                 }
