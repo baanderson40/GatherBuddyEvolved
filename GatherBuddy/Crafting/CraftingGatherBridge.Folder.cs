@@ -8,8 +8,11 @@ namespace GatherBuddy.Crafting;
 
 public static partial class CraftingGatherBridge
 {
-    private sealed class SequentialRun(string name, CraftingListDefinition[] lists, ulong characterId, int? repeatCount = null)
+    private sealed class SequentialRun(string name, CraftingListDefinition[] lists, ulong characterId, int? repeatCount = null,
+        FolderEntry[]? entries = null, int listCount = 0)
     {
+        public FolderEntry[]? Entries { get; } = entries;
+        public int ListCount { get; } = listCount;
         public string Name { get; } = name;
         public CraftingListDefinition[] Lists { get; } = lists;
         public ulong CharacterId { get; } = characterId;
@@ -34,7 +37,10 @@ public static partial class CraftingGatherBridge
     internal static string? FolderHeader => _folderRun is { } run
         ? run.RepeatsList
             ? $"{run.Name} · Run {run.Index + 1} of {run.Count}"
-            : $"{run.Name} · List {run.Index + 1} of {run.Count} · {run.CurrentList.Name}"
+            : run.Entries is { } entries
+                ? $"{run.Name} · List {entries[run.Index].ListNumber} of {run.ListCount} · {run.CurrentList.Name}"
+                  + (entries[run.Index].Passes > 1 ? $" · Run {entries[run.Index].Pass} of {entries[run.Index].Passes}" : "")
+                : $"{run.Name} · List {run.Index + 1} of {run.Count} · {run.CurrentList.Name}"
         : null;
     internal static string? FolderBlockedReason => _folderRun?.BlockedReason;
     internal static bool FolderRetryPending => _folderRun?.RetryAt.HasValue == true;
@@ -45,6 +51,21 @@ public static partial class CraftingGatherBridge
     internal static IEnumerable<string> FolderListStatus()
     {
         if (_folderRun is not { } run) yield break;
+        if (run.Entries is { } entries)
+        {
+            var current = entries[run.Index];
+            for (var number = 1; number <= run.ListCount; number++)
+            {
+                var first = Array.FindIndex(entries, entry => entry.ListNumber == number);
+                var status = number < current.ListNumber ? "Done"
+                    : number == current.ListNumber ? current.Passes > 1 ? $"Current (run {current.Pass} of {current.Passes})" : "Current"
+                    : "Pending";
+                yield return $"{number}. {run.Lists[first].Name}{(entries[first].Passes > 1 ? $" × {entries[first].Passes}" : "")} — {status}";
+            }
+
+            yield break;
+        }
+
         for (var i = 0; i < run.Lists.Length; i++)
         {
             var status = i < run.Index ? "Done" : i == run.Index ? "Current" : "Pending";
@@ -70,7 +91,13 @@ public static partial class CraftingGatherBridge
             Communicator.PrintError("[Vulcan] Stop the active crafting run before starting another queue.");
             return false;
         }
-        var snapshots = lists.Where(HasFolderWork).Select(list => list.CreateRetainerPlanningSnapshot()).ToArray();
+        var runnable = lists.Where(HasFolderWork).ToArray();
+        // A folder run honors each list's own repeat count: every repeat is its own pass, in order.
+        var expanded = repeatCount.HasValue
+            ? runnable
+            : runnable.SelectMany(list => Enumerable.Repeat(list, Math.Max(1, list.RepeatCount))).ToArray();
+        var snapshots = expanded.Select(list => list.CreateRetainerPlanningSnapshot()).ToArray();
+        var entries = repeatCount.HasValue ? null : FolderRunPlan.Expand(runnable.Select(list => list.RepeatCount).ToArray());
         if (snapshots.Length == 0)
         {
             Communicator.PrintError("[Vulcan] No enabled recipes to queue.");
@@ -78,7 +105,7 @@ public static partial class CraftingGatherBridge
         }
         if (Dalamud.PlayerState.ContentId == 0) return false;
 
-        _folderRun = new(name, snapshots, Dalamud.PlayerState.ContentId, repeatCount);
+        _folderRun = new(name, snapshots, Dalamud.PlayerState.ContentId, repeatCount, entries, runnable.Length);
         if (TryStartFolderList()) return true;
         if (FolderRetryPending)
         {
