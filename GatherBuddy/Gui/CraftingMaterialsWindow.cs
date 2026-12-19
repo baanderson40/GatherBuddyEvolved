@@ -34,6 +34,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
         MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
     };
 
+    private const string OptionsMenuId = "##materials_options_menu";
+
     private static readonly M3WindowAction[] MaterialsWindowActions =
     [
         new("##materials_tree", FontAwesomeIcon.Sitemap, "Show the crafting tree for this list"),
@@ -391,11 +393,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
             return;
         }
 
-        DrawToolbar(showRetainer);
+        DrawOptions();
         if (!_cachedHasVisibleEntries)
         {
             M3Widgets.EmptyState("##materials_all_ready", "All materials ready",
-                "You have everything this list needs. Turn on Keep fulfilled to list them anyway.", FontAwesomeIcon.CheckDouble);
+                "You have everything this list needs. Turn on Keep fulfilled in the options menu to list them anyway.", FontAwesomeIcon.CheckDouble);
             return;
         }
 
@@ -416,38 +418,40 @@ public class CraftingMaterialsWindow : M3PanelWindow
         M3Text.Draw(text, M3TextStyle.Muted);
     }
 
-    private void DrawToolbar(bool showRetainer)
+    private void DrawOptions()
     {
-        var flow = new M3Flow();
-        FilterChip(ref flow, "##materials_overcap", "Over 100%", FontAwesomeIcon.Percent, ref _matsOvercapPercent,
-            "Show percentages above 100 when you have more than you need.");
-        FilterChip(ref flow, "##materials_precrafts", "Precrafts", FontAwesomeIcon.LayerGroup, ref _matsShowPrecrafts,
-            "Include intermediate craftable components and non-gear final craftables.");
-        FilterChip(ref flow, "##materials_keep_fulfilled", "Keep fulfilled", FontAwesomeIcon.CheckDouble, ref _matsKeepFulfilled,
-            "Show materials you already have enough of.");
+        if (M3Widgets.Chip("##materials_options", "Options", false, FontAwesomeIcon.SlidersH,
+                "Over 100%, precrafts, fulfilled rows and retainer refresh."))
+            M3Menu.Open(OptionsMenuId);
+        DrawOptionsMenu();
+        ImGui.Dummy(new Vector2(0f, M3.Space1));
+    }
 
-        if (showRetainer && _editor != null)
+    private void DrawOptionsMenu()
+    {
+        using var menu = M3Menu.Begin(OptionsMenuId);
+        if (!menu.IsOpen) return;
+
+        if (M3Menu.Item("##materials_overcap", "Over 100%", FontAwesomeIcon.Percent, selected: _matsOvercapPercent,
+                tooltip: "Show percentages above 100 when you have more than you need."))
+            _matsOvercapPercent = !_matsOvercapPercent;
+        if (M3Menu.Item("##materials_precrafts", "Precrafts", FontAwesomeIcon.LayerGroup, selected: _matsShowPrecrafts,
+                tooltip: "Include intermediate craftable components and non-gear final craftables."))
+            _matsShowPrecrafts = !_matsShowPrecrafts;
+        if (M3Menu.Item("##materials_keep_fulfilled", "Keep fulfilled", FontAwesomeIcon.CheckDouble, selected: _matsKeepFulfilled,
+                tooltip: "Show materials you already have enough of."))
+            _matsKeepFulfilled = !_matsKeepFulfilled;
+
+        if (AllaganTools.Enabled && _editor != null)
         {
-            const string refreshLabel = "Refresh retainers";
-            flow.Next(M3Widgets.ChipWidth(refreshLabel, FontAwesomeIcon.Sync));
-            if (M3Widgets.Chip("##materials_refresh_retainers", refreshLabel, false, FontAwesomeIcon.Sync,
-                    "Refresh retainer NQ/HQ counts. They don't refresh on their own here, to avoid hitches."))
+            M3Menu.Divider();
+            if (M3Menu.Item("##materials_refresh_retainers", "Refresh retainers", FontAwesomeIcon.Sync,
+                    tooltip: "Refresh retainer NQ/HQ counts. They don't refresh on their own here, to avoid hitches."))
             {
                 _editor.InvalidateRetainerSnapshot();
                 InvalidateMaterialView();
                 M3Snackbar.Show("Refreshed retainer counts.");
             }
-        }
-
-        ImGui.Dummy(new Vector2(0f, M3.Space1));
-    }
-
-    private static void FilterChip(ref M3Flow flow, string id, string label, FontAwesomeIcon icon, ref bool value, string tooltip)
-    {
-        flow.Next(M3Widgets.ChipWidth(label, icon));
-        if (M3Widgets.Chip(id, label, value, icon, tooltip))
-        {
-            value = !value;
         }
     }
 
