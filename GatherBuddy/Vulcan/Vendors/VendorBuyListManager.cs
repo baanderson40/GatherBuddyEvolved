@@ -478,11 +478,6 @@ public sealed partial class VendorBuyListManager : IDisposable
             return StartResult.AlreadyRunning;
         }
 
-        if (!VendorAutomationRequirements.IsAvailable)
-        {
-            _statusText = VendorAutomationRequirements.UnavailableStatusText;
-            return StartResult.AutomationUnavailable;
-        }
         _skippedEntryIds.Clear();
         _partiallyFulfilledEntryIds.Clear();
         _purchaseConstraints = purchaseConstraints;

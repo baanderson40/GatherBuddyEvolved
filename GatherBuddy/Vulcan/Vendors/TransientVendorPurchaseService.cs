@@ -109,9 +109,9 @@ public sealed class TransientVendorPurchaseService : ITransientVendorPort, IDisp
             reason = "Another vendor operation or interaction is active; close/stop it first.";
             return false;
         }
-        if (!VendorAutomationRequirements.IsAvailable || !VNavmesh.Enabled)
+        if (!VNavmesh.Enabled)
         {
-            reason = "Vendor automation dependencies unavailable (inventory integration and vnavmesh required).";
+            reason = "Vendor automation dependencies unavailable (vnavmesh required).";
             return false;
         }
         try

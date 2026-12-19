@@ -931,7 +931,7 @@ internal sealed unsafe class CraftingLogMaterialsPane : IDisposable
 
     private void SetRetainerRestock(bool enabled)
     {
-        _restockFromRetainers = enabled && AllaganTools.Enabled;
+        _restockFromRetainers = enabled;
         if (_retainerRestock != null && _retainerRestock.IsChecked != _restockFromRetainers)
         {
             _retainerRestock.SetValueSilent(_restockFromRetainers);
@@ -942,8 +942,7 @@ internal sealed unsafe class CraftingLogMaterialsPane : IDisposable
 
     private void UpdateRetainerColumn(List<IngredientEntry> materials)
     {
-        var toolsEnabled = AllaganTools.Enabled;
-        var restock = toolsEnabled && _restockFromRetainers;
+        var restock = _restockFromRetainers;
         var counts = GetRetainerStock();
         var hasStock = false;
         for (var i = 0; i < materials.Count; i++)
@@ -967,7 +966,8 @@ internal sealed unsafe class CraftingLogMaterialsPane : IDisposable
             hasStock |= available;
         }
 
-        _retainerColumn!.IsEnabled = toolsEnabled;
+        // Viewing counts follows the configured stock source; restocking stays Allagan-only until M5.3.
+        _retainerColumn!.IsEnabled = true;
         _retainerColumn.TextColor = restock && hasStock ? Vector4.One : HeadingText;
     }
 
@@ -1029,7 +1029,7 @@ internal sealed unsafe class CraftingLogMaterialsPane : IDisposable
         _craftableQuantity = _selected is { } entry
             ? _recipeCraftability.GetQuantity(entry.Recipe,
                 _exactCraftSettings ?? GatherBuddy.RecipeBrowserSettings.Get(entry.Recipe.RowId),
-                _restockFromRetainers && AllaganTools.Enabled)
+                _restockFromRetainers)
             : null;
         _inventorySummary.String = _selected == null ? string.Empty : _craftableQuantity?.ToString() ?? "—";
     }
@@ -1107,14 +1107,7 @@ internal sealed unsafe class CraftingLogMaterialsPane : IDisposable
             return;
         }
 
-        var allowRestock = AllaganTools.Enabled;
-        if (!allowRestock && _restockFromRetainers)
-        {
-            _restockFromRetainers = false;
-            _retainerRestock.SetValueSilent(false);
-        }
-
-        _retainerRestock.IsEnabled = allowRestock;
+        _retainerRestock.IsEnabled = true;
         var ready = _selected != null && IsCraftActionReady();
         _synthesize!.IsEnabled = ready;
         var onRecipeJob = ready && _selected?.Job == Dalamud.Objects.LocalPlayer?.ClassJob.RowId;

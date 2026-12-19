@@ -48,10 +48,11 @@ public static class GatherableExtensions
     {
         get
         {
-            if (!GatherBuddy.Config.AutoGatherConfig.CheckRetainers || !AllaganTools.Enabled)
+            if (!GatherBuddy.Config.AutoGatherConfig.CheckRetainers)
                 return false;
 
-            try { return AllaganTools.IsInitialized(); }
+            // Follows the configured retainer stock source (Allagan, Vulcan's scans, or Auto).
+            try { return global::GatherBuddy.Crafting.RetainerItemQuery.IsReady; }
             catch { return false; }
         }
     }
@@ -63,8 +64,7 @@ public static class GatherableExtensions
 
         try
         {
-            var count = AllaganTools.ItemCountOwned(gatherable.ItemId, true, _retainerInventoryTypes);
-            return (int)Math.Min(count, (uint)int.MaxValue);
+            return global::GatherBuddy.Crafting.RetainerItemQuery.GetTotalCount(gatherable.ItemId);
         }
         catch
         {

@@ -83,11 +83,6 @@ public partial class VulcanWindow
     private static Vector4 VendorAutomationButtonColor
         => M3.Scheme.Success;
 
-    private static readonly M3PluginRequirement[] RequiredVendorAutomationPlugins =
-    [
-        new("InventoryTools", "Allagan Tools"),
-        new(VendorAutomationRequirements.AllaganItemSearchInternalName, "Allagan Item Search"),
-    ];
     private static (VendorShopType ShopType, uint ItemId, uint CurrencyItemId, uint Cost) VendorQuantityKey(VendorShopEntry entry)
         => (entry.ShopType, entry.ItemId, entry.CurrencyItemId, entry.Cost);
 
@@ -976,18 +971,6 @@ public partial class VulcanWindow
             M3Text.Draw(purchaseManager.StatusText, M3TextStyle.Info, true);
         }
 
-        if (!VendorAutomationRequirements.IsAvailable)
-        {
-            M3Widgets.Banner("##vendorAutomation", VendorAutomationRequirements.UnavailableStatusText, M3Severity.Warning, FontAwesomeIcon.Robot,
-                tooltip: VendorAutomationRequirements.UnavailableHelpText);
-            if (!M3Plugins.AnyLoaded(RequiredVendorAutomationPlugins))
-            {
-                M3Widgets.PluginPill("##vendorPlugins", RequiredVendorAutomationPlugins, any: true);
-            }
-
-            M3Text.Draw(VendorAutomationRequirements.UnavailableHelpText, M3TextStyle.Muted, true);
-        }
-
         if (_vendorCategory == VendorShopType.GrandCompanySeals && GetCurrentGrandCompanyEntryCount() == 0)
         {
             M3Widgets.LinearProgressIndeterminate(new Vector2(ImGui.GetContentRegionAvail().X, 4f * M3.Scale));
@@ -1244,13 +1227,6 @@ public partial class VulcanWindow
 
         var entry = row.Entry;
         var canPurchaseHere = VendorPurchaseManager.IsPurchaseSupported(entry, selectedNpc.Npc);
-        if (canPurchaseHere && !VendorAutomationRequirements.IsAvailable)
-        {
-            DrawVendorIconButton($"vendor_go_disabled_{row.IdSuffix}", FontAwesomeIcon.ShoppingCart, VendorAutomationButtonColor,
-                VendorAutomationRequirements.UnavailableHelpText, true);
-            return;
-        }
-
         var requestedQuantity = canPurchaseHere ? GetVendorPurchaseQuantity(entry) : 1;
         var navigator = GatherBuddy.VendorNavigator;
         var purchaseManager = GatherBuddy.VendorPurchaseManager;

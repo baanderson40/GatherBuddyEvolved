@@ -49,6 +49,15 @@
     <Compile Include="../../GatherBuddy/Crafting/CraftReadiness.cs" Link="Production/CraftReadiness.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CraftingFolderInventory.cs" Link="Production/CraftingFolderInventory.cs" />
     <Compile Include="../../GatherBuddy/Crafting/FolderRunPlan.cs" Link="Production/FolderRunPlan.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerStockMath.cs" Link="Production/RetainerStockMath.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerInventoryCache.cs" Link="Production/RetainerInventoryCache.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerInventoryStore.cs" Link="Production/RetainerInventoryStore.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerInventoryScanner.cs" Link="Production/RetainerInventoryScanner.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerStockSource.cs" Link="Production/RetainerStockSource.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerScanStatus.cs" Link="Production/RetainerScanStatus.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerInventoryRows.cs" Link="Production/RetainerInventoryRows.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/WithdrawalConfirmation.cs" Link="Production/WithdrawalConfirmation.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RetainerTableModel.cs" Link="Production/RetainerTableModel.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CraftingFolderCommand.cs" Link="Production/CraftingFolderCommand.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CollectableCraftOutputCounter.cs" Link="Production/CollectableCraftOutputCounter.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CollectablesQueueInterruptionPolicy.cs" Link="Production/CollectablesQueueInterruptionPolicy.cs" />

@@ -367,13 +367,36 @@ public class CraftingMaterialsWindow : M3PanelWindow
             return;
         }
 
-        var showRetainer = AllaganTools.Enabled;
+        var showRetainer = RetainerItemQuery.IsReady;
 
         var purchaseContext = _editor.GetMaterialPurchaseDisplayContext();
         if (ShouldRebuildMaterialView(showRetainer, purchaseContext))
             RebuildMaterialView(showRetainer, purchaseContext);
 
         DrawMaterialView(showRetainer);
+    }
+
+    private static DateTime _scanHintAt;
+    private static RetainerScanStatus? _scanHint;
+
+    // Native source only: tells the user when retainer counts are missing or old. Recomputed once a second.
+    private static void DrawRetainerScanHint(bool showRetainer)
+    {
+        if (!showRetainer)
+            return;
+
+        var now = DateTime.UtcNow;
+        if ((now - _scanHintAt).TotalSeconds >= 1)
+        {
+            _scanHint = RetainerInventoryService.GetScanStatus();
+            _scanHintAt = now;
+        }
+
+        if (_scanHint is not { } status || status.State is RetainerScanState.Fresh or RetainerScanState.NoRetainers)
+            return;
+
+        M3Widgets.Banner("##materials_retainer_scan", status.Message(now),
+            status.State == RetainerScanState.Stale ? M3Severity.Info : M3Severity.Warning, FontAwesomeIcon.Boxes);
     }
 
     private void DrawMaterialView(bool showRetainer)
@@ -385,6 +408,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
             M3Text.Draw(VendorShopResolver.IsInitializing
                 ? "Vendor data loading; currency options may be incomplete."
                 : "Vendor data unavailable; currency options may be incomplete while initialization retries.", M3TextStyle.Muted, true);
+
+        DrawRetainerScanHint(showRetainer);
 
         if (!_cachedHasMaterials)
         {
@@ -442,15 +467,15 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 tooltip: "Show materials you already have enough of."))
             _matsKeepFulfilled = !_matsKeepFulfilled;
 
-        if (AllaganTools.Enabled && _editor != null)
+        if (RetainerItemQuery.IsReady && _editor != null)
         {
             M3Menu.Divider();
             if (M3Menu.Item("##materials_refresh_retainers", "Refresh retainers", FontAwesomeIcon.Sync,
-                    tooltip: "Refresh retainer NQ/HQ counts. They don't refresh on their own here, to avoid hitches."))
+                    tooltip: "Reloads counts from Vulcan's scans. To update a retainer's stock, open that retainer at a summoning bell."))
             {
                 _editor.InvalidateRetainerSnapshot();
                 InvalidateMaterialView();
-                M3Snackbar.Show("Refreshed retainer counts.");
+                M3Snackbar.Show("Reloaded counts from scans. Open a retainer to update its stock.");
             }
         }
     }
@@ -1147,13 +1172,13 @@ public class CraftingMaterialsWindow : M3PanelWindow
         {
             case RetainerColumnMode.Total:
                 ImGui.TableNextColumn();
-                M3Table.Header("Ret", "Retainer total (via Allagan Tools)");
+                M3Table.Header("Ret", "Retainer total (from retainer scans)");
                 break;
             case RetainerColumnMode.Split:
                 ImGui.TableNextColumn();
-                M3Table.Header("RNQ", "Retainer NQ (via Allagan Tools)");
+                M3Table.Header("RNQ", "Retainer NQ (from retainer scans)");
                 ImGui.TableNextColumn();
-                M3Table.Header("RHQ", "Retainer HQ (via Allagan Tools)");
+                M3Table.Header("RHQ", "Retainer HQ (from retainer scans)");
                 break;
         }
 

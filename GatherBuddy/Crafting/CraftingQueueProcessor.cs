@@ -180,6 +180,8 @@ public partial class CraftingQueueProcessor
         _retainerExecutor = null;
         _retainerBellNavigator = null;
         _retainerRestartAfterAr = false;
+        _retainerFallbackAttempts = 0;
+        RestockOutcomeText = string.Empty;
         _retainerUsesLocalBell = _retainerLocationFallback = false;
         _checkedSequentialRestockShortages = false;
         _retainerDataWaitSince = null;
@@ -187,7 +189,7 @@ public partial class CraftingQueueProcessor
         RetainerCoordinationStatus = string.Empty;
         var isSequentialList = executionPlan.FolderInventory != null;
         var hasRetainerWork = _retainerRestock && (isSequentialList
-            || AllaganTools.Enabled && (MaterialTargets.Count > 0 || RetainerPrecraftTargets.Count > 0));
+            || (MaterialTargets.Count > 0 || RetainerPrecraftTargets.Count > 0));
         if (isSequentialList && !hasRetainerWork)
             GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: skipped (disabled for this list).");
 
@@ -1523,7 +1525,7 @@ public partial class CraftingQueueProcessor
 
     private void RefreshRetainerRestockPlanForWithdrawal()
     {
-        if (!_retainerRestock || !AllaganTools.Enabled || _executionPlan == null)
+        if (!_retainerRestock || _executionPlan == null)
         {
             return;
         }
@@ -1624,11 +1626,18 @@ public partial class CraftingQueueProcessor
                     }
                     else if (_executionPlan?.FolderInventory != null)
                     {
-                        var outcome = _retainerExecutor.HasWithdrawalTargets ? "withdrawal complete" : "no matching retainer stock";
+                        var outcome = !_retainerExecutor.HasWithdrawalTargets ? "no matching retainer stock"
+                            : _retainerExecutor.UnmetTotal > 0 ? $"withdrawal incomplete ({_retainerExecutor.UnmetTotal} item(s) not withdrawn)"
+                            : "withdrawal complete";
                         GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: {outcome}.");
                     }
                     else
-                        GatherBuddy.Log.Information("[CraftingQueueProcessor] Retainer withdrawal complete");
+                    {
+                        if (_retainerExecutor.UnmetTotal > 0)
+                            GatherBuddy.Log.Warning($"[CraftingQueueProcessor] Retainer withdrawal incomplete: {_retainerExecutor.UnmetTotal} item(s) not withdrawn; rebuilding from current inventory");
+                        else
+                            GatherBuddy.Log.Information("[CraftingQueueProcessor] Retainer withdrawal complete");
+                    }
                 }
                 return result;
             });
@@ -1637,7 +1646,28 @@ public partial class CraftingQueueProcessor
         _tasks.Add(() =>
         {
             if (!FinishRetainerWithdrawalProtection()) return CraftingTasks.TaskResult.Retry;
+            var finished = _retainerExecutor;
             _retainerExecutor = null;
+            if (finished != null)
+            {
+                _retainerWithdrawn += finished.WithdrawnTotal;
+                // Shortfall: replan once from current inventory and the refreshed retainer cache, which may point at
+                // another retainer that holds the remainder, before handing off to acquisition.
+                if (finished.UnmetTotal > 0 && !finished.IsAborted && _executionPlan?.FolderInventory == null
+                    && _retainerFallbackAttempts < 1)
+                {
+                    _retainerFallbackAttempts++;
+                    GatherBuddy.Log.Information($"[CraftingQueueProcessor] {finished.UnmetTotal} item(s) were not withdrawn; checking other retainers once");
+                    RebuildQueueAndMaterialsFromCurrentInventory();
+                    BuildProtectedRetainerWithdrawalTasks();
+                    return CraftingTasks.TaskResult.Done;
+                }
+
+                var kind = RestockOutcome.Classify(finished.HasWithdrawalTargets || _retainerWithdrawn > 0, _retainerWithdrawn, finished.UnmetTotal);
+                RestockOutcomeText = RestockOutcome.Describe(kind, _retainerWithdrawn, finished.UnmetTotal);
+                _retainerWithdrawn = 0;
+            }
+
             TransitionFromRetainerWithdrawComplete();
             return CraftingTasks.TaskResult.Done;
         });

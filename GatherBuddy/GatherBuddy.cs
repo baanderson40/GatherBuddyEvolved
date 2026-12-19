@@ -175,6 +175,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
             VendorBuyListManager = new Vulcan.Vendors.VendorBuyListManager();
             TransientVendorPurchases = new Vulcan.Vendors.TransientVendorPurchaseService(VendorPurchaseManager);
             CraftingGameInterop.Initialize();
+            Crafting.RetainerInventoryService.Start();
             CraftingGatherBridge.Initialize(this);
             Crafting.GearsetStatsReader.ResetDiagnostics();
             CraftingGameInterop.CraftFinished += (recipe, cancelled) => CraftingGatherBridge.OnCraftFinished(recipe, cancelled);
@@ -472,6 +473,8 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
     {
         _isDisposed = true;
         _hotkeys?.Dispose();
+        Crafting.RetainerInventoryProbe.Stop();
+        Crafting.RetainerInventoryService.Stop();
         MobHunt.Dispose();
         RetainerBellNavigator.StopAll();
         AutoRetainerIntegration?.Dispose();

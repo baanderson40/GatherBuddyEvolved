@@ -877,34 +877,6 @@ namespace GatherBuddy.Plugin
         }
     }
 
-    internal static class AllaganTools
-    {
-        static AllaganTools()
-        {
-            EzIPC.Init(typeof(AllaganTools), "AllaganTools");
-            if (ItemCountOwned == null || ItemCount == null || ItemCountHQ == null
-                || GetCharactersOwnedByActive == null || IsInitialized == null)
-                throw new InvalidOperationException("AllaganTools IPC delegates were not initialized.");
-        }
-
-        internal static bool Enabled => IPCSubscriber.IsReady("InventoryTools");
-
-        [EzIPC("AllaganTools.ItemCountOwned", applyPrefix: false)]
-        internal static readonly Func<uint, bool, uint[], uint> ItemCountOwned;
-
-        [EzIPC("AllaganTools.ItemCount", applyPrefix: false)]
-        internal static readonly Func<uint, ulong, uint, uint> ItemCount;
-
-        [EzIPC("AllaganTools.ItemCountHQ", applyPrefix: false)]
-        internal static readonly Func<uint, ulong, uint, uint> ItemCountHQ;
-
-        [EzIPC("AllaganTools.GetCharactersOwnedByActive", applyPrefix: false)]
-        internal static readonly Func<bool, HashSet<ulong>> GetCharactersOwnedByActive;
-
-        [EzIPC("AllaganTools.IsInitialized", applyPrefix: false)]
-        internal static readonly Func<bool> IsInitialized;
-    }
-
     internal static class AutoHook
     {
         static AutoHook()

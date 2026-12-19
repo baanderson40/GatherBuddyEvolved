@@ -16,7 +16,6 @@ namespace GatherBuddy.Gui;
 public partial class VulcanWindow
 {
     private const string BulkAddRecipesDialogId = "##bulkAddRecipes";
-    private static readonly M3PluginRequirement[] RecipeAllaganToolsPlugin = [new("InventoryTools", "Allagan Tools")];
     private readonly RecipeCraftability _recipeCraftability = new();
 
     private void DrawFilterPanel()
@@ -531,7 +530,7 @@ public partial class VulcanWindow
         DrawRecipeActions(recipe, settings);
 
         var directIngredients = RecipeManager.GetIngredients(r);
-        var useRetainers = _browserRetainerRestock && AllaganTools.Enabled;
+        var useRetainers = _browserRetainerRestock;
         var craftable = _recipeCraftability.GetQuantity(r, settings, useRetainers);
 
         var lt = r.RecipeLevelTable.Value;
@@ -551,7 +550,7 @@ public partial class VulcanWindow
         }
 
         var itemSheet = Dalamud.GameData.GetExcelSheet<Item>();
-        var showRetainer = AllaganTools.Enabled;
+        var showRetainer = RetainerItemQuery.IsReady;
         DrawIngredientSectionHeader("Ingredients", showRetainer);
         foreach (var (itemId, needed) in directIngredients)
         {
@@ -654,13 +653,8 @@ public partial class VulcanWindow
     {
         using var card = M3Card.Begin("##recipeActions", "Craft", FontAwesomeIcon.Hammer, M3.AccentFor(0));
         M3Widgets.RowNumber("Quantity##browserQty", ref _browserCraftQuantity, 1, 1, 9999);
-        if (!M3Plugins.AllLoaded(RecipeAllaganToolsPlugin))
-        {
-            _browserRetainerRestock = false;
-        }
-
-        Ui.RowDependencySwitch("Restock from retainers##browserRestock", ref _browserRetainerRestock, RecipeAllaganToolsPlugin,
-            "Withdraw missing materials from your retainers before crafting.");
+        M3Widgets.RowSwitch("Restock from retainers##browserRestock", ref _browserRetainerRestock,
+            "Withdraw missing materials from your retainers before crafting. Retainers are counted once you have opened them.");
 
         var artisanLoaded = IPCSubscriber.IsReady("Artisan");
         const string artisanTooltip = "The Artisan plugin is loaded. Unload Artisan to use Vulcan's crafting.";
@@ -815,11 +809,21 @@ public partial class VulcanWindow
         catch { return (0, 0); }
     }
 
+    private static int _retainerCountsVersion;
+
     private static int GetRetainerItemCount(uint itemId)
     {
-        if (!AllaganTools.Enabled)
+        if (!RetainerItemQuery.IsReady)
         {
             return 0;
+        }
+
+        var stockVersion = RetainerItemQuery.StockVersion;
+        if (stockVersion != _retainerCountsVersion)
+        {
+            _retainerCountsVersion = stockVersion;
+            CachedRetainerIngredientCounts.Clear();
+            RetainerIngredientRefreshTimes.Clear();
         }
 
         var now = DateTime.Now;

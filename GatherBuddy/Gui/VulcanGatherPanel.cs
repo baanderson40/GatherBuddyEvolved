@@ -285,7 +285,6 @@ public class VulcanGatherPanel
 
         ImGui.Separator();
 
-        if (AllaganTools.Enabled)
         {
             var session = CraftingGatherBridge.IsGatherOnlySessionActive;
             var countRetainer = session ? cfg.CheckRetainers && CraftingGatherBridge.GatherOnlyCountsRetainers : cfg.CheckRetainers;
@@ -308,7 +307,7 @@ public class VulcanGatherPanel
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip("Count retainer stock toward completion. Requires Allagan Tools.");
+                ImGui.SetTooltip("Count retainer stock toward completion.");
             }
         }
 
@@ -422,7 +421,7 @@ public class VulcanGatherPanel
     public void DrawDetailedItemTable(AutoGatherList list, IReadOnlyList<int> visibleItemIndices, string filterText, bool isFiltering = false,
         IReadOnlyList<IGatherable>? changeItemCandidates = null, float minWidth = 0f)
     {
-        var showRetainer = AllaganTools.Enabled;
+        var showRetainer = global::GatherBuddy.Crafting.RetainerItemQuery.IsReady;
         var usesRetainer = AutoGather.Extensions.GatherableExtensions.CanReadRetainerInventory
             && list.UsesRetainerInventory && !list.IgnoreRetainerInventory;
         var sortByUptime = GatherBuddy.Config.SortGatherWindowByUptime;

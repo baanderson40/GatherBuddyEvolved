@@ -102,6 +102,9 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         AddPage(_sidebar.Page("workshops", "Workshops", FontAwesomeIcon.Industry, SectionCraft,
             "Company workshop projects and what they still need", Panels(DrawWorkshopsPage), false));
 
+        AddPage(_sidebar.Page("retainers", "Retainers", FontAwesomeIcon.Boxes, SectionCraft,
+            "What your retainers hold, from Vulcan's own scans", Panels(DrawRetainersPage), false));
+
         AddPage(_sidebar.Page(VendorsPageId, "Vendors", FontAwesomeIcon.Store, SectionBuySell,
             "Find vendors for items and keep buy lists", Panels(DrawVendorsPage), false));
         AddPage(_sidebar.Page(MarketboardPageId, "Marketboard", FontAwesomeIcon.ChartLine, SectionBuySell,

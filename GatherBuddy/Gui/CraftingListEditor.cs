@@ -656,7 +656,6 @@ public class CraftingListEditor
     private const string ConfirmFailedMacrosDialogId = "Start crafting anyway###gbr_confirm_failed_macros";
     private const string RecipePickerPopupId = "##recipe_picker_menu";
     private const string ArtisanLoadedTooltip = "Artisan plugin is loaded. Please unload Artisan to use Vulcan's crafting system.";
-    private static readonly M3PluginRequirement[] AllaganToolsPlugin = [new("InventoryTools", "Allagan Tools")];
     private static readonly Vector4 HueQuickSynth = new(0.30f, 0.90f, 0.90f, 1f);
 
     private static float QueueRowHeight
@@ -1097,13 +1096,9 @@ public class CraftingListEditor
             }
         }
 
-        var allaganEnabled = AllaganTools.Enabled;
         var retainerRestock = _list.RetainerRestock;
-        if (Ui.RowDependencySwitch("Restock from retainers##rrr", ref retainerRestock, AllaganToolsPlugin,
-                allaganEnabled
-                    ? "Withdraw needed materials from retainers before generating the gather list. Respects HQ/NQ preferences."
-                    : "Requires Allagan Tools to be installed and enabled.",
-                enabled: allaganEnabled))
+        if (M3Widgets.RowSwitch("Restock from retainers##rrr", ref retainerRestock,
+                "Withdraw needed materials from retainers before generating the gather list. Respects HQ/NQ preferences. Retainers are counted once you have opened them."))
         {
             _list.RetainerRestock = retainerRestock;
             SaveListAndRefresh(true);
@@ -2295,7 +2290,7 @@ public class CraftingListEditor
             ConsumeFinalAvailability: true));
 
     private static bool ShouldUseRetainerCraftablePlanning(CraftingListDefinition planningList)
-        => planningList.SkipIfEnough && planningList.RetainerRestock && AllaganTools.Enabled;
+        => planningList.SkipIfEnough && planningList.RetainerRestock;
 
     private MaterialCacheSnapshot EnsureMaterialCache(string hash)
     {
@@ -2607,7 +2602,7 @@ public class CraftingListEditor
     {
         ProcessPendingInventoryChanges();
         var materials = GetDisplayMaterials();
-        var countRetainersTowardNeed = RetainerRestockEnabled && AllaganTools.Enabled;
+        var countRetainersTowardNeed = RetainerRestockEnabled;
         var retainerSnapshot = countRetainersTowardNeed
             ? GetRetainerSnapshot(materials.Keys)
             : RetainerItemSnapshot.Empty;
@@ -2761,9 +2756,18 @@ public class CraftingListEditor
         }
     }
 
+    private int _retainerStockVersion;
+
     internal RetainerItemSnapshot GetRetainerSnapshot(IEnumerable<uint> itemIds, bool forceRefresh = false)
     {
-        if (!AllaganTools.Enabled)
+        var stockVersion = RetainerItemQuery.StockVersion;
+        if (stockVersion != _retainerStockVersion)
+        {
+            _retainerStockVersion = stockVersion;
+            InvalidateRetainerSnapshot();
+        }
+
+        if (!RetainerItemQuery.IsReady)
         {
             return RetainerItemSnapshot.Empty;
         }

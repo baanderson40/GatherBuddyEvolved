@@ -29,12 +29,6 @@ public sealed partial class VendorBuyListWindow : M3PanelWindow
     private const string ListNameDialogId = "Vendor Buy List Name###VendorBuyListNamePopup";
     private const float HoldToConfirmSeconds = 0.6f;
 
-    private static readonly M3PluginRequirement[] RequiredVendorAutomationPlugins =
-    [
-        new("InventoryTools", "Allagan Tools"),
-        new(VendorAutomationRequirements.AllaganItemSearchInternalName, "Allagan Item Search"),
-    ];
-
     private static readonly M3WindowAction[] VendorWindowActions =
     [
         new("##vendor_open_vulcan", FontAwesomeIcon.Store, "Open Vulcan's Vendors page, to add items"),
@@ -326,19 +320,10 @@ public sealed partial class VendorBuyListWindow : M3PanelWindow
         var entries = new List<VendorBuyListEntry>(VendorBuyListManager.Entries);
         var pending = VendorBuyListManager.GetPendingEntryCount();
         var currencyRequirements = BuildCurrencyRequirements(entries, manager);
-        var vendorAutomationAvailable = VendorAutomationRequirements.IsAvailable;
 
         DrawActiveListHeader(manager, activeList, entries.Count, pending);
 
-        if (!vendorAutomationAvailable)
-        {
-            M3Widgets.Banner("##vendor_automation_unavailable",
-                $"{VendorAutomationRequirements.UnavailableStatusText} {VendorAutomationRequirements.UnavailableHelpText}", M3Severity.Warning,
-                FontAwesomeIcon.ExclamationTriangle);
-            ImGui.Dummy(new Vector2(0f, M3.Space1));
-        }
-
-        DrawRunControls(manager, entries.Count, pending, vendorAutomationAvailable);
+        DrawRunControls(manager, entries.Count, pending);
 
         if (entries.Count == 0)
         {
@@ -408,16 +393,14 @@ public sealed partial class VendorBuyListWindow : M3PanelWindow
         ImGui.Dummy(new Vector2(width, M3.Space2));
     }
 
-    private static void DrawRunControls(VendorBuyListManager manager, int entryCount, int pending, bool vendorAutomationAvailable)
+    private static void DrawRunControls(VendorBuyListManager manager, int entryCount, int pending)
     {
         if (!manager.IsRunning)
         {
-            var canStart = entryCount > 0 && pending > 0 && !manager.IsBusy && vendorAutomationAvailable;
-            var tooltip = !vendorAutomationAvailable ? VendorAutomationRequirements.UnavailableHelpText
-                : pending == 0 ? "Nothing on this list needs buying right now."
+            var canStart = entryCount > 0 && pending > 0 && !manager.IsBusy;
+            var tooltip = pending == 0 ? "Nothing on this list needs buying right now."
                 : "Run the active vendor list.";
-            if (M3Widgets.Button("##vendor_start", "Start list", M3ButtonStyle.Filled, FontAwesomeIcon.Play, enabled: canStart, tooltip: tooltip)
-             && vendorAutomationAvailable)
+            if (M3Widgets.Button("##vendor_start", "Start list", M3ButtonStyle.Filled, FontAwesomeIcon.Play, enabled: canStart, tooltip: tooltip))
             {
                 manager.Start();
             }
@@ -432,14 +415,6 @@ public sealed partial class VendorBuyListWindow : M3PanelWindow
                 enabled: entryCount > 0 && !manager.IsBusy, tooltip: "Hold to remove every entry from this list."))
         {
             manager.Clear();
-        }
-
-        if (!M3Plugins.AnyLoaded(RequiredVendorAutomationPlugins))
-        {
-            ImGui.SameLine();
-            var pillHeight = M3Widgets.PluginPillSize(RequiredVendorAutomationPlugins, any: true).Y;
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + MathF.Max(0f, (M3Widgets.ButtonHeight - pillHeight) * 0.5f));
-            M3Widgets.PluginPill("##vendor_plugins", RequiredVendorAutomationPlugins, any: true);
         }
 
         ImGui.Dummy(new Vector2(0f, M3.Space1));

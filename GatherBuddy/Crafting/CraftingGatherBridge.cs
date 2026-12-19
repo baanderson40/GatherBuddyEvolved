@@ -645,7 +645,7 @@ public static partial class CraftingGatherBridge
             Name = recipe.ItemResult.Value.Name.ExtractText(),
             SkipIfEnough = true,
             SkipFinalIfEnough = false,
-            RetainerRestock = retainerRestock && AllaganTools.Enabled,
+            RetainerRestock = retainerRestock,
         };
         var savedSettings = GatherBuddy.RecipeBrowserSettings.Get(recipe.RowId);
         var settings = selectedHq != null
@@ -955,17 +955,6 @@ public static partial class CraftingGatherBridge
                 _queueProcessor.Resume();
             }
             LogCollectablesHardFailState(collectableConfig.AutoTurnInHardFailReason);
-            return;
-        }
-
-        if (!CollectableTurnInRequirements.IsAvailable)
-        {
-            if (_collectablesStartPending)
-            {
-                GatherBuddy.Log.Debug("[CraftingGatherBridge] Collectables interruption was pending when neither AllaganTools nor AllaganItemSearch was loaded, resuming the queue without starting collectables");
-                ResetCollectablesInterruptionState();
-                _queueProcessor.Resume();
-            }
             return;
         }
 

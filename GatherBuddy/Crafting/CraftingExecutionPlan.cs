@@ -102,8 +102,7 @@ public sealed class CraftingExecutionPlan
     {
         var planningSnapshot = list.CreateRetainerPlanningSnapshot();
         var useRetainerCraftableAvailability = planningSnapshot.SkipIfEnough
-            && planningSnapshot.RetainerRestock
-            && (folderInventory != null || AllaganTools.Enabled);
+            && planningSnapshot.RetainerRestock;
         var resolvedPlan = BuildPlan(planningSnapshot, useRetainerCraftableAvailability && folderInventory == null, folderInventory);
         return new CraftingExecutionPlan(planningSnapshot, useRetainerCraftableAvailability, inventoryOnly, resolvedPlan, folderInventory,
             capturedGlobalMarketboard, capturedMobHunting);

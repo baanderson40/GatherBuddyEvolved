@@ -349,7 +349,7 @@ public partial class VulcanWindow
             }
         }
 
-        var showRetainer = AllaganTools.Enabled;
+        var showRetainer = RetainerItemQuery.IsReady;
         var itemSheet = Dalamud.GameData.GetExcelSheet<Item>();
         DrawIngredientSectionHeader("Workshop requirements", showRetainer);
         if (scope.Requirements.Count == 0)

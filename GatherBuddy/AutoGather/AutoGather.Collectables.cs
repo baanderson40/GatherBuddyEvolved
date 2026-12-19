@@ -15,8 +15,7 @@ namespace GatherBuddy.AutoGather
 
         private static unsafe bool HasCollectables()
         {
-            if (!GatherBuddy.Config.CollectableConfig.AutoTurnInCollectables
-             || !CollectableTurnInRequirements.IsAvailable)
+            if (!GatherBuddy.Config.CollectableConfig.AutoTurnInCollectables)
             {
                 return false;
             }

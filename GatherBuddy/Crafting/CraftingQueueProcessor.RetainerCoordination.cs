@@ -14,6 +14,10 @@ public partial class CraftingQueueProcessor
     private string _lastNavigationAdmission = string.Empty;
     private DateTime _nextNavigationAdmissionLog;
     public string RetainerCoordinationStatus { get; private set; } = string.Empty;
+    // Last restock result for the status window: skipped, no stock, partial, failed or complete.
+    public string RestockOutcomeText { get; private set; } = string.Empty;
+    private int _retainerFallbackAttempts;
+    private int _retainerWithdrawn;
 
     private bool CheckSequentialRestockShortages()
     {
@@ -42,7 +46,55 @@ public partial class CraftingQueueProcessor
         }
 
         GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: skipped (bag inventory covers the list).");
+        RestockOutcomeText = RestockOutcome.Describe(RestockOutcomeKind.SkippedBagsCover, 0, 0);
         BeginMaterialAcquisition();
+        return false;
+    }
+
+    // Non-sequential runs (Recipes, single lists): skip the bell entirely when the bags already cover every leaf material
+    // with the right quality. Read-only, so it never changes the plan. A planned precraft pull still needs the bell.
+    private bool CheckBagsCoverMaterials()
+    {
+        if (_executionPlan == null) return true;
+        if (!IsCraftPlanningInventoryReady())
+        {
+            WaitForInventory(QueueState.WaitingForRetainerTravel);
+            return false;
+        }
+
+        if (RetainerPrecraftTargets.Count > 0)
+        {
+            _checkedSequentialRestockShortages = true;
+            return true;
+        }
+
+        if (!TryCaptureUsableInventory(MaterialTargets.Keys, out var inventory)) return false;
+        _checkedSequentialRestockShortages = true;
+        var demands = _executionPlan.BuildQualityTargetsForItems(MaterialTargets);
+        foreach (var (itemId, demand) in demands)
+        {
+            var owned = inventory[itemId];
+            if (demand.ConsumeSplit(owned.NQ, owned.HQ, out _, out _).Total > 0)
+                return true;
+        }
+
+        GatherBuddy.Log.Information("[CraftingQueueProcessor] Retainer restock skipped: bag inventory already covers the craft.");
+        RetainerCoordinationStatus = "Skipped restock: bags already cover the craft";
+        RestockOutcomeText = RestockOutcome.Describe(RestockOutcomeKind.SkippedBagsCover, 0, 0);
+        if (_executionPlan.InventoryOnly)
+        {
+            _currentState = QueueState.WaitingForJobSwitch;
+            AcquisitionStatus = "Checking current inventory only; gathering and purchasing are disabled.";
+            if (QueueItems.Count == 0)
+                BlockAcquisition("No craft entries were planned.", QueueState.AcquisitionFailed);
+            else
+                SelectReadyCraft();
+        }
+        else
+        {
+            BeginMaterialAcquisition();
+        }
+
         return false;
     }
 
@@ -58,17 +110,17 @@ public partial class CraftingQueueProcessor
         if (_retainerDataWaitSince == null)
         {
             _retainerDataWaitSince = now;
-            GatherBuddy.Log.Debug($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: waiting for Allagan Tools retainer data.");
+            GatherBuddy.Log.Debug($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: waiting for retainer stock data.");
         }
-        RetainerCoordinationStatus = "Waiting for Allagan Tools retainer data";
+        RetainerCoordinationStatus = "Waiting for retainer stock data";
         if (now - _retainerDataWaitSince.Value >= TimeSpan.FromSeconds(30))
-            PauseSequentialRestock("Allagan Tools retainer data is unavailable. Check Allagan Tools and resume to retry restock.");
+            PauseSequentialRestock("Retainer stock data is unavailable. Open a retainer at a summoning bell (or check Allagan Tools if it is your stock source) and resume to retry restock.");
         return false;
     }
 
     private static bool RetainerDataReady()
     {
-        try { return RetainerItemQuery.IsReady; }
+        try { return RetainerInventoryService.Running; }
         catch (Exception ex) when (ex is not (AccessViolationException or System.Runtime.InteropServices.SEHException))
         {
             // The plugin may be visible before its IPC is registered.

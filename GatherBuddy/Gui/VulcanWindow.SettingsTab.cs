@@ -52,6 +52,17 @@ public partial class VulcanWindow
                 retainerBell.AutoNavigateToRetainerBell, v => retainerBell.AutoNavigateToRetainerBell = v);
         }
 
+        using (M3Card.Begin("vulcan_settings_retainer_stock", "Retainer stock", FontAwesomeIcon.Boxes, M3.AccentFor(1)))
+        {
+            var staleHours = GatherBuddy.Config.RetainerStaleAfterHours;
+            if (M3Widgets.RowNumber("Stale after (hours)##retainerStaleAfterSetting", ref staleHours, 1, 0, 720,
+                    supporting: "Warn when a retainer was last scanned longer ago than this. 0 turns the warning off."))
+            {
+                GatherBuddy.Config.RetainerStaleAfterHours = Math.Clamp(staleHours, 0, 720);
+                GatherBuddy.Config.Save();
+            }
+        }
+
         using (M3Card.Begin("vulcan_settings_macros", "Macros", FontAwesomeIcon.Scroll, M3.AccentFor(0)))
         {
             var config = GatherBuddy.Config;

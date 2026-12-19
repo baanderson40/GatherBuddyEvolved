@@ -266,12 +266,6 @@ public sealed class VendorPurchaseManager : IDisposable
             GatherBuddy.Log.Warning($"[VendorPurchaseManager] Unsupported purchase request for {entry.ItemName}: shopType={entry.ShopType}, menuShopType={vendor.MenuShopType}, shopId={vendor.ShopId}, sourceShopId={vendor.SourceShopId}, shopItemIndex={vendor.ShopItemIndex}, gcRankIndex={vendor.GcRankIndex}, gcCategoryIndex={vendor.GcCategoryIndex}");
             return;
         }
-        if (!VendorAutomationRequirements.IsAvailable)
-        {
-            _statusText = VendorAutomationRequirements.UnavailableStatusText;
-            GatherBuddy.Log.Debug("[VendorPurchaseManager] Blocked vendor purchase start because neither AllaganTools nor AllaganItemSearch is loaded");
-            return;
-        }
 
         Stop(ownerSessionId);
         _ownerSessionId = ownerSessionId;

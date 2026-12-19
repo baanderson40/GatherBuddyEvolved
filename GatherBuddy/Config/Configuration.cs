@@ -113,6 +113,14 @@ public partial class Configuration : IPluginConfiguration
     public Guid ActiveVendorBuyListId { get; set; } = Guid.Empty;
     public bool VendorNpcLocationsDataShareFirst { get; set; } = true;
 
+    // Hours after which a retainer scan is called stale in warnings. 0 turns the warning off. Display only.
+    public int RetainerStaleAfterHours { get; set; } = 48;
+
+    // Bumped by "Reset columns" on the Retainers table. It is part of the table id, so ImGui drops the saved layout for the old id
+    // and the reset survives reloads.
+    public int RetainerTableLayoutVersion { get; set; }
+
+
     // Weather tab
     public bool ShowWeatherNames { get; set; } = true;
 

@@ -308,6 +308,8 @@ public class CraftingStatusWindow : M3PanelWindow
                     or CraftingQueueProcessor.QueueState.WithdrawingFromRetainer
                     or CraftingQueueProcessor.QueueState.WaitingForRetainerTravel)
                 M3Text.Draw(_queueProcessor.RetainerCoordinationStatus, M3TextStyle.Muted, true);
+            if (!string.IsNullOrEmpty(_queueProcessor.RestockOutcomeText))
+                M3Text.Draw(_queueProcessor.RestockOutcomeText, M3TextStyle.Muted, true);
             if (currentState is CraftingQueueProcessor.QueueState.BlockedByMaterials or CraftingQueueProcessor.QueueState.AcquisitionFailed)
             {
                 M3Text.Draw(_queueProcessor.AcquisitionStatus, M3TextStyle.Warning, true);

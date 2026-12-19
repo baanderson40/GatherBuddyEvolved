@@ -27,7 +27,7 @@ Lets other plugins start Vulcan, AutoGather and vendor runs, track them, and get
 ```
 { "name": "Daily", "items": [ { "itemId": 5111, "quantity": 3 } ] }
 ```
-- **Vendor** (`StartList`): needs Allagan Tools or Allagan Item Search. `gilOnly` (default on) skips items sold for other currencies.
+- **Vendor** (`StartList`): `gilOnly` (default on) skips items sold for other currencies.
 ```
 { "name": "Daily", "items": [ { "itemId": 5503, "quantity": 6 } ] }
 ```

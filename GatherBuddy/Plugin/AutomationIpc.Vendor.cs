@@ -73,11 +73,6 @@ public sealed partial class AutomationIpc
             return Error(blocker);
         }
 
-        if (!VendorAutomationRequirements.IsAvailable)
-        {
-            return Error(VendorAutomationRequirements.UnavailableStatusText);
-        }
-
         // VendorBuyListManager.Update keeps these caches loading in the background.
         if (!VendorShopResolver.IsInitialized || !VendorNpcLocationCache.IsInitialized)
         {

@@ -38,6 +38,7 @@ public partial class VulcanWindow
         }
 
         DrawVendorNpcLocationDebug();
+        DrawRetainerProbeDebug();
 
         using (M3Card.Begin("##debugRepair", "Repair", FontAwesomeIcon.Wrench, M3.AccentFor(2)))
         {
@@ -130,6 +131,47 @@ public partial class VulcanWindow
 
         M3Widgets.RowValue("Source order", dataShareFirst ? "DataShare, Level, supplemental, LGB" : "LGB, Level, supplemental, DataShare");
         M3Widgets.RowValue("Cache", GetVendorNpcLocationCacheStatus());
+    }
+
+    private static void DrawRetainerProbeDebug()
+    {
+        using var card = M3Card.Begin("##debugRetainerProbe", "Retainer inventory probe", FontAwesomeIcon.Boxes, M3.AccentFor(1), M3CardStyle.Filled,
+            "Read-only diagnostic for the in-house retainer inventory work. Logs to /xllog at Information level.");
+        var watching = RetainerInventoryProbe.Watching;
+        if (M3Widgets.RowSwitch("Watch retainer containers##retainerProbeWatch", ref watching,
+                supporting: "Logs every change to the active retainer and to each retainer container's loaded state and contents."))
+        {
+            RetainerInventoryProbe.Watching = watching;
+        }
+
+        if (M3Widgets.Button("##retainerProbeDump", "Dump now", M3ButtonStyle.Tonal, FontAwesomeIcon.Search))
+        {
+            RetainerInventoryProbe.DumpNow();
+        }
+
+        ImGui.SameLine(0, M3.Space2);
+        if (M3Widgets.Button("##retainerProbeItems", "Dump item totals", M3ButtonStyle.Text, FontAwesomeIcon.List,
+                tooltip: "Logs NQ and HQ totals per item across the retainer containers that are currently loaded."))
+        {
+            RetainerInventoryProbe.DumpItems();
+        }
+
+        foreach (var line in RetainerInventoryProbe.LastLines)
+        {
+            M3Text.Draw(line, M3TextStyle.Muted, true);
+        }
+
+        var staleHours = GatherBuddy.Config.RetainerStaleAfterHours;
+        if (M3Widgets.RowNumber("Retainer scan stale after (hours, 0 = off)##retainerStaleHours", ref staleHours, 1, 0, 720))
+        {
+            GatherBuddy.Config.RetainerStaleAfterHours = staleHours;
+            GatherBuddy.Config.Save();
+        }
+
+        foreach (var line in RetainerInventoryService.Describe())
+        {
+            M3Text.Draw(line, M3TextStyle.Muted, true);
+        }
     }
 
     private static void DrawKeyboardNavigationTest()

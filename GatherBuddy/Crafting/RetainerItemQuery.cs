@@ -8,31 +8,31 @@ namespace GatherBuddy.Crafting;
 
 internal static class RetainerItemQuery
 {
-    private static readonly uint[] RetainerInventoryTypes =
-    [
-        (uint)InventoryType.RetainerCrystals,
-        (uint)InventoryType.RetainerPage1,
-        (uint)InventoryType.RetainerPage2,
-        (uint)InventoryType.RetainerPage3,
-        (uint)InventoryType.RetainerPage4,
-        (uint)InventoryType.RetainerPage5,
-        (uint)InventoryType.RetainerPage6,
-        (uint)InventoryType.RetainerPage7,
-    ];
+    // Vulcan's own retainer scans (the passive scanner). Null only while the scanner is not running.
+    internal static IRetainerStockSource? ResolveSource()
+    {
+        RetainerInventoryService.EnsureStarted();
+        return RetainerInventoryService.NativeSource;
+    }
+
+    // Changes when the native cache changes; view caches compare it to know when to rebuild.
+    public static int StockVersion
+        => RetainerInventoryService.Revision;
 
     public static bool IsReady
-        => AllaganTools.Enabled && AllaganTools.IsInitialized();
+        => ResolveSource() is { IsReady: true };
 
     public static int GetTotalCount(uint itemId)
     {
-        if (!IsReady)
+        var source = ResolveSource();
+        if (source is not { IsReady: true })
         {
             return 0;
         }
 
         try
         {
-            return ReadTotalCount(itemId);
+            return source.GetTotal(itemId);
         }
         catch (Exception ex)
         {
@@ -41,31 +41,8 @@ internal static class RetainerItemQuery
         }
     }
 
-    internal static int ReadTotalCount(uint itemId)
-        => checked((int)AllaganTools.ItemCountOwned(itemId, true, RetainerInventoryTypes));
-
     public static RetainerItemSnapshot CreateSnapshot(IEnumerable<uint> itemIds)
         => new(itemIds);
-
-    internal static HashSet<ulong> GetOwnedRetainerIds()
-    {
-        if (!IsReady)
-        {
-            return [];
-        }
-
-        try
-        {
-            var ids = new HashSet<ulong>(AllaganTools.GetCharactersOwnedByActive(false));
-            ids.Remove(0);
-            return ids;
-        }
-        catch (Exception ex)
-        {
-            GatherBuddy.Log.Debug($"[RetainerItemQuery] Failed to query owned retainer ids: {ex.Message}");
-            return [];
-        }
-    }
 }
 
 internal sealed class RetainerItemSnapshot
@@ -77,15 +54,14 @@ internal sealed class RetainerItemSnapshot
 
     public RetainerItemSnapshot(IEnumerable<uint> itemIds)
     {
-        if (!RetainerItemQuery.IsReady)
+        var source = RetainerItemQuery.ResolveSource();
+        if (source is not { IsReady: true })
         {
             IsComplete = false;
             return;
         }
 
         var isComplete = true;
-        var ownedRetainerIds = RetainerItemQuery.GetOwnedRetainerIds();
-
         var seenItemIds = new HashSet<uint>();
         foreach (var itemId in itemIds)
         {
@@ -94,7 +70,7 @@ internal sealed class RetainerItemSnapshot
                 continue;
             }
 
-            var (counts, itemComplete) = QuerySplitCounts(itemId, ownedRetainerIds);
+            var (counts, itemComplete) = QuerySplitCounts(source, itemId);
             _counts[itemId] = counts;
             isComplete &= itemComplete;
         }
@@ -111,16 +87,16 @@ internal sealed class RetainerItemSnapshot
     public RetainerItemSnapshot RefreshItems(IEnumerable<uint> itemIds)
     {
         var counts = new Dictionary<uint, (int NQ, int HQ)>(_counts);
-        if (!RetainerItemQuery.IsReady)
+        var source = RetainerItemQuery.ResolveSource();
+        if (source is not { IsReady: true })
         {
             return new RetainerItemSnapshot(counts, false);
         }
 
         var isComplete = IsComplete;
-        var ownedRetainerIds = RetainerItemQuery.GetOwnedRetainerIds();
         foreach (var itemId in itemIds.Where(id => id > 0).Distinct())
         {
-            var (itemCounts, itemComplete) = QuerySplitCounts(itemId, ownedRetainerIds);
+            var (itemCounts, itemComplete) = QuerySplitCounts(source, itemId);
             counts[itemId] = itemCounts;
             isComplete &= itemComplete;
         }
@@ -140,37 +116,17 @@ internal sealed class RetainerItemSnapshot
         return counts.NQ + counts.HQ;
     }
 
-    private static ((int NQ, int HQ) Counts, bool IsComplete) QuerySplitCounts(uint itemId, HashSet<ulong> ownedRetainerIds)
+    private static ((int NQ, int HQ) Counts, bool IsComplete) QuerySplitCounts(IRetainerStockSource source, uint itemId)
     {
         try
         {
-
-            var totalNQ = 0;
-            var totalHQ = 0;
-            foreach (var retainerId in ownedRetainerIds)
+            var (nq, hq, isComplete) = RetainerStockSnapshots.Resolve(source, itemId);
+            if (!isComplete)
             {
-                for (uint page = 10000; page <= 10006; page++)
-                {
-                    var pageHQ = (int)AllaganTools.ItemCountHQ(itemId, retainerId, page);
-                    totalHQ += pageHQ;
-                    totalNQ += (int)AllaganTools.ItemCount(itemId, retainerId, page) - pageHQ;
-                }
-
-                var crystalHQ = (int)AllaganTools.ItemCountHQ(itemId, retainerId, 12001);
-                totalHQ += crystalHQ;
-                totalNQ += (int)AllaganTools.ItemCount(itemId, retainerId, 12001) - crystalHQ;
-            }
-            var totalOwned = RetainerItemQuery.GetTotalCount(itemId);
-            var splitTotal = totalNQ + totalHQ;
-            var isComplete = true;
-            if (splitTotal < totalOwned)
-            {
-                totalNQ += totalOwned - splitTotal;
-                isComplete = false;
-                GatherBuddy.Log.Debug($"[RetainerItemQuery] Split retainer counts incomplete for item {itemId}; using pooled fallback for {totalOwned - splitTotal} item(s)");
+                GatherBuddy.Log.Debug($"[RetainerItemQuery] Split retainer counts incomplete for item {itemId} ({source.GetType().Name})");
             }
 
-            return ((Math.Max(0, totalNQ), Math.Max(0, totalHQ)), isComplete);
+            return ((nq, hq), isComplete);
         }
         catch (Exception ex)
         {

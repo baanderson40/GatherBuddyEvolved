@@ -16,7 +16,6 @@ namespace GatherBuddy.RebornUI;
 internal sealed partial class GatherBuddySettings
 {
     private static readonly M3PluginRequirement Lifestream = new("Lifestream");
-    private static readonly M3PluginRequirement AllaganTools = new("InventoryTools", "Allagan Tools");
     private static readonly M3PluginRequirement AutoHook = new("AutoHook");
     private static readonly M3PluginRequirement AutoRetainer = new("AutoRetainer");
 
@@ -67,8 +66,8 @@ internal sealed partial class GatherBuddySettings
                     using var sub = M3SubGroup.Begin();
                     SettingRows.Slider("Playback volume", null, AutoCfg.SoundPlaybackVolume, 0, 100, v => AutoCfg.SoundPlaybackVolume = v);
                 }),
-                PluginToggle("Check retainer inventories", "Use Allagan Tools to check retainer inventories when doing inventory calculations.",
-                    () => AutoCfg.CheckRetainers, v => AutoCfg.CheckRetainers = v, AllaganTools),
+                Toggle("Check retainer inventories", "Use Vulcan's retainer scans to check retainer inventories when doing inventory calculations. Open a retainer to refresh its stock.",
+                    () => AutoCfg.CheckRetainers, v => AutoCfg.CheckRetainers = v),
                 Toggle("Teleport to next timed item",
                     "Teleport to an upcoming timed node or fishing spot and wait at the aetheryte when there is nothing else to gather. "
                   + "This option has priority over going home when idle.",

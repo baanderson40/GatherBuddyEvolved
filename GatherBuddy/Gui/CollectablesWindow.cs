@@ -18,12 +18,6 @@ public sealed class CollectablesWindow : M3PanelWindow
     public const string WindowId = "Collectables###GatherBuddyCollectablesWindow";
     private const string SetupGuideDialogId = "Collectables Setup Guide###GatherBuddyCollectablesSetupGuide";
 
-    private static readonly M3PluginRequirement[] RequiredCollectablePlugins =
-    [
-        new("InventoryTools", "Allagan Tools"),
-        new(CollectableTurnInRequirements.AllaganItemSearchInternalName, "Allagan Item Search"),
-    ];
-
     private static readonly M3WindowAction[] CollectablesWindowActions =
     [
         new("##collectables_guide", FontAwesomeIcon.QuestionCircle, "Setup guide"),
@@ -115,14 +109,6 @@ public sealed class CollectablesWindow : M3PanelWindow
         using var card = M3Card.Begin("collectables_turn_in", "Turn-ins", FontAwesomeIcon.ExchangeAlt, M3.AccentFor(0), M3CardStyle.Filled,
             "Shared collectables turn-ins and purchase automation for Auto-Gather and Vulcan.");
 
-        var turnInsAvailable = CollectableTurnInRequirements.IsAvailable;
-        if (!turnInsAvailable)
-        {
-            M3Widgets.Banner("##collectables_unavailable", CollectableTurnInRequirements.UnavailableHelpText, M3Severity.Warning,
-                FontAwesomeIcon.ExclamationTriangle);
-            ImGui.Dummy(new Vector2(0f, M3.Space1));
-        }
-
         if (!config.AutoTurnInCollectables && !string.IsNullOrWhiteSpace(config.AutoTurnInHardFailReason))
         {
             M3Widgets.Banner("##collectables_hard_fail",
@@ -134,22 +120,13 @@ public sealed class CollectablesWindow : M3PanelWindow
         var running = manager.IsRunning;
         var buttonLabel = running ? "Stop run" : "Run turn-ins";
         var buttonIcon = running ? FontAwesomeIcon.Stop : FontAwesomeIcon.Play;
-        var showDependency = !M3Plugins.AnyLoaded(RequiredCollectablePlugins);
-        var pill = showDependency ? M3Widgets.PluginPillSize(RequiredCollectablePlugins, any: true) : Vector2.Zero;
         var button = new Vector2(M3Widgets.ButtonWidth(buttonIcon, buttonLabel), M3Widgets.ButtonHeight);
-        var gap = showDependency ? M3.Space2 : 0f;
-        var controlSize = new Vector2(pill.X + gap + button.X, MathF.Max(pill.Y, button.Y));
+        var controlSize = button;
 
         var row = M3SettingRow.Begin(running ? "A collectables run is going" : "Turn in now",
             running ? "Stop it here if you need to." : "Runs collectable turn-ins straight away.", controlSize);
         var origin = row.ControlPosition;
-        if (showDependency)
-        {
-            ImGui.SetCursorScreenPos(origin + new Vector2(0f, (controlSize.Y - pill.Y) * 0.5f));
-            M3Widgets.PluginPill("##collectables_plugins", RequiredCollectablePlugins, any: true);
-        }
-
-        ImGui.SetCursorScreenPos(origin + new Vector2(pill.X + gap, (controlSize.Y - button.Y) * 0.5f));
+        ImGui.SetCursorScreenPos(origin + new Vector2(0f, (controlSize.Y - button.Y) * 0.5f));
         if (running)
         {
             if (M3Widgets.Button("##collectables_stop", buttonLabel, M3ButtonStyle.Danger, buttonIcon))
@@ -157,8 +134,7 @@ public sealed class CollectablesWindow : M3PanelWindow
                 manager.Stop();
             }
         }
-        else if (M3Widgets.Button("##collectables_run", buttonLabel, M3ButtonStyle.Filled, buttonIcon, enabled: turnInsAvailable,
-                     tooltip: turnInsAvailable ? null : CollectableTurnInRequirements.UnavailableHelpText) && turnInsAvailable)
+        else if (M3Widgets.Button("##collectables_run", buttonLabel, M3ButtonStyle.Filled, buttonIcon))
         {
             manager.Start(CollectableRunSource.Manual);
         }
@@ -170,10 +146,9 @@ public sealed class CollectablesWindow : M3PanelWindow
     {
         using var card = M3Card.Begin("collectables_automation", "Automation", FontAwesomeIcon.Robot, M3.AccentFor(1));
 
-        var turnInsAvailable = CollectableTurnInRequirements.IsAvailable;
         var previousHardFailReason = config.AutoTurnInHardFailReason;
-        SettingRows.PluginSwitch("Auto turn in collectables",
-            turnInsAvailable ? "Lets Auto-Gather and Vulcan queues run collectable turn-ins automatically." : CollectableTurnInRequirements.UnavailableHelpText,
+        SettingRows.Switch("Auto turn in collectables",
+            "Lets Auto-Gather and Vulcan queues run collectable turn-ins automatically.",
             config.AutoTurnInCollectables, v =>
             {
                 config.AutoTurnInCollectables = v;
@@ -187,7 +162,7 @@ public sealed class CollectablesWindow : M3PanelWindow
                 {
                     manager.ClearStatus();
                 }
-            }, true, turnInsAvailable || config.AutoTurnInCollectables, RequiredCollectablePlugins);
+            });
 
         SettingRows.Switch("Run vendor purchase list after turn-in",
             "Runs the selected buy list after turn-ins, or during scrip-cap recovery if space must be cleared.",
@@ -378,10 +353,6 @@ public sealed class CollectablesWindow : M3PanelWindow
         ImGui.PopTextWrapPos();
 
         ImGui.Dummy(new Vector2(0f, M3.Space1));
-        M3Widgets.Banner("##collectables_guide_plugins",
-            "If turn-ins or purchase automation are unavailable, install or enable Allagan Tools or Allagan Item Search first.", M3Severity.Info,
-            FontAwesomeIcon.InfoCircle);
-
         var pressed = M3Dialog.Actions(
         [
             new M3DialogAction("Open Vulcan", M3ButtonStyle.Text, FontAwesomeIcon.Hammer),

@@ -1,3 +1,4 @@
+using System.Linq;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
@@ -74,6 +75,23 @@ internal unsafe class RetainerTaskExecutor
     private readonly CraftingFolderInventory? _folderInventory;
     private bool _withdrawalPlanBuilt;
 
+    // Pending withdrawal confirmation (plan section 9 item 1): the target is reduced when the command is sent and
+    // given back if the bag count does not rise.
+    private bool _pending;
+    private uint _pendingItemId;
+    private bool _pendingHQ;
+    private int _pendingAmount;
+    private int _pendingBagBefore;
+    private DateTime _pendingSince;
+    private bool _unmetTallied;
+    private static readonly TimeSpan WithdrawalConfirmTimeout = TimeSpan.FromSeconds(3);
+
+    // Amount planned but not withdrawn, summed over the retainers visited so far. Zero when everything arrived.
+    public int UnmetTotal { get; private set; }
+
+    // Items confirmed in the bags by this executor.
+    public int WithdrawnTotal { get; private set; }
+
     public bool IsComplete => _phase == Phase.Complete;
     public bool IsAborted  => _phase == Phase.Aborted;
     public bool NeedsBellInteraction => _phase == Phase.InteractBell;
@@ -100,9 +118,16 @@ internal unsafe class RetainerTaskExecutor
         var sequential = _folderInventory != null;
         HashSet<ulong> retainerIds;
         var retainerMgr = RetainerManager.Instance();
+        var source = RetainerItemQuery.ResolveSource();
+        if (source is not { IsReady: true })
+        {
+            PlanningFailure = "Retainer stock is not available yet. Open a retainer at a summoning bell so Vulcan can count its items, then resume.";
+            return false;
+        }
+
         if (sequential)
         {
-            if (!RetainerItemQuery.IsReady || retainerMgr == null || !retainerMgr->IsReady
+            if (retainerMgr == null || !retainerMgr->IsReady
                 || !CraftingQueueProcessor.IsCraftPlanningInventoryReady())
             {
                 PlanningFailure = "Player or retainer inventory data did not become ready. Resume to retry restock.";
@@ -117,7 +142,7 @@ internal unsafe class RetainerTaskExecutor
         }
         else
         {
-            retainerIds = RetainerItemQuery.GetOwnedRetainerIds();
+            retainerIds = source.GetOwnedRetainerIds().Where(id => id != 0).ToHashSet();
             if (retainerIds.Count == 0)
                 retainerIds = GetRetainerIdsFromManager();
             if (retainerIds.Count == 0)
@@ -158,58 +183,37 @@ internal unsafe class RetainerTaskExecutor
                 continue;
             }
 
-            var itemCountAcrossRetainers = 0;
-            foreach (var retainerId in retainerIds)
+            var allocation = RetainerStockMath.Allocate(remainingDemand, ReadRetainerStock(source, itemId, retainerIds), sequential);
+            if (allocation.Inconsistent)
             {
+                PlanningFailure = $"Retainer quality counts for item {itemId} are inconsistent. Resume to retry restock.";
+                return false;
+            }
 
-                int retainerHQ = 0, retainerNQ = 0;
-                for (uint page = 10000; page <= 10006; page++)
-                {
-                    var pageHQ = (int)AllaganTools.ItemCountHQ(itemId, retainerId, page);
-                    retainerHQ += pageHQ;
-                    retainerNQ += (int)AllaganTools.ItemCount(itemId, retainerId, page) - pageHQ;
-                }
-                var crystalPageHQ = (int)AllaganTools.ItemCountHQ(itemId, retainerId, 12001);
-                retainerHQ += crystalPageHQ;
-                retainerNQ += (int)AllaganTools.ItemCount(itemId, retainerId, 12001) - crystalPageHQ;
-                if (sequential && (retainerNQ < 0 || retainerHQ < 0))
-                {
-                    PlanningFailure = $"Retainer quality counts for item {itemId} are inconsistent. Resume to retry restock.";
-                    return false;
-                }
-                itemCountAcrossRetainers += retainerNQ + retainerHQ;
-                var updatedDemand = remainingDemand.ConsumeSplit(retainerNQ, retainerHQ, out var toTakeNQ, out var toTakeHQ);
+            if (allocation.Remaining.Total > 0 && HasUnscanned(source, itemId, retainerIds))
+            {
+                PlanningFailure = $"Some retainers have not been scanned, so stock for item {itemId} is unknown. Open each retainer once at a summoning bell, then resume.";
+                return false;
+            }
 
-                if (toTakeHQ <= 0 && toTakeNQ <= 0)
+            foreach (var take in allocation.Takes)
+            {
+                if (!perRetainerPlan.ContainsKey(take.RetainerId))
                 {
-                    continue;
+                    perRetainerPlan[take.RetainerId] = [];
                 }
 
-                if (!perRetainerPlan.ContainsKey(retainerId))
+                if (perRetainerPlan[take.RetainerId].TryGetValue(itemId, out var existing))
                 {
-                    perRetainerPlan[retainerId] = [];
-                }
-
-                if (perRetainerPlan[retainerId].TryGetValue(itemId, out var existing))
-                {
-                    perRetainerPlan[retainerId][itemId] = (existing.NeedHQ + toTakeHQ, existing.NeedNQ + toTakeNQ);
+                    perRetainerPlan[take.RetainerId][itemId] = (existing.NeedHQ + take.HQ, existing.NeedNQ + take.NQ);
                 }
                 else
                 {
-                    perRetainerPlan[retainerId][itemId] = (toTakeHQ, toTakeNQ);
+                    perRetainerPlan[take.RetainerId][itemId] = (take.HQ, take.NQ);
                 }
+            }
 
-                remainingDemand = updatedDemand;
-                if (remainingDemand.Total <= 0)
-                {
-                    break;
-                }
-            }
-            if (sequential && remainingDemand.Total > 0 && itemCountAcrossRetainers < RetainerItemQuery.ReadTotalCount(itemId))
-            {
-                PlanningFailure = $"Retainer counts for item {itemId} are incomplete. Resume to retry restock.";
-                return false;
-            }
+            remainingDemand = allocation.Remaining;
         }
 
         _perRetainerPlan = perRetainerPlan;
@@ -257,6 +261,25 @@ internal unsafe class RetainerTaskExecutor
         }
 
         return _retainersToVisit.Count > 0;
+    }
+
+    // Per-retainer stock from the configured source. A retainer the source has not scanned reports zero here;
+    // the caller checks HasUnscanned before trusting a shortfall.
+    private static IEnumerable<RetainerStockEntry> ReadRetainerStock(IRetainerStockSource source, uint itemId, IEnumerable<ulong> retainerIds)
+    {
+        var counts = source.GetCounts(itemId).ToDictionary(c => c.RetainerId);
+        foreach (var retainerId in retainerIds)
+        {
+            yield return counts.TryGetValue(retainerId, out var c) && c.IsKnown
+                ? new RetainerStockEntry(retainerId, c.NQ, c.HQ)
+                : new RetainerStockEntry(retainerId, 0, 0);
+        }
+    }
+
+    private static bool HasUnscanned(IRetainerStockSource source, uint itemId, IEnumerable<ulong> retainerIds)
+    {
+        var counts = source.GetCounts(itemId).ToDictionary(c => c.RetainerId);
+        return retainerIds.Any(id => !counts.TryGetValue(id, out var c) || !c.IsKnown);
     }
 
     private Dictionary<ulong, Dictionary<uint, (int NeedHQ, int NeedNQ)>> _perRetainerPlan = [];
@@ -479,6 +502,7 @@ internal unsafe class RetainerTaskExecutor
             var entry = _retainersToVisit[_retainerVisitIndex];
             _currentRetainerItems = BuildItemListForRetainer(entry.RetainerId);
             _currentItemIndex = 0;
+            _unmetTallied = false;
             _addonRetryCount = 0;
             _phase = Phase.WithdrawNextItem;
             Delay(500);
@@ -633,6 +657,7 @@ internal unsafe class RetainerTaskExecutor
             return HandleRetrieveDispatchFailure("Retrieve");
         }
 
+        BeginPending(target.ItemId, _lookingForHQ, _foundSlotQty);
         if (_lookingForHQ)
         {
             target.RemainingHQ -= _foundSlotQty;
@@ -687,6 +712,7 @@ internal unsafe class RetainerTaskExecutor
         var value = Math.Min(wantQty, _foundSlotQty);
 
         GatherBuddy.Log.Debug($"[RetainerTaskExecutor] Inputting quantity {value} (want={wantQty}, slot={_foundSlotQty})");
+        BeginPending(target.ItemId, _lookingForHQ, value);
         Callback.Fire(input, true, value);
 
         if (_lookingForHQ)
@@ -712,6 +738,15 @@ internal unsafe class RetainerTaskExecutor
             Delay(100);
             return CraftingTasks.TaskResult.Retry;
         }
+
+        if (_pending && !ReconcilePending())
+        {
+            Delay(150);
+            return CraftingTasks.TaskResult.Retry;
+        }
+
+        if (_phase != Phase.WaitWithdrawComplete)
+            return CraftingTasks.TaskResult.Retry;
 
         var target = _currentRetainerItems[_currentItemIndex];
 
@@ -750,6 +785,64 @@ internal unsafe class RetainerTaskExecutor
         return CraftingTasks.TaskResult.Retry;
     }
 
+    private static int BagCount(uint itemId, bool hq)
+    {
+        var inventory = InventoryManager.Instance();
+        return inventory == null ? 0 : (int)inventory->GetInventoryItemCount(itemId, hq, false, false);
+    }
+
+    private void BeginPending(uint itemId, bool hq, int amount)
+    {
+        _pending = true;
+        _pendingItemId = itemId;
+        _pendingHQ = hq;
+        _pendingAmount = amount;
+        _pendingBagBefore = BagCount(itemId, hq);
+        _pendingSince = DateTime.Now;
+    }
+
+    // True once settled (confirmed, or given back after a timeout). False while still waiting for the bags.
+    private bool ReconcilePending()
+    {
+        var decision = WithdrawalConfirmationRule.Decide(_pendingAmount, _pendingBagBefore, BagCount(_pendingItemId, _pendingHQ),
+            DateTime.Now - _pendingSince, WithdrawalConfirmTimeout, out var gained);
+        if (decision == WithdrawalConfirmation.Waiting)
+            return false;
+
+        _pending = false;
+        WithdrawnTotal += decision == WithdrawalConfirmation.Confirmed ? _pendingAmount : gained;
+        if (decision == WithdrawalConfirmation.Confirmed)
+            return true;
+
+        // The transfer did not complete. Give the missing amount back to the target and move on instead of retrying
+        // blindly (full bags or changed stock would loop); the queue rebuilds from the real inventory afterwards.
+        var missing = _pendingAmount - gained;
+        var target = _currentRetainerItems[_currentItemIndex];
+        if (_pendingHQ)
+            target.RemainingHQ += missing;
+        else
+            target.RemainingNQ += missing;
+        _currentRetainerItems[_currentItemIndex] = target;
+        GatherBuddy.Log.Warning($"[RetainerTaskExecutor] Withdrawal of item {_pendingItemId} (HQ={_pendingHQ}) did not reach the bags: expected {_pendingAmount}, gained {gained}. Moving on.");
+        ClearFoundSlot();
+        _currentItemIndex++;
+        _phase = Phase.WithdrawNextItem;
+        Delay(200);
+        return true;
+    }
+
+    private void TallyUnmet()
+    {
+        if (_unmetTallied)
+            return;
+
+        _unmetTallied = true;
+        var unmet = WithdrawalConfirmationRule.UnmetTotal(_currentRetainerItems.Select(t => (t.RemainingHQ, t.RemainingNQ)));
+        if (unmet > 0)
+            GatherBuddy.Log.Warning($"[RetainerTaskExecutor] Left a retainer with {unmet} planned item(s) not withdrawn");
+        UnmetTotal += unmet;
+    }
+
     private CraftingTasks.TaskResult HandleRetrieveDispatchFailure(string commandName)
     {
         var target = _currentItemIndex < _currentRetainerItems.Count
@@ -772,6 +865,7 @@ internal unsafe class RetainerTaskExecutor
 
     private CraftingTasks.TaskResult TickCloseRetainerInventory()
     {
+        TallyUnmet();
         var agentModule = AgentModule.Instance();
         if (agentModule == null)
         { _phase = Phase.SelectQuit; return CraftingTasks.TaskResult.Retry; }

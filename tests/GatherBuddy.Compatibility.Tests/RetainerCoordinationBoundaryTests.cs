@@ -172,7 +172,8 @@ public class RetainerCoordinationBoundaryTests
         Assert.Contains("TryCaptureUsableInventory", check);
         Assert.Contains("ConsumeSplit", check);
         Assert.Contains("PauseSequentialRestock", Calls("CraftingQueueProcessor", "WaitForRetainerData"));
-        Assert.Contains("ReadTotalCount", Calls("RetainerTaskExecutor", "BuildWithdrawalPlan"));
+        Assert.DoesNotContain("ReadTotalCount", Calls("RetainerTaskExecutor", "BuildWithdrawalPlan"));
+        Assert.Contains("ResolveSource", Calls("RetainerTaskExecutor", "BuildWithdrawalPlan"));
     }
 
     [Fact]
