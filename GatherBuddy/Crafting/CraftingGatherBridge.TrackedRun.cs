@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using GatherBuddy.Automation;
 using GatherBuddy.AutoGather.Collectables;
 using GatherBuddy.Plugin;
@@ -17,6 +18,9 @@ public static partial class CraftingGatherBridge
 
     internal static bool StartTrackedList(TrackedCraftingRun run, CraftingListDefinition list)
         => StartTrackedRun(run, () => StartSavedList(list));
+
+    internal static bool StartTrackedFolder(TrackedCraftingRun run, string name, IEnumerable<CraftingListDefinition> lists)
+        => StartTrackedRun(run, () => StartFolder(name, lists));
 
     internal static bool StartTrackedPlan(TrackedCraftingRun run, CraftingExecutionPlan plan, CraftingListConsumableSettings consumables)
         => StartTrackedRun(run, () => StartQueueCraftAndGather(plan, consumables));

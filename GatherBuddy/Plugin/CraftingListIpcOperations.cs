@@ -17,8 +17,10 @@ internal sealed class CraftingListIpcOperations : IDisposable
     private ulong _characterId;
     private bool _disposed;
 
-    private sealed class StartOperation(int? listId, uint? recipeId = null, int quantity = 1)
+    private sealed class StartOperation(int? listId, uint? recipeId = null, int quantity = 1, string? folderPath = null, bool includeSubfolders = false)
     {
+        public string? FolderPath { get; } = folderPath;
+        public bool IncludeSubfolders { get; } = includeSubfolders;
         public TrackedCraftingRun Run { get; } = new(Guid.NewGuid());
         public Guid Id => Run.Id;
         public int? ListId { get; } = listId;
@@ -37,6 +39,18 @@ internal sealed class CraftingListIpcOperations : IDisposable
             ? Error("InvalidRequest", "Provide a recipe ID and positive quantity.")
             : Enqueue(new(null, recipeId, quantity), fromCommand: false);
 
+    public string StartFolder(string folderPath, bool includeSubfolders)
+    {
+        var path = CraftingListManager.NormalizeFolderPath(folderPath);
+        return path.Length == 0
+            ? Error("InvalidRequest", "Provide a crafting folder path.")
+            : Enqueue(new(null, null, 1, path, includeSubfolders), fromCommand: false);
+    }
+
+    public bool StartCommandFolder(string folderPath, bool includeSubfolders, out string reason)
+        => TryEnqueue(new(null, null, 1, CraftingListManager.NormalizeFolderPath(folderPath), includeSubfolders),
+            fromCommand: true, out _, out reason);
+
     public bool StartCommandList(int listId, out string reason)
         => TryEnqueue(new(listId), fromCommand: true, out _, out reason);
 
@@ -46,6 +60,8 @@ internal sealed class CraftingListIpcOperations : IDisposable
     private string Enqueue(StartOperation operation, bool fromCommand)
     {
         if (!TryEnqueue(operation, fromCommand, out var code, out var reason)) return Error(code, reason);
+        if (operation.FolderPath is { } folderPath)
+            return Serialize(new { accepted = true, operationId = operation.Id, folderPath, includeSubfolders = operation.IncludeSubfolders, state = "Queued" });
         return operation.RecipeId is { } recipeId
             ? Serialize(new { accepted = true, operationId = operation.Id, recipeId, quantity = operation.Quantity, state = "Queued" })
             : Serialize(new { accepted = true, operationId = operation.Id, listId = operation.ListId, state = "Queued" });
@@ -134,6 +150,7 @@ internal sealed class CraftingListIpcOperations : IDisposable
                 found = true,
                 operationId = operation.Id,
                 listId = operation.ListId,
+                folderPath = operation.FolderPath,
                 state = operation.State,
                 message = operation.State == "Queued" ? operation.Run.Status.Message : operation.Message,
             }, JsonOptions);
@@ -183,23 +200,48 @@ internal sealed class CraftingListIpcOperations : IDisposable
                 Finish(operation, "Rejected", "The character that queued crafting is unavailable.");
                 return;
             }
-            var list = operation.ListId is { } listId
-                ? GatherBuddy.CraftingListManager.GetListByID(listId)
-                : CreateRecipeList(operation.RecipeId!.Value, operation.Quantity);
-            if (list == null)
+            bool started;
+            if (operation.FolderPath is { } folderPath)
             {
-                Finish(operation, "Rejected", operation.ListId.HasValue
-                    ? $"No saved crafting list exists with ID {operation.ListId}."
-                    : $"No recipe found with ID {operation.RecipeId}.");
-                return;
+                var manager = GatherBuddy.CraftingListManager;
+                if (!manager.TryResolveFolderPath(folderPath, out var resolved))
+                {
+                    Finish(operation, "Rejected", $"No crafting folder exists at '{folderPath}'.");
+                    return;
+                }
+
+                var folderLists = manager.GetListsForFolderRun(resolved, operation.IncludeSubfolders)
+                    .Where(CraftingGatherBridge.HasFolderWork).ToArray();
+                if (folderLists.Length == 0)
+                {
+                    Finish(operation, "Rejected", $"Folder '{resolved}' has no lists with enabled recipes.");
+                    return;
+                }
+
+                started = CraftingGatherBridge.StartTrackedFolder(operation.Run, CraftingListManager.FormatFolderPath(resolved), folderLists);
             }
-            if (list.Recipes.Count == 0)
+            else
             {
-                Finish(operation, "Rejected", "Cannot start an empty crafting list.");
-                return;
+                var list = operation.ListId is { } listId
+                    ? GatherBuddy.CraftingListManager.GetListByID(listId)
+                    : CreateRecipeList(operation.RecipeId!.Value, operation.Quantity);
+                if (list == null)
+                {
+                    Finish(operation, "Rejected", operation.ListId.HasValue
+                        ? $"No saved crafting list exists with ID {operation.ListId}."
+                        : $"No recipe found with ID {operation.RecipeId}.");
+                    return;
+                }
+                if (list.Recipes.Count == 0)
+                {
+                    Finish(operation, "Rejected", "Cannot start an empty crafting list.");
+                    return;
+                }
+
+                started = CraftingGatherBridge.StartTrackedList(operation.Run, list);
             }
 
-            if (!CraftingGatherBridge.StartTrackedList(operation.Run, list))
+            if (!started)
             {
                 if (operation.Run.CancelRequested)
                     Finish(operation, "Rejected", "Cancelled before crafting began.", "Cancelled");

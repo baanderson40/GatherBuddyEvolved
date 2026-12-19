@@ -96,7 +96,7 @@ public partial class GatherBuddy
 
         _commands["/vulcan"] = new CommandInfo(OnVulcan)
         {
-            HelpMessage = "Open Vulcan, start work with craft or craft-list, or manage the latest command run with status and cancel.",
+            HelpMessage = "Open Vulcan, start work with craft, craft-list or craft-folder, or manage the latest command run with status and cancel.",
             ShowInHelp = true,
         };
 
@@ -375,6 +375,12 @@ public partial class GatherBuddy
             return;
         }
 
+        if (parts[0].Equals("craft-folder", StringComparison.OrdinalIgnoreCase))
+        {
+            OnVulcanCraftFolder(trimmed[parts[0].Length..].Trim());
+            return;
+        }
+
         _vulcanWindow?.OpenToList(trimmed);
     }
 
@@ -556,6 +562,34 @@ public partial class GatherBuddy
         var reason = "Crafting run service is unavailable.";
         if (Ipc?.CraftingLists.StartCommandRecipe(recipe.Value.RowId, quantity, out reason) == true)
             Communicator.Print($"Queued: {itemName} x{quantity}. Use /vulcan status or /vulcan cancel.");
+        else Communicator.PrintError(reason);
+    }
+
+    private void OnVulcanCraftFolder(string argument)
+    {
+        if (!CraftingFolderCommand.TryParse(argument, out var path, out var includeSubfolders, out var error))
+        {
+            Communicator.Print(error);
+            return;
+        }
+
+        if (!CraftingListManager.TryResolveFolderPath(path, out var folder))
+        {
+            Communicator.Print($"No crafting folder found at '{path}'.");
+            return;
+        }
+
+        var runnable = CraftingListManager.GetListsForFolderRun(folder, includeSubfolders).Count(CraftingGatherBridge.HasFolderWork);
+        if (runnable == 0)
+        {
+            Communicator.Print($"Crafting folder '{folder}' has no lists with enabled recipes"
+                + (includeSubfolders ? "." : "; add --include-subfolders to include nested lists."));
+            return;
+        }
+
+        var reason = "Crafting run service is unavailable.";
+        if (Ipc?.CraftingLists.StartCommandFolder(folder, includeSubfolders, out reason) == true)
+            Communicator.Print($"Queued crafting folder '{folder}' ({runnable} {(runnable == 1 ? "list" : "lists")}). Use /vulcan status or /vulcan cancel.");
         else Communicator.PrintError(reason);
     }
 

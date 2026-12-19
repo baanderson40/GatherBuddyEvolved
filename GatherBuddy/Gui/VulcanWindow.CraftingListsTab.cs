@@ -307,6 +307,13 @@ public partial class VulcanWindow
                 !CraftingGatherBridge.HasFolderRun && GatherBuddy.CraftingListManager.CountListsInFolderTree(folderPath) > 0))
             OpenQueueFolderDialog(folderPath);
 
+        if (M3Menu.Item("##folder_copy_command", "Copy craft command", FontAwesomeIcon.Terminal,
+                tooltip: "Copy /vulcan craft-folder for this folder. Add --include-subfolders to include nested lists."))
+        {
+            ImGui.SetClipboardText(CraftingFolderCommand.FormatFolder(CraftingListManager.NormalizeFolderPath(folderPath), false));
+            M3Snackbar.Show($"Copied craft command for {CraftingListManager.FormatFolderPath(folderPath)}.", severity: M3Severity.Success);
+        }
+
         M3Menu.Divider();
         var canDelete = GatherBuddy.CraftingListManager.CanDeleteFolder(folderPath);
         if (M3Menu.Item("##folder_delete", "Delete folder", FontAwesomeIcon.Trash, canDelete,
@@ -404,10 +411,11 @@ public partial class VulcanWindow
             CopyTeamCraftLink(list);
         }
 
-        if (M3Menu.Item("##list_copy_id", "Copy List ID", FontAwesomeIcon.Clipboard))
+        if (M3Menu.Item("##list_copy_command", "Copy craft command", FontAwesomeIcon.Terminal,
+                tooltip: "Copy /vulcan craft-list for this list."))
         {
-            ImGui.SetClipboardText(list.ID.ToString());
-            M3Snackbar.Show($"Copied list ID {list.ID} for {list.Name}.", severity: M3Severity.Success);
+            ImGui.SetClipboardText(CraftingFolderCommand.FormatList(list.ID));
+            M3Snackbar.Show($"Copied craft command for {list.Name}.", severity: M3Severity.Success);
         }
 
         M3Menu.Divider();

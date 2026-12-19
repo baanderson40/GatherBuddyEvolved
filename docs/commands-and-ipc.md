@@ -51,6 +51,7 @@ The four item/fish gathering commands also accept `alarm` to use the last trigge
 | `/vulcan <list ID or list name>` | Open a saved crafting list. |
 | `/vulcan craft <recipe ID or item name> [quantity]` | Start a temporary list for one recipe. Quantity defaults to `1`. Use the recipe ID if the item name matches multiple recipes. |
 | `/vulcan craft-list <list ID or exact list name>` | Start Gather + Craft for a saved list using its settings. |
+| `/vulcan craft-folder [--include-subfolders] [--] <folder path>` | Queue the lists in a folder like Queue Folder, honoring each list's repeat count. Nested lists are included only with `--include-subfolders`. Right-click a list or folder in Vulcan and choose **Copy craft command** to get the command. |
 | `/vulcan status` | Show the latest command-started crafting run and confirmed progress across its batches. |
 | `/vulcan cancel` | Cancel the active command-started crafting run after settling in-flight work. |
 | `/vvendor` | Open the Vulcan Vendors tab. |
@@ -127,7 +128,8 @@ the call. Use `IsAutoGatherEnabled` to read the current state separately.
 | `GatherBuddyEvolved.CraftingList.Version` | Function | None | `int`: contract version, currently `1`. |
 | `GatherBuddyEvolved.CraftingList.Start` | Function | `int listId` | `string` (JSON): `{ accepted, operationId, listId, state }` or `{ accepted: false, errorCode, error }`. Acceptance means queued, not started. |
 | `GatherBuddyEvolved.CraftingList.GetStartStatus` | Function | `string operationId` | `string` (JSON): `{ found, operationId, listId, state, message }` or `{ found: false, errorCode }`. |
-| `GatherBuddyEvolved.CraftingRun.Version` | Function | None | `int`: contract version, currently `1`. |
+| `GatherBuddyEvolved.CraftingRun.Version` | Function | None | `int`: contract version, currently `2`. Version 2 added `StartFolder`. |
+| `GatherBuddyEvolved.CraftingRun.StartFolder` | Function | `string folderPath`, `bool includeSubfolders` | `string` (JSON): `{ accepted, operationId, folderPath, includeSubfolders, state }` or `{ accepted: false, errorCode, error }`. The path is the full folder path, such as `Workshops/Sub Stuff`, matched case-insensitively. Lists run in Queue Folder order with their own repeat counts. A missing folder, or one with no enabled recipes, is rejected through the operation status and result. |
 | `GatherBuddyEvolved.CraftingRun.StartRecipe` | Function | `uint recipeId`, `int quantity` | `string` (JSON): `{ accepted, operationId, recipeId, quantity, state }` or `{ accepted: false, errorCode, error }`. `recipeId` is the recipe row ID, not its output item ID. |
 | `GatherBuddyEvolved.CraftingRun.GetStatus` | Function | `string operationId` | `string` (JSON): `{ found, cancelRequested, status }` or `{ found: false, errorCode }`. |
 | `GatherBuddyEvolved.CraftingRun.GetResult` | Function | `string operationId` | `string` (JSON): `{ found, available, operationId, result }` when finished, or `{ found, available: false, operationId, state }` while active. An invalid or unknown ID returns `{ found: false, errorCode }`. |

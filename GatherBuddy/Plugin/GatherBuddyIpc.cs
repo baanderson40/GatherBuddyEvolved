@@ -52,7 +52,10 @@ public sealed class GatherBuddyIpc : IDisposable
         => CraftingLists.GetStatus(operationId);
 
     [EzIPC("CraftingRun.Version")]
-    public int CraftingRunVersion() => 1;
+    public int CraftingRunVersion() => 2;
+
+    [EzIPC("CraftingRun.StartFolder")]
+    public string StartFolder(string folderPath, bool includeSubfolders) => CraftingLists.StartFolder(folderPath, includeSubfolders);
 
     [EzIPC("CraftingRun.StartRecipe")]
     public string StartRecipe(uint recipeId, int quantity) => CraftingLists.StartRecipe(recipeId, quantity);

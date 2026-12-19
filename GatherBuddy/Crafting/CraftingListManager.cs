@@ -202,6 +202,32 @@ public class CraftingListManager
         return SortedFolderPaths(folders, GetFolderDisplayName);
     }
 
+    /// <summary>Matches a typed folder path, ignoring case, against the folders that exist.</summary>
+    public bool TryResolveFolderPath(string? folderPath, out string resolved)
+    {
+        var normalized = NormalizeFolderPath(folderPath);
+        resolved = string.Empty;
+        if (normalized.Length == 0) return false;
+        foreach (var known in GetKnownFolderPaths())
+        {
+            if (!known.Equals(normalized, StringComparison.OrdinalIgnoreCase)) continue;
+            resolved = known;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Lists a folder run queues, in queue order: the folder's own lists, then each subfolder's when requested.</summary>
+    public List<CraftingListDefinition> GetListsForFolderRun(string folderPath, bool includeSubfolders)
+    {
+        var lists = GetListsInFolder(folderPath);
+        if (!includeSubfolders) return lists;
+        foreach (var child in GetDirectSubfolderPaths(folderPath))
+            lists.AddRange(GetListsForFolderRun(child, true));
+        return lists;
+    }
+
     public IReadOnlyList<string> GetAllFolderPaths()
         => SortedFolderPaths(GetKnownFolderPaths(), FormatFolderPath);
 
