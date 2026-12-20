@@ -145,52 +145,6 @@ public partial class VulcanWindow
     }
 
     private static void DrawVulcanRepairConfig()
-    {
-        var config = GatherBuddy.Config.VulcanRepairConfig;
-        SettingRows.Switch("Enable repair", "Repair your gear between crafts when needed.", config.Enabled, v => config.Enabled = v);
-        SettingRows.Slider("Repair threshold", "Repair when the lowest gear condition drops below this percentage.",
-            config.RepairThreshold, 0, 99, v => config.RepairThreshold = v);
-        SettingRows.Switch("Prioritize NPC repair", "Use an NPC mender when one is available and you have enough gil; otherwise repair yourself.",
-            config.PrioritizeNPCRepair, v => config.PrioritizeNPCRepair = v);
-
-        if (!config.PrioritizeNPCRepair)
-        {
-            return;
-        }
-
-        using var sub = M3SubGroup.Begin();
-        var npcs = RepairNPCHelper.RepairNPCs;
-        var current = config.PreferredRepairNPC;
-        var index = 0;
-        if (current != null)
-        {
-            var found = npcs.FindIndex(n => n.DataId == current.DataId);
-            index = found >= 0 ? found + 1 : 0;
-        }
-
-        var supporting = npcs.Count == 0
-            ? "The list of menders is still loading."
-            : "The mender to travel to when repairs are needed. Current Zone NPCs uses any mender nearby.";
-        if (!M3Widgets.RowCombo("Preferred repair NPC", ref index, npcs.Count + 1,
-                i => i == 0 ? "Current Zone NPCs" : $"{npcs[i - 1].Name} - {GetTerritoryName(npcs[i - 1].TerritoryType)}",
-                supporting, search: true))
-        {
-            return;
-        }
-
-        if (index <= 0 || index > npcs.Count)
-        {
-            config.PreferredRepairNPC = null;
-            config.PreferredRepairNPCDataId = 0;
-        }
-        else
-        {
-            var npc = npcs[index - 1];
-            config.PreferredRepairNPC = npc;
-            config.PreferredRepairNPCDataId = npc.DataId;
-        }
-
-        GatherBuddy.Config.Save();
-    }
+        => SharedSettingsRows.Repair();
 
 }

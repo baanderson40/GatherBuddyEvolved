@@ -1308,116 +1308,33 @@ public partial class CraftingQueueProcessor
             _tasks.Add(() => CraftingTasks.TaskExitCraft());
         }
 
-        var canSelfRepair = RepairManager.CanRepairAny();
-        var hasRepairNPC = RepairManager.RepairNPCNearby(out var npc);
-        var prioritizeNPC = GatherBuddy.Config.VulcanRepairConfig.PrioritizeNPCRepair;
-        var preferredNPC = GatherBuddy.Config.VulcanRepairConfig.PreferredRepairNPC;
-
-        if (prioritizeNPC && preferredNPC != null)
+        // Same method order and fallback as Auto Gather: the preferred method first, the other when it is not possible.
+        var choice = RepairPlanner.Choose(RepairManager.CanRepairAny());
+        switch (choice.Method)
         {
-            if (hasRepairNPC && npc != null && npc.BaseId == preferredNPC.DataId)
-            {
-                var repairPrice = RepairManager.GetNPCRepairPrice();
-                var gilCount = InventoryManager.Instance()->GetInventoryItemCount(1);
-
-                if (gilCount >= repairPrice)
-                {
-                    GatherBuddy.Log.Information($"[CraftingQueueProcessor] Using nearby preferred NPC repair (cost: {repairPrice} gil)");
-                    _tasks.Add(() => CraftingTasks.TaskInteractWithRepairNPC());
-                    _tasks.Add(() => CraftingTasks.TaskSelectRepairFromMenu());
-                    _tasks.Add(() => CraftingTasks.TaskExecuteRepair());
-                    _tasks.Add(() => CraftingTasks.TaskCloseRepairWindow());
-                    _tasks.Add(() => { TransitionFromRepairComplete(); return CraftingTasks.TaskResult.Done; });
-                    return;
-                }
-                else
-                {
-                    GatherBuddy.Log.Warning($"[CraftingQueueProcessor] Not enough gil for NPC repair ({gilCount}/{repairPrice})");
-                }
-            }
-        }
-
-        if (prioritizeNPC && preferredNPC != null)
-        {
-            var repairPrice = RepairManager.GetNPCRepairPrice();
-            var gilCount = InventoryManager.Instance()->GetInventoryItemCount(1);
-
-            if (gilCount >= repairPrice)
-            {
-                GatherBuddy.Log.Information($"[CraftingQueueProcessor] Navigating to preferred repair NPC: {preferredNPC.Name}");
-                _tasks.Add(() => CraftingTasks.TaskNavigateToRepairNPC(preferredNPC));
+            case RepairMethod.Npc:
+                GatherBuddy.Log.Information(choice.NavigateTo != null
+                    ? $"[CraftingQueueProcessor] Navigating to repair NPC: {choice.NavigateTo.Name}"
+                    : "[CraftingQueueProcessor] Using nearby repair NPC");
+                if (choice.NavigateTo is { } target)
+                    _tasks.Add(() => CraftingTasks.TaskNavigateToRepairNPC(target));
                 _tasks.Add(() => CraftingTasks.TaskInteractWithRepairNPC());
                 _tasks.Add(() => CraftingTasks.TaskSelectRepairFromMenu());
                 _tasks.Add(() => CraftingTasks.TaskExecuteRepair());
                 _tasks.Add(() => CraftingTasks.TaskCloseRepairWindow());
                 _tasks.Add(() => { TransitionFromRepairComplete(); return CraftingTasks.TaskResult.Done; });
                 return;
-            }
-            else
-            {
-                GatherBuddy.Log.Warning($"[CraftingQueueProcessor] Not enough gil for NPC repair ({gilCount}/{repairPrice})");
-            }
-        }
-
-        if (prioritizeNPC && preferredNPC == null && hasRepairNPC && npc != null)
-        {
-            var repairPrice = RepairManager.GetNPCRepairPrice();
-            var gilCount = InventoryManager.Instance()->GetInventoryItemCount(1);
-
-            if (gilCount >= repairPrice)
-            {
-                GatherBuddy.Log.Information($"[CraftingQueueProcessor] Using nearby repair NPC (no preferred set, cost: {repairPrice} gil)");
-                _tasks.Add(() => CraftingTasks.TaskInteractWithRepairNPC());
-                _tasks.Add(() => CraftingTasks.TaskSelectRepairFromMenu());
-                _tasks.Add(() => CraftingTasks.TaskExecuteRepair());
+            case RepairMethod.Self:
+                GatherBuddy.Log.Information("[CraftingQueueProcessor] Using self-repair");
+                _tasks.Add(() => CraftingTasks.TaskOpenRepairWindow());
+                _tasks.Add(() => CraftingTasks.TaskExecuteRepair(isSelfRepair: true));
+                _tasks.Add(() => CraftingTasks.TaskWaitForRepairAutoClose());
                 _tasks.Add(() => CraftingTasks.TaskCloseRepairWindow());
                 _tasks.Add(() => { TransitionFromRepairComplete(); return CraftingTasks.TaskResult.Done; });
                 return;
-            }
-            else
-            {
-                GatherBuddy.Log.Warning($"[CraftingQueueProcessor] Not enough gil for NPC repair ({gilCount}/{repairPrice})");
-            }
         }
 
-        if (prioritizeNPC && preferredNPC == null && !hasRepairNPC)
-        {
-            var currentZoneNPC = FindNearestRepairNPCInCurrentZone();
-            if (currentZoneNPC != null)
-            {
-                var repairPrice = RepairManager.GetNPCRepairPrice();
-                var gilCount = InventoryManager.Instance()->GetInventoryItemCount(1);
-
-                if (gilCount >= repairPrice)
-                {
-                    GatherBuddy.Log.Information($"[CraftingQueueProcessor] Navigating to nearest repair NPC in current zone: {currentZoneNPC.Name}");
-                    _tasks.Add(() => CraftingTasks.TaskNavigateToRepairNPC(currentZoneNPC));
-                    _tasks.Add(() => CraftingTasks.TaskInteractWithRepairNPC());
-                    _tasks.Add(() => CraftingTasks.TaskSelectRepairFromMenu());
-                    _tasks.Add(() => CraftingTasks.TaskExecuteRepair());
-                    _tasks.Add(() => CraftingTasks.TaskCloseRepairWindow());
-                    _tasks.Add(() => { TransitionFromRepairComplete(); return CraftingTasks.TaskResult.Done; });
-                    return;
-                }
-                else
-                {
-                    GatherBuddy.Log.Warning($"[CraftingQueueProcessor] Not enough gil for NPC repair ({gilCount}/{repairPrice})");
-                }
-            }
-        }
-
-        if (canSelfRepair)
-        {
-            GatherBuddy.Log.Information("[CraftingQueueProcessor] Using self-repair");
-            _tasks.Add(() => CraftingTasks.TaskOpenRepairWindow());
-            _tasks.Add(() => CraftingTasks.TaskExecuteRepair(isSelfRepair: true));
-            _tasks.Add(() => CraftingTasks.TaskWaitForRepairAutoClose());
-            _tasks.Add(() => CraftingTasks.TaskCloseRepairWindow());
-            _tasks.Add(() => { TransitionFromRepairComplete(); return CraftingTasks.TaskResult.Done; });
-            return;
-        }
-
-        GatherBuddy.Log.Error("[CraftingQueueProcessor] Cannot repair: no dark matter and no repair NPC available");
+        GatherBuddy.Log.Error($"[CraftingQueueProcessor] Cannot repair: {choice.Reason}");
         _tasks.Add(() => { CompleteQueue(); return CraftingTasks.TaskResult.Abort; });
     }
 

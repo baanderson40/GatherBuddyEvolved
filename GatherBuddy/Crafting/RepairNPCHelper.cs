@@ -21,6 +21,12 @@ public static class RepairNPCHelper
 {
     public static List<RepairNPCData> RepairNPCs { get; } = [];
 
+    private static readonly (uint DataId, uint Territory, Vector3 Position)[] KnownPlacements =
+    [
+        // Erkenbaud, New Gridania (territory 132).
+        (1000394, 132, new Vector3(24.826416f, -8f, 93.18677f)),
+    ];
+
     public static void PopulateRepairNPCs()
     {
         try
@@ -93,6 +99,7 @@ public static class RepairNPCHelper
             }
 
             var addedDataIds = new HashSet<uint>();
+            var lgbCount = 0;
 
             foreach (var instance in allNpcInstances)
             {
@@ -115,7 +122,71 @@ public static class RepairNPCHelper
                     TerritoryType = instance.TerritoryId,
                     RepairIndex = npcData.RepairIndex
                 });
+                lgbCount++;
             }
+
+            // Menders the planevent scan did not place: look them up in the Level sheet and supplemental NPC places.
+            var missing = new HashSet<uint>();
+            var names = new Dictionary<uint, string>();
+            foreach (var (dataId, info) in repairNPCsByDataId)
+            {
+                if (addedDataIds.Contains(dataId))
+                    continue;
+                missing.Add(dataId);
+                names[dataId] = info.Name;
+            }
+
+            var filled = 0;
+            if (missing.Count > 0)
+            {
+                var found = Vulcan.Vendors.VendorNpcLocationCache.ResolveStandalone(missing, names);
+                foreach (var (dataId, locations) in found)
+                {
+                    foreach (var location in locations)
+                    {
+                        if (location.TerritoryId == 0 || excludedTerritories.Contains(location.TerritoryId))
+                            continue;
+                        RepairNPCs.Add(new RepairNPCData
+                        {
+                            DataId = dataId,
+                            Name = repairNPCsByDataId[dataId].Name,
+                            Position = location.Position,
+                            TerritoryType = location.TerritoryId,
+                            RepairIndex = repairNPCsByDataId[dataId].RepairIndex
+                        });
+                        addedDataIds.Add(dataId);
+                        filled++;
+                        break;
+                    }
+                }
+            }
+
+            // Placements confirmed in game that the data scans do not produce. They replace any scanned entry for the same NPC.
+            foreach (var known in KnownPlacements)
+            {
+                if (!repairNPCsByDataId.TryGetValue(known.DataId, out var info))
+                    continue;
+                if (RepairNPCs.RemoveAll(n => n.DataId == known.DataId) == 0)
+                    filled++;
+                RepairNPCs.Add(new RepairNPCData
+                {
+                    DataId = known.DataId,
+                    Name = info.Name,
+                    Position = known.Position,
+                    TerritoryType = known.Territory,
+                    RepairIndex = info.RepairIndex
+                });
+                addedDataIds.Add(known.DataId);
+            }
+
+            var unplaced = new List<string>();
+            foreach (var dataId in missing)
+                if (!addedDataIds.Contains(dataId))
+                    unplaced.Add($"{names[dataId]} ({dataId})");
+            GatherBuddy.Log.Information(
+                $"[RepairNPCHelper] {repairNPCsByDataId.Count} mender NPCs in game data; {lgbCount} placed from planevent, {filled} from Level/NPC place data, {unplaced.Count} without a known location.");
+            if (unplaced.Count > 0)
+                GatherBuddy.Log.Debug($"[RepairNPCHelper] Menders without a location: {string.Join(", ", unplaced)}");
 
             RepairNPCs.Sort((first, second) =>
             {
@@ -139,6 +210,8 @@ public static class RepairNPCHelper
     public static void RestorePreferredNPC()
     {
         var config = GatherBuddy.Config.VulcanRepairConfig;
+        if (config.FallbackRepairNPCDataId != 0)
+            config.FallbackRepairNPC = RepairNPCs.Find(npc => npc.DataId == config.FallbackRepairNPCDataId);
         if (config.PreferredRepairNPCDataId != 0)
         {
             config.PreferredRepairNPC = RepairNPCs.Find(npc => npc.DataId == config.PreferredRepairNPCDataId);
@@ -155,6 +228,7 @@ public static class RepairNPCHelper
 
     private static void BuildNPCInstancesFromLgbFiles(List<TerritoryType> territoryTypes, List<(uint DataId, uint TerritoryId, Vector3 Position)> instances)
     {
+        var lgbFailures = 0;
         foreach (var territoryType in territoryTypes)
         {
             try
@@ -191,10 +265,15 @@ public static class RepairNPCHelper
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                lgbFailures++;
+                GatherBuddy.Log.Debug($"[RepairNPCHelper] Could not read planevent for territory {territoryType.RowId}: {ex.Message}");
             }
         }
+
+        if (lgbFailures > 0)
+            GatherBuddy.Log.Debug($"[RepairNPCHelper] {lgbFailures} territories failed to scan");
     }
 
     private static LgbFile? GetLgbFile(TerritoryType territoryType, string lgbFileName)

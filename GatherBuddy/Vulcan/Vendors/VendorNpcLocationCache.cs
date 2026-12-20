@@ -156,6 +156,20 @@ public static class VendorNpcLocationCache
             : Array.Empty<VendorNpcLocation>();
 
 
+    // One-off lookup for other features (repair menders). Uses the Level sheet and supplemental NPC places; it never touches the shared vendor cache.
+    public static Dictionary<uint, List<VendorNpcLocation>> ResolveStandalone(IReadOnlySet<uint> npcIds, IReadOnlyDictionary<uint, string> npcNames)
+    {
+        var result = new Dictionary<uint, List<VendorNpcLocation>>();
+        var mapSheet = Dalamud.GameData.GetExcelSheet<Map>();
+        if (mapSheet == null || npcIds.Count == 0)
+            return result;
+
+        ResolveFromLevelSheet(result, npcIds, npcNames, mapSheet);
+        ResolveFromSupplementalNpcPlaces(result, npcIds, npcNames, mapSheet);
+        ResolveFromKnownNpcOverrides(result, npcIds, npcNames, mapSheet);
+        return result;
+    }
+
     private static void StartBuild()
     {
         _initialized = false;

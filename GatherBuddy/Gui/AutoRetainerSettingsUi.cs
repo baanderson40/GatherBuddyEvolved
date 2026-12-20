@@ -1,5 +1,7 @@
 using Dalamud.Bindings.ImGui;
 using GatherBuddy.Automation;
+using GatherBuddy.RebornUI;
+using GatherBuddy.RebornUI.Settings;
 
 namespace GatherBuddy.Gui;
 
@@ -8,21 +10,14 @@ internal static class AutoRetainerSettingsUi
     public static void Draw()
     {
         var config = GatherBuddy.Config.AutoGatherConfig;
-        var whenFinished = config.EnableAutoRetainerWhenFinished;
-        if (ImGui.Checkbox("Enable AutoRetainer Multi-mode when finished", ref whenFinished))
-        {
-            AutoRetainerCompletionPreference.SetEnabled(whenFinished);
-            GatherBuddy.Config.Save();
-        }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Shared by GBR and Vulcan. After successful gathering or a completed crafting queue and cleanup, enable continuous AutoRetainer using its own settings. Changes update an active crafting queue; gathering captures this preference when it starts. Turning this off cancels a pending handoff. Does not alter mid-run AutoRetainer waiting.");
+        // Same dependency badge and disabled switch as the main window; saved choices are kept when AutoRetainer is missing.
+        SettingRows.PluginSwitch("Enable AutoRetainer Multi-mode when finished",
+            "Shared by GBR and Vulcan. After successful gathering or a completed crafting queue and cleanup, enable continuous AutoRetainer using its own settings. Changes update an active crafting queue; gathering captures this preference when it starts. Turning this off cancels a pending handoff. Does not alter mid-run AutoRetainer waiting.",
+            config.EnableAutoRetainerWhenFinished, AutoRetainerCompletionPreference.SetEnabled, GatherBuddySettings.AutoRetainer);
+        SettingRows.PluginSwitch("Wait for AutoRetainer Multi-mode",
+            "Shared by GBR gathering and Vulcan queues. Safely yields for one AR pass, returns to the original character, then resumes.",
+            config.AutoRetainerMultiMode, v => config.AutoRetainerMultiMode = v, GatherBuddySettings.AutoRetainer);
         var enabled = config.AutoRetainerMultiMode;
-        if (ImGui.Checkbox("Wait for AutoRetainer Multi-mode", ref enabled))
-        {
-            config.AutoRetainerMultiMode = enabled;
-            GatherBuddy.Config.Save();
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Shared by GBR gathering and Vulcan queues. Safely yields for one AR pass, returns to the original character, then resumes.");
         if (enabled)
         {
             ImGui.TextWrapped("Requires AutoRetainer single-pass IPC and Lifestream for character return.");

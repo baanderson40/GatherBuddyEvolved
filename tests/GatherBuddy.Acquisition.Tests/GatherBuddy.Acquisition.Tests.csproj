@@ -58,6 +58,7 @@
     <Compile Include="../../GatherBuddy/Crafting/RetainerInventoryRows.cs" Link="Production/RetainerInventoryRows.cs" />
     <Compile Include="../../GatherBuddy/Crafting/WithdrawalConfirmation.cs" Link="Production/WithdrawalConfirmation.cs" />
     <Compile Include="../../GatherBuddy/Crafting/RetainerTableModel.cs" Link="Production/RetainerTableModel.cs" />
+    <Compile Include="../../GatherBuddy/Crafting/RepairSelection.cs" Link="Production/RepairSelection.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CraftingFolderCommand.cs" Link="Production/CraftingFolderCommand.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CollectableCraftOutputCounter.cs" Link="Production/CollectableCraftOutputCounter.cs" />
     <Compile Include="../../GatherBuddy/Crafting/CollectablesQueueInterruptionPolicy.cs" Link="Production/CollectablesQueueInterruptionPolicy.cs" />

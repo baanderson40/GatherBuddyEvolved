@@ -2,6 +2,7 @@ using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using GatherBuddy.Automation;
+using GatherBuddy.Crafting;
 using GatherBuddy.Helpers;
 using GatherBuddy.Plugin;
 using Lumina.Excel.Sheets;
@@ -14,7 +15,8 @@ public unsafe partial class AutoGather
     private Item? EquipmentNeedingRepair()
     {
         const int defaultThreshold = 5;
-        var threshold = GatherBuddy.Config.AutoGatherConfig.DoRepair ? GatherBuddy.Config.AutoGatherConfig.RepairThreshold : defaultThreshold;
+        var repairConfig = GatherBuddy.Config.VulcanRepairConfig;
+        var threshold = repairConfig.Enabled ? repairConfig.RepairThreshold : defaultThreshold;
 
         var equippedItems = InventoryManager.Instance()->GetInventoryContainer(InventoryType.EquippedItems);
         for (var i = 0; i < equippedItems->Size; i++)
@@ -67,6 +69,26 @@ public unsafe partial class AutoGather
         return false;
     }
 
+    private static bool? Step(Func<Crafting.CraftingTasks.TaskResult> task)
+        => task() switch
+        {
+            Crafting.CraftingTasks.TaskResult.Done => true,
+            Crafting.CraftingTasks.TaskResult.Retry => false,
+            _ => null,
+        };
+
+    // NPC repair reuses the crafting queue's mender tasks: travel, interact, open the repair window, repair, close.
+    private void QueueNpcRepair(RepairChoice choice)
+    {
+        TaskManager.Enqueue(() => Crafting.CraftingTasks.ResetRepairState(), "Reset repair state.");
+        if (choice.NavigateTo is { } target)
+            TaskManager.Enqueue(() => Step(() => Crafting.CraftingTasks.TaskNavigateToRepairNPC(target)), 180000, true, "Travel to repair NPC.");
+        TaskManager.Enqueue(() => Step(Crafting.CraftingTasks.TaskInteractWithRepairNPC), 15000, true, "Interact with repair NPC.");
+        TaskManager.Enqueue(() => Step(Crafting.CraftingTasks.TaskSelectRepairFromMenu), 15000, true, "Open the repair window.");
+        TaskManager.Enqueue(() => Step(() => Crafting.CraftingTasks.TaskExecuteRepair()), 30000, true, "Repair at the NPC.");
+        TaskManager.Enqueue(() => Step(Crafting.CraftingTasks.TaskCloseRepairWindow), 15000, true, "Close the repair window.");
+    }
+
     private bool RepairIfNeeded()
     {
         if (Dalamud.Conditions[ConditionFlag.Mounted] || Player.Job is not 16 /* MIN */ and not 17 /* BTN */ and not 18 /* FSH */)
@@ -81,26 +103,29 @@ public unsafe partial class AutoGather
             return false;
         }
 
-        if (!GatherBuddy.Config.AutoGatherConfig.DoRepair)
+        if (!GatherBuddy.Config.VulcanRepairConfig.Enabled)
         {
             Communicator.PrintError("Your gear is almost broken. Repair it before enabling Auto-Gather.");
             AbortAutoGather("Repairs needed.");
             return true;
         }
 
-        if (!HasRepairJob((Item)itemToRepair))
+        // Self-repair needs the repair job level and Dark Matter; otherwise (or when NPC repair is preferred) a mender is used.
+        var choice = RepairPlanner.Choose(HasRepairJob((Item)itemToRepair) && HasDarkMatter((Item)itemToRepair));
+        if (choice.Method == RepairMethod.None)
         {
-            AbortAutoGather("Repairs needed, but no repair job found.");
-            return true;
-        }
-        if (!HasDarkMatter((Item)itemToRepair))
-        {
-            AbortAutoGather("Repairs needed, but no dark matter found.");
+            AbortAutoGather($"Repairs needed, but {choice.Reason}.");
             return true;
         }
 
         AutoStatus = "Repairing...";
         StopNavigation();
+
+        if (choice.Method == RepairMethod.Npc)
+        {
+            QueueNpcRepair(choice);
+            return true;
+        }
 
         var delay = (int)GatherBuddy.Config.AutoGatherConfig.ExecutionDelay;
         if (RepairAddon == null)
@@ -162,21 +187,18 @@ public unsafe partial class AutoGather
             return false;
         }
 
-        if (!GatherBuddy.Config.AutoGatherConfig.DoRepair)
+        if (!GatherBuddy.Config.VulcanRepairConfig.Enabled)
         {
             Communicator.PrintError("Your gear is almost broken. Repair it before enabling Auto-Gather.");
             AbortAutoGather("Repairs needed.");
             return true;
         }
 
-        if (!HasRepairJob((Item)itemToRepair))
+        // Self-repair needs the repair job level and Dark Matter; otherwise (or when NPC repair is preferred) a mender is used.
+        var choice = RepairPlanner.Choose(HasRepairJob((Item)itemToRepair) && HasDarkMatter((Item)itemToRepair));
+        if (choice.Method == RepairMethod.None)
         {
-            AbortAutoGather("Repairs needed, but no repair job found.");
-            return true;
-        }
-        if (!HasDarkMatter((Item)itemToRepair))
-        {
-            AbortAutoGather("Repairs needed, but no dark matter found.");
+            AbortAutoGather($"Repairs needed, but {choice.Reason}.");
             return true;
         }
 
@@ -199,6 +221,20 @@ public unsafe partial class AutoGather
         {
             QueueQuitFishingTasks();
             TaskManager.Enqueue(() => !IsFishing, 5000, "Wait until fishing stopped.");
+        }
+
+        if (choice.Method == RepairMethod.Npc)
+        {
+            QueueNpcRepair(choice);
+            TaskManager.Enqueue(() =>
+            {
+                if (GatherBuddy.Config.AutoGatherConfig.UseAutoHook && AutoHook.Enabled)
+                {
+                    AutoHook.SetPluginState?.Invoke(true);
+                    AutoHook.SetAutoStartFishing?.Invoke(true);
+                }
+            });
+            return true;
         }
 
         if (RepairAddon == null)

@@ -16,6 +16,84 @@ internal static class SharedSettingsRows
     private static Config.Configuration Config
         => GatherBuddy.Config;
 
+    public static void Repair()
+    {
+        var config = Config.VulcanRepairConfig;
+        SettingRows.Switch("Repair gear when needed", "Repair your gear automatically while crafting (Vulcan) and gathering (Auto Gather, including fishing).",
+            config.Enabled, v => config.Enabled = v);
+        if (!config.Enabled)
+            return;
+
+        using var sub = M3SubGroup.Begin();
+        SettingRows.Slider("Repair threshold", "Repair when the lowest gear condition drops to this percentage.",
+            config.RepairThreshold, 0, 99, v => config.RepairThreshold = v);
+        SettingRows.Switch("Prefer NPC mender", "Use a mender first when you have the gil, and repair yourself if that is not possible. Off: repair yourself first (needs the repair job level and Dark Matter), and use a mender if you cannot.",
+            config.PrioritizeNPCRepair, v => config.PrioritizeNPCRepair = v);
+
+        var npcs = Crafting.RepairNPCHelper.RepairNPCs;
+        var index = 0;
+        if (config.PreferredRepairNPC != null)
+        {
+            var found = npcs.FindIndex(n => n.DataId == config.PreferredRepairNPC.DataId);
+            index = found >= 0 ? found + 1 : 0;
+        }
+
+        var supporting = npcs.Count == 0
+            ? "The list of menders is still loading."
+            : "The mender to travel to when a mender is used. Current Zone NPCs uses the nearest mender in this zone.";
+        if (M3Widgets.RowCombo("Preferred repair NPC", ref index, npcs.Count + 1,
+                i => i == 0 ? "Current Zone NPCs" : $"{npcs[i - 1].Name} - {TerritoryName(npcs[i - 1].TerritoryType)}",
+                supporting, search: true))
+        {
+            if (index <= 0 || index > npcs.Count)
+            {
+                config.PreferredRepairNPC = null;
+                config.PreferredRepairNPCDataId = 0;
+            }
+            else
+            {
+                config.PreferredRepairNPC = npcs[index - 1];
+                config.PreferredRepairNPCDataId = npcs[index - 1].DataId;
+            }
+
+            Config.Save();
+        }
+
+        if (config.PreferredRepairNPC != null)
+            return;
+
+        // Current Zone NPCs: if this zone has no usable mender, travel to this one instead.
+        var fallbackIndex = 0;
+        if (config.FallbackRepairNPC != null)
+        {
+            var found = npcs.FindIndex(n => n.DataId == config.FallbackRepairNPC.DataId);
+            fallbackIndex = found >= 0 ? found + 1 : 0;
+        }
+
+        if (!M3Widgets.RowCombo("Fallback repair NPC", ref fallbackIndex, npcs.Count + 1,
+                i => i == 0 ? "None" : $"{npcs[i - 1].Name} - {TerritoryName(npcs[i - 1].TerritoryType)}",
+                "Used when no mender in the current zone can be used. None: stop and run your return command instead.", search: true))
+            return;
+
+        if (fallbackIndex <= 0 || fallbackIndex > npcs.Count)
+        {
+            config.FallbackRepairNPC = null;
+            config.FallbackRepairNPCDataId = 0;
+        }
+        else
+        {
+            config.FallbackRepairNPC = npcs[fallbackIndex - 1];
+            config.FallbackRepairNPCDataId = npcs[fallbackIndex - 1].DataId;
+        }
+
+        Config.Save();
+    }
+
+    private static string TerritoryName(uint territoryId)
+        => Dalamud.GameData.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>()?.TryGetRow(territoryId, out var territory) == true
+            ? territory.PlaceName.ValueNullable?.Name.ExtractText() ?? "Unknown"
+            : "Unknown";
+
     public static void Theme()
     {
         if (SettingRows.Combo("Theme", "Changes window backgrounds and text colors. Applies to both windows.",

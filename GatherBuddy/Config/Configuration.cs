@@ -282,6 +282,13 @@ public partial class Configuration : IPluginConfiguration
                 config.StandardSolverConfig ??= new();
                 changed |= config.VulcanRepairConfig == null;
                 config.VulcanRepairConfig ??= new();
+                if (!config.VulcanRepairConfig.SharedWithAutoGather)
+                {
+                    // Merge the two old enable toggles. If they disagreed, repair stays off rather than turning on silently.
+                    config.VulcanRepairConfig.Enabled &= config.AutoGatherConfig.DoRepair;
+                    config.VulcanRepairConfig.SharedWithAutoGather = true;
+                    changed = true;
+                }
                 changed |= config.VulcanMateriaConfig == null;
                 config.VulcanMateriaConfig ??= new();
                 changed |= config.VulcanRetainerBellConfig == null;
@@ -604,4 +611,13 @@ public class VulcanRepairConfig
     public RepairNPCData? PreferredRepairNPC { get; set; } = null;
 
     public uint PreferredRepairNPCDataId { get; set; } = 0;
+
+    // Used when "Current Zone NPCs" is selected and this zone has no usable mender.
+    [JsonIgnore]
+    public RepairNPCData? FallbackRepairNPC { get; set; } = null;
+
+    public uint FallbackRepairNPCDataId { get; set; } = 0;
+
+    // The same settings now drive Vulcan crafting and Auto Gather. Set once the two old toggles were merged.
+    public bool SharedWithAutoGather { get; set; }
 }

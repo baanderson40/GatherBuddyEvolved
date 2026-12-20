@@ -17,7 +17,7 @@ internal sealed partial class GatherBuddySettings
 {
     private static readonly M3PluginRequirement Lifestream = new("Lifestream");
     private static readonly M3PluginRequirement AutoHook = new("AutoHook");
-    private static readonly M3PluginRequirement AutoRetainer = new("AutoRetainer");
+    internal static readonly M3PluginRequirement AutoRetainer = new("AutoRetainer");
 
     private static readonly M3Segment[] AutoHookPresetSegments =
     [
@@ -126,19 +126,7 @@ internal sealed partial class GatherBuddySettings
                     () => AutoCfg.UseHookTimers, v => AutoCfg.UseHookTimers = v, AutoHook),
                 Custom("Manual preset generator AutoHook preset generate fish", DrawManualPresetGenerator)),
             new M3SettingsGroup("advanced", "Advanced", FontAwesomeIcon.Wrench, null,
-                Custom("Repair gear when needed repair threshold durability", () =>
-                {
-                    SettingRows.Switch("Repair gear when needed", "Repair gear when it is almost broken.",
-                        AutoCfg.DoRepair, v => AutoCfg.DoRepair = v);
-                    if (!AutoCfg.DoRepair)
-                    {
-                        return;
-                    }
-
-                    using var sub = M3SubGroup.Begin();
-                    SettingRows.Slider("Repair threshold", "The percentage of durability at which you will repair your gear.",
-                        AutoCfg.RepairThreshold, 1, 100, v => AutoCfg.RepairThreshold = v);
-                }),
+                Custom("Repair gear when needed repair threshold durability NPC mender preferred repair", SharedSettingsRows.Repair),
                 Toggle("Enable materia extraction", "Automatically extract materia from items with a complete spiritbond.",
                     () => AutoCfg.DoMaterialize, v => AutoCfg.DoMaterialize = v),
                 Custom("Enable aetherial reduction always reduce all items", () =>
@@ -179,9 +167,9 @@ internal sealed partial class GatherBuddySettings
                         AutoCfg.AutoRetainerDelayForTimedNodes, v => AutoCfg.AutoRetainerDelayForTimedNodes = v);
                 }),
                 Custom("Enable AutoRetainer Multi-mode when finished", () =>
-                    SettingRows.Switch("Enable AutoRetainer Multi-mode when finished",
+                    SettingRows.PluginSwitch("Enable AutoRetainer Multi-mode when finished",
                         "Shared with Vulcan. After successful gathering or a completed crafting queue and cleanup, enable continuous AutoRetainer using its own settings. Changes update an active crafting queue; gathering captures this preference when it starts. Turning this off cancels a pending handoff.",
-                        AutoCfg.EnableAutoRetainerWhenFinished, AutoRetainerCompletionPreference.SetEnabled)),
+                        AutoCfg.EnableAutoRetainerWhenFinished, AutoRetainerCompletionPreference.SetEnabled, AutoRetainer)),
                 Toggle("Diadem auto-aethercannon",
                     "Automatically target and fire the aethercannon at nearby enemies when the gauge is ready (200 or more). "
                   + "Only fires while not pathing, with a 2 second cooldown between uses.",
