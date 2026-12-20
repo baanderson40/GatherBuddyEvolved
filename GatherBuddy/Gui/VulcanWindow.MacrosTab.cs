@@ -184,9 +184,9 @@ public partial class VulcanWindow
     {
         using var card = M3Card.Begin("##macroPreview", "Preview", FontAwesomeIcon.Eye, M3.AccentFor(2), subtitle: $"{macro.Name}, {macro.Actions.Count} actions");
         M3Text.Draw("Minimum stats, optional", M3TextStyle.Label);
-        M3Widgets.RowNumber("Craftsmanship##previewMinCraft", ref _previewMinCraft, 10, 0);
-        M3Widgets.RowNumber("Control##previewMinCtrl", ref _previewMinCtrl, 10, 0);
-        M3Widgets.RowNumber("CP##previewMinCP", ref _previewMinCP, 5, 0);
+        CompactNumberField.Row("Craftsmanship##previewMinCraft", ref _previewMinCraft, 10, 0);
+        CompactNumberField.Row("Control##previewMinCtrl", ref _previewMinCtrl, 10, 0);
+        CompactNumberField.Row("CP##previewMinCP", ref _previewMinCP, 5, 0);
         _previewMinCraft = Math.Max(0, _previewMinCraft);
         _previewMinCtrl = Math.Max(0, _previewMinCtrl);
         _previewMinCP = Math.Max(0, _previewMinCP);
@@ -351,9 +351,9 @@ public partial class VulcanWindow
         using (M3Card.Begin("##macroStats", "Minimum stats", FontAwesomeIcon.ChartBar, M3.AccentFor(0),
                    subtitle: $"Created {macro.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm}"))
         {
-            M3Widgets.RowNumber("Craftsmanship##editMinCraft", ref _editingMacroMinCraft, 10, 0);
-            M3Widgets.RowNumber("Control##editMinCtrl", ref _editingMacroMinCtrl, 10, 0);
-            M3Widgets.RowNumber("CP##editMinCP", ref _editingMacroMinCP, 5, 0);
+            CompactNumberField.Row("Craftsmanship##editMinCraft", ref _editingMacroMinCraft, 10, 0);
+            CompactNumberField.Row("Control##editMinCtrl", ref _editingMacroMinCtrl, 10, 0);
+            CompactNumberField.Row("CP##editMinCP", ref _editingMacroMinCP, 5, 0);
             _editingMacroMinCraft = Math.Max(0, _editingMacroMinCraft);
             _editingMacroMinCtrl = Math.Max(0, _editingMacroMinCtrl);
             _editingMacroMinCP = Math.Max(0, _editingMacroMinCP);

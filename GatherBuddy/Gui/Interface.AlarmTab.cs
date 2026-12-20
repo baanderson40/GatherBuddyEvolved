@@ -210,7 +210,7 @@ public partial class Interface
         ImGui.TableNextColumn();
         var secondOffset = alarm.SecondOffset;
         var prevActiveId = ImGuiP.GetActiveID();
-        if (M3Widgets.NumberField("##offset", ref secondOffset, offsetWidth, 10, 0, RealTime.SecondsPerDay, "s"))
+        if (CompactNumberField.Draw("##offset", ref secondOffset, offsetWidth, 10, 0, RealTime.SecondsPerDay, "s"))
         {
             _plugin.AlarmManager.ChangeAlarmOffset(group, alarmIdx, Math.Clamp(secondOffset, 0, RealTime.SecondsPerDay));
         }
@@ -391,7 +391,7 @@ public partial class Interface
         DrawTimedItemCombo("##item", ref _alarmCache.NewItemIdx);
         ImGui.TableNextColumn();
         var prevNewOffsetActiveId = ImGuiP.GetActiveID();
-        M3Widgets.NumberField("##offset", ref _alarmCache.NewSecondOffset, offsetWidth, 10, 0, RealTime.SecondsPerDay, "s");
+        CompactNumberField.Draw("##offset", ref _alarmCache.NewSecondOffset, offsetWidth, 10, 0, RealTime.SecondsPerDay, "s");
         Ui.TrackActiveInput(ref _alarmCache.ActiveOffsetInputId, prevNewOffsetActiveId);
         ImGui.TableNextColumn();
         Ui.CenterInRow(rowHeight, M3Widgets.CheckboxHitSize().Y);

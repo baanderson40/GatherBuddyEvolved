@@ -311,7 +311,7 @@ public partial class VulcanWindow
 
         using (M3Card.Begin("##workshopMakeList", "Make a crafting list", FontAwesomeIcon.ListUl, M3.AccentFor(1)))
         {
-            if (M3Widgets.RowNumber("Times", ref _workshopLoopCount, 1, 1, 999, supporting: "How many times to make this selection."))
+            if (CompactNumberField.Row("Times", ref _workshopLoopCount, 1, 1, 999, supporting: "How many times to make this selection."))
             {
                 _workshopLoopCount = Math.Max(1, _workshopLoopCount);
             }

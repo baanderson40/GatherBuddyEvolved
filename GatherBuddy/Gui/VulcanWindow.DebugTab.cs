@@ -1,3 +1,4 @@
+using GatherBuddy.RebornUI;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using GatherBuddy.Crafting;
@@ -30,7 +31,7 @@ public partial class VulcanWindow
         using (M3Card.Begin("##debugMenus", "Context menus", FontAwesomeIcon.Bars, M3.AccentFor(0)))
         {
             var maxRecentLists = GatherBuddy.Config.MaxRecentCraftingListsInContextMenu;
-            if (M3Widgets.RowNumber("Recent lists in menus", ref maxRecentLists, 1, 1, 50, supporting: "How many recent crafting lists context menus offer."))
+            if (CompactNumberField.Row("Recent lists in menus", ref maxRecentLists, 1, 1, 50, supporting: "How many recent crafting lists context menus offer."))
             {
                 GatherBuddy.Config.MaxRecentCraftingListsInContextMenu = Math.Clamp(maxRecentLists, 1, 50);
                 GatherBuddy.Config.Save();
@@ -162,7 +163,7 @@ public partial class VulcanWindow
         }
 
         var staleHours = GatherBuddy.Config.RetainerStaleAfterHours;
-        if (M3Widgets.RowNumber("Retainer scan stale after (hours, 0 = off)##retainerStaleHours", ref staleHours, 1, 0, 720))
+        if (CompactNumberField.Row("Retainer scan stale after (hours, 0 = off)##retainerStaleHours", ref staleHours, 1, 0, 720))
         {
             GatherBuddy.Config.RetainerStaleAfterHours = staleHours;
             GatherBuddy.Config.Save();

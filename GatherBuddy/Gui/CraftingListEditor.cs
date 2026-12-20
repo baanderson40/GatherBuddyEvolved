@@ -1035,7 +1035,7 @@ public class CraftingListEditor
     {
         using var card = M3Card.Begin("##queue_options_card", "Queue options", FontAwesomeIcon.SlidersH, M3.AccentFor(1));
         var repeatCount = _list.RepeatCount;
-        if (M3Widgets.RowNumber("Repeat list", ref repeatCount, 1, 1, CraftingListDefinition.MaxRepeatCount,
+        if (CompactNumberField.Row("Repeat list", ref repeatCount, 1, 1, CraftingListDefinition.MaxRepeatCount,
                 supporting: "Total runs when starting this list directly. Each run gathers and crafts separately and keeps its own final outputs."))
         {
             _list.RepeatCount = repeatCount;
@@ -1189,7 +1189,7 @@ public class CraftingListEditor
             M3Widgets.NumberFieldWidth(_searchQuantity.ToString(CultureInfo.InvariantCulture), true),
             true));
         var prevSearchActiveId = ImGuiP.GetActiveID();
-        M3Widgets.NumberField("##quantity", ref _searchQuantity, searchQtyWidth, 1, 1);
+        CompactNumberField.Draw("##quantity", ref _searchQuantity, searchQtyWidth, 1, 1);
         Ui.TrackActiveInput(ref _activeSearchQuantityInputId, prevSearchActiveId);
         M3Tooltip.Hovered("How many times to craft it");
         ImGui.SameLine(0, M3.Space2);
@@ -1941,7 +1941,7 @@ public class CraftingListEditor
         var quantity = item.Quantity;
         var step = io.KeyShift ? 100 : io.KeyCtrl ? 10 : 1;
         var prevActiveId = ImGuiP.GetActiveID();
-        if (M3Widgets.NumberField("##qty", ref quantity, quantityWidth, step, 1))
+        if (CompactNumberField.Draw("##qty", ref quantity, quantityWidth, step, 1))
         {
             quantity = Math.Max(1, quantity);
             if (quantity != item.Quantity)

@@ -56,7 +56,7 @@ internal static class SettingRows
         string? unit = null, bool enabled = true)
     {
         var value = current;
-        if (!M3Widgets.RowNumber(label, ref value, step, min, max, unit, supporting, enabled))
+        if (!CompactNumberField.Row(label, ref value, step, min, max, unit, supporting, enabled))
         {
             return false;
         }

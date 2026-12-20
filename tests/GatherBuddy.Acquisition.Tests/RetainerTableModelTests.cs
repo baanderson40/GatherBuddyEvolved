@@ -133,3 +133,38 @@ public class RetainerTableModelTests
         Assert.Equal(("Item 1", "Retainer 1", 4, 1), (row.ItemName, row.RetainerName, row.NQ, row.HQ));
     }
 }
+
+public class RetainerGroupingTests
+{
+    private static readonly DateTime T = new(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc);
+
+    private static readonly RetainerTableRow[] All =
+    [
+        new(1, "Copper Ore", 11, "Alpha", 10, 0, T, false),
+        new(1, "Copper Ore", 12, "Beta", 5, 3, T.AddHours(-60), true),
+        new(2, "Rock Salt", 11, "Alpha", 7, 0, T, false),
+    ];
+
+    [Fact]
+    public void MultiRetainerItemGetsTotalThenDetailsAndSingleStaysSingle()
+    {
+        var rows = RetainerTableRows.Group(new RetainerTableQuery().Apply(All), All);
+
+        Assert.Equal([RetainerDisplayKind.Total, RetainerDisplayKind.Detail, RetainerDisplayKind.Detail, RetainerDisplayKind.Single], rows.Select(r => r.Kind).ToArray());
+        var total = rows[0].Row;
+        Assert.Equal((15, 3, 18, "All retainers", true), (total.NQ, total.HQ, total.Total, total.RetainerName, total.IsStale));
+        Assert.Equal(T.AddHours(-60), total.CapturedAtUtc);
+    }
+
+    [Fact]
+    public void RetainerFilterNarrowsDetailsButTotalCountsEveryRetainer()
+    {
+        var filtered = new RetainerTableQuery { Retainers = [12] }.Apply(All);
+
+        var rows = RetainerTableRows.Group(filtered, All);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(18, rows[0].Row.Total);
+        Assert.Equal("Beta", rows[1].Row.RetainerName);
+    }
+}

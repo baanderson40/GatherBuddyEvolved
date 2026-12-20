@@ -211,7 +211,8 @@ public partial class VulcanWindow
             DrawRetainerFilterRow();
 
             var rows = _retQuery.Apply(_retRows, VisibleRetainerColumns());
-            Ui.ClippedDraw(rows, DrawRetainerRow, ImGui.GetTextLineHeightWithSpacing());
+            var display = RetainerTableRows.Group(rows, _retRows);
+            Ui.ClippedDraw(display, DrawRetainerRow, ImGui.GetTextLineHeightWithSpacing());
             if (rows.Count == 0)
             {
                 ImGui.TableNextRow();
@@ -371,8 +372,17 @@ public partial class VulcanWindow
         ImGui.EndCombo();
     }
 
-    private void DrawRetainerRow(RetainerTableRow row)
+    private void DrawRetainerRow(RetainerDisplayRow display)
     {
+        var row = display.Row;
+        var detail = display.Kind == RetainerDisplayKind.Detail;
+        // Per-retainer lines sit slightly dimmer than the total line above them.
+        if (detail)
+        {
+            var color = ImGui.GetStyle().Colors[(int)ImGuiCol.Text];
+            ImGui.PushStyleColor(ImGuiCol.Text, color with { W = color.W * 0.65f });
+        }
+
         ImGui.TableNextRow();
         for (var i = 0; i < RetainerColumns.Length; i++)
         {
@@ -384,7 +394,11 @@ public partial class VulcanWindow
             switch (RetainerColumns[i].Column)
             {
                 case RetainerTableColumn.Item:
+                    if (detail)
+                        ImGui.Indent(14f * M3.Scale);
                     ImGui.TextUnformatted(row.ItemName);
+                    if (detail)
+                        ImGui.Unindent(14f * M3.Scale);
                     break;
                 case RetainerTableColumn.Retainer:
                     ImGui.TextUnformatted(row.RetainerName);
@@ -408,6 +422,9 @@ public partial class VulcanWindow
                     break;
             }
         }
+
+        if (detail)
+            ImGui.PopStyleColor();
     }
 
     private static string Describe(RetainerPageRow row)

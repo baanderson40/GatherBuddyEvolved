@@ -180,8 +180,49 @@ internal sealed class RetainerTableQuery
         => asc ? rows.ThenBy(key, cmp) : rows.ThenByDescending(key, cmp);
 }
 
+internal enum RetainerDisplayKind
+{
+    // The only retainer holding the item.
+    Single,
+    // Sum over every scanned retainer holding an item that several retainers hold.
+    Total,
+    // One retainer's share under a total row.
+    Detail,
+}
+
+internal readonly record struct RetainerDisplayRow(RetainerTableRow Row, RetainerDisplayKind Kind);
+
 internal static class RetainerTableRows
 {
+    public const string AllRetainersLabel = "All retainers";
+
+    // Groups already filtered and sorted rows by item, in order of first appearance. An item held by several retainers gets a
+    // total line (counting every scanned retainer, not just the filtered ones) followed by its detail lines.
+    public static IReadOnlyList<RetainerDisplayRow> Group(IReadOnlyList<RetainerTableRow> filtered, IReadOnlyList<RetainerTableRow> all)
+    {
+        var byItemAll = all.GroupBy(r => r.ItemId).ToDictionary(g => g.Key, g => g.ToList());
+        var result = new List<RetainerDisplayRow>();
+        foreach (var group in filtered.GroupBy(r => r.ItemId))
+        {
+            var holders = byItemAll.TryGetValue(group.Key, out var list) ? list : group.ToList();
+            if (holders.Count <= 1)
+            {
+                foreach (var row in group)
+                    result.Add(new(row, RetainerDisplayKind.Single));
+                continue;
+            }
+
+            var first = group.First();
+            var captured = holders.Select(r => r.CapturedAtUtc).Where(t => t.HasValue).DefaultIfEmpty(null).Min();
+            result.Add(new(new RetainerTableRow(first.ItemId, first.ItemName, 0, AllRetainersLabel,
+                holders.Sum(r => r.NQ), holders.Sum(r => r.HQ), captured, holders.Any(r => r.IsStale)), RetainerDisplayKind.Total));
+            foreach (var row in group)
+                result.Add(new(row, RetainerDisplayKind.Detail));
+        }
+
+        return result;
+    }
+
     // Flattens page rows into one row per (retainer, item). Retainers with no items (empty or never scanned) have no rows.
     public static IReadOnlyList<RetainerTableRow> Build(
         IEnumerable<RetainerPageRow> pages,

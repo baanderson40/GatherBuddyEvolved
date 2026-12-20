@@ -793,7 +793,7 @@ public sealed partial class VendorBuyListWindow : M3PanelWindow
         {
             ImGui.TableNextColumn();
             var prevActiveId = ImGuiP.GetActiveID();
-            if (M3Widgets.NumberField($"##vendorBuyListTarget_{entry.Id}", ref targetCount, wantWidth, 1, 1, 99999,
+            if (CompactNumberField.Draw($"##vendorBuyListTarget_{entry.Id}", ref targetCount, wantWidth, 1, 1, 99999,
                     enabled: !(isActive || manager.IsBusy)))
             {
                 manager.UpdateTargetQuantity(entry.Id, (uint)System.Math.Max(1, targetCount));

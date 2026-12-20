@@ -389,7 +389,7 @@ public partial class VulcanWindow
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + M3.Space2);
         using var group = ImRaii.Group();
         M3Widgets.SectionLabel("Quantity");
-        M3Widgets.NumberField("##ContextQty", ref _contextMenuAddQuantity, width, 1, 1, 9999);
+        CompactNumberField.Draw("##ContextQty", ref _contextMenuAddQuantity, width, 1, 1, 9999);
         M3Widgets.SectionLabel("New list");
         var createEnter = Ui.TextField("##NewListName", "List name", ref _contextMenuNewListName, width, 128).SubmittedWithEnter;
         M3Widgets.LabeledCheckbox("Ephemeral##ctxNewListEphemeral", ref _contextMenuNewListEphemeral,
@@ -652,7 +652,7 @@ public partial class VulcanWindow
     private void DrawRecipeActions(ExtendedRecipe recipe, RecipeCraftSettings? settings)
     {
         using var card = M3Card.Begin("##recipeActions", "Craft", FontAwesomeIcon.Hammer, M3.AccentFor(0));
-        M3Widgets.RowNumber("Quantity##browserQty", ref _browserCraftQuantity, 1, 1, 9999);
+        CompactNumberField.Row("Quantity##browserQty", ref _browserCraftQuantity, 1, 1, 9999);
         M3Widgets.RowSwitch("Restock from retainers##browserRestock", ref _browserRetainerRestock,
             "Withdraw missing materials from your retainers before crafting. Retainers are counted once you have opened them.");
 

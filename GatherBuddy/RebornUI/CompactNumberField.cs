@@ -30,7 +30,15 @@ internal static class CompactNumberField
         return ImGui.CalcTextSize(text).X + ImGui.CalcTextSize("0").X + 22f * scale + diameter * 2f + 6f * scale;
     }
 
-    public static bool Draw(string id, ref int value, float width, int step, int min, int max)
+    /// <summary>Drop-in for <c>M3Widgets.NumberField</c>: same arguments, smaller stepper glyphs.</summary>
+    public static bool Draw(string id, ref int value, float width, int step, int min, int max = int.MaxValue,
+        string? unit = null, bool enabled = true)
+    {
+        using var disabled = ImRaii.Disabled(!enabled);
+        return DrawCore(id, ref value, width, step, min, max, unit);
+    }
+
+    private static bool DrawCore(string id, ref int value, float width, int step, int min, int max, string? unit)
     {
         var frame = ImGui.GetFrameCount();
         if (_editDirty && _editFrame < frame - 1)
@@ -50,6 +58,8 @@ internal static class CompactNumberField
 
         var textMinX = topLeft.X + 12f * scale;
         var textMaxX = bottomRight.X - 10f * scale - diameter * 2f;
+        var unitWidth = string.IsNullOrEmpty(unit) ? 0f : ImGui.CalcTextSize(unit).X + 4f * scale;
+        textMaxX -= unitWidth;
         ImGui.SetCursorScreenPos(new Vector2(textMinX, topLeft.Y + (height - ImGui.GetFrameHeight()) * 0.5f));
         ImGui.SetNextItemWidth(MathF.Max(1f, textMaxX - textMinX));
 
@@ -95,6 +105,10 @@ internal static class CompactNumberField
         var outline = active ? s.Primary : hovered ? s.OnSurface : s.Outline;
         drawList.AddRect(topLeft, bottomRight, M3.U32(outline), M3.ShapeExtraSmall, ImDrawFlags.None, (active ? 2f : 1f) * scale);
 
+        if (unitWidth > 0f)
+            drawList.AddText(new Vector2(textMaxX + 2f * scale, topLeft.Y + (height - ImGui.GetTextLineHeight()) * 0.5f),
+                M3.U32(s.OnSurface, 0.7f), unit!);
+
         var top = topLeft.Y + (height - diameter) * 0.5f;
         var right = bottomRight.X - 4f * scale;
         var direction = 0;
@@ -116,6 +130,41 @@ internal static class CompactNumberField
         var stepped = (int)Math.Clamp((long)baseValue + (long)direction * step, int.MinValue, int.MaxValue);
         value = Math.Clamp(stepped, Math.Min(min, max), Math.Max(min, max));
         return value != before;
+    }
+
+    /// <summary>
+    /// Settings row with the compact field: label and supporting text on the left, the field on the right. Same arguments as
+    /// <c>M3Widgets.RowNumber</c> for integers. A "##id" suffix on the label is kept as the id and not shown.
+    /// </summary>
+    public static bool Row(string label, ref int value, int step, int min = int.MinValue, int max = int.MaxValue,
+        string? unit = null, string? supporting = null, bool enabled = true)
+    {
+        var scale = M3.Scale;
+        var split = label.IndexOf("##", StringComparison.Ordinal);
+        var shown = split >= 0 ? label[..split] : label;
+        var id = split >= 0 ? label[split..] : "##" + label;
+        var fieldHeight = M3Widgets.NumberFieldHeight;
+        var fieldWidth = MathF.Max(WidthFor(value.ToString()), WidthFor(max is > 0 and < int.MaxValue ? max.ToString() : "")) +
+                         (string.IsNullOrEmpty(unit) ? 0f : ImGui.CalcTextSize(unit).X + 4f * scale);
+        var start = ImGui.GetCursorScreenPos();
+        var avail = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
+        var gap = M3.Space2;
+
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + MathF.Max(40f * scale, avail - fieldWidth - gap));
+        using (ImRaii.PushColor(ImGuiCol.Text, M3.TextU32(enabled ? M3.Scheme.OnSurface : M3.Scheme.OnSurfaceVariant)))
+            ImGui.TextWrapped(shown);
+        if (!string.IsNullOrWhiteSpace(supporting))
+            M3Text.Draw(supporting, M3TextStyle.Muted, true);
+        ImGui.PopTextWrapPos();
+
+        var after = ImGui.GetCursorScreenPos();
+        var textHeight = after.Y - start.Y;
+        var rowHeight = MathF.Max(textHeight, fieldHeight);
+        ImGui.SetCursorScreenPos(new Vector2(start.X + avail - fieldWidth, start.Y + (rowHeight - fieldHeight) * 0.5f));
+        var changed = Draw(id, ref value, fieldWidth, step, min, max, unit, enabled);
+        ImGui.SetCursorScreenPos(new Vector2(start.X, start.Y + rowHeight));
+        ImGui.Dummy(new Vector2(avail, M3.Space1));
+        return changed;
     }
 
     private static bool Stepper(string id, FontAwesomeIcon icon, Vector2 position, float diameter)

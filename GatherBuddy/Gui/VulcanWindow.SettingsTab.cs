@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using GatherBuddy.RebornUI;
 using Dalamud.Interface;
 using GatherBuddy.Crafting;
 using GatherBuddy.RebornUI.Settings;
@@ -55,7 +56,7 @@ public partial class VulcanWindow
         using (M3Card.Begin("vulcan_settings_retainer_stock", "Retainer stock", FontAwesomeIcon.Boxes, M3.AccentFor(1)))
         {
             var staleHours = GatherBuddy.Config.RetainerStaleAfterHours;
-            if (M3Widgets.RowNumber("Stale after (hours)##retainerStaleAfterSetting", ref staleHours, 1, 0, 720,
+            if (CompactNumberField.Row("Stale after (hours)##retainerStaleAfterSetting", ref staleHours, 1, 0, 720,
                     supporting: "Warn when a retainer was last scanned longer ago than this. 0 turns the warning off."))
             {
                 GatherBuddy.Config.RetainerStaleAfterHours = Math.Clamp(staleHours, 0, 720);

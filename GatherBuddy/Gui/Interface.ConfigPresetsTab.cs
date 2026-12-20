@@ -482,7 +482,7 @@ namespace GatherBuddy.Gui
             if (types.Crystals || types.Other)
             {
                 var gp = preset.GatherableMinGP;
-                if (M3Widgets.RowNumber("Minimum GP for regular items and crystals", ref gp, 10, 0, ConfigPreset.MaxGP, "GP"))
+                if (CompactNumberField.Row("Minimum GP for regular items and crystals", ref gp, 10, 0, ConfigPreset.MaxGP, "GP"))
                 {
                     preset.GatherableMinGP = gp;
                     MarkPresetsDirty();
@@ -492,14 +492,14 @@ namespace GatherBuddy.Gui
             if (types.Collectables)
             {
                 var gp = preset.CollectableMinGP;
-                if (M3Widgets.RowNumber("Minimum GP for collectables", ref gp, 10, 0, ConfigPreset.MaxGP, "GP"))
+                if (CompactNumberField.Row("Minimum GP for collectables", ref gp, 10, 0, ConfigPreset.MaxGP, "GP"))
                 {
                     preset.CollectableMinGP = gp;
                     MarkPresetsDirty();
                 }
 
                 gp = preset.CollectableActionsMinGP;
-                if (M3Widgets.RowNumber("Minimum GP for actions on collectables", ref gp, 10, 0, ConfigPreset.MaxGP, "GP"))
+                if (CompactNumberField.Row("Minimum GP for actions on collectables", ref gp, 10, 0, ConfigPreset.MaxGP, "GP"))
                 {
                     preset.CollectableActionsMinGP = gp;
                     MarkPresetsDirty();
@@ -526,7 +526,7 @@ namespace GatherBuddy.Gui
                 {
                     using var sub = M3SubGroup.Begin();
                     var score = preset.CollectableTagetScore;
-                    if (M3Widgets.RowNumber("Target collectability", ref score, 10, 0, ConfigPreset.MaxCollectability, null,
+                    if (CompactNumberField.Row("Target collectability", ref score, 10, 0, ConfigPreset.MaxCollectability, null,
                             "Keep going until the item reaches this collectability."))
                     {
                         preset.CollectableTagetScore = score;
@@ -534,7 +534,7 @@ namespace GatherBuddy.Gui
                     }
 
                     score = preset.CollectableMinScore;
-                    if (M3Widgets.RowNumber("Minimum collectability at the last integrity point", ref score, 10, 0, ConfigPreset.MaxCollectability, null,
+                    if (CompactNumberField.Row("Minimum collectability at the last integrity point", ref score, 10, 0, ConfigPreset.MaxCollectability, null,
                             $"Collect anyway at the last integrity point if the item has at least this much. {ConfigPreset.MaxCollectability} turns it off."))
                     {
                         preset.CollectableMinScore = score;
@@ -824,7 +824,7 @@ namespace GatherBuddy.Gui
             if (action is ConfigPreset.ActionConfigIntegrity integrity)
             {
                 var minIntegrity = integrity.MinIntegrity;
-                if (M3Widgets.RowNumber("Minimum initial node integrity", ref minIntegrity, 1, 1, ConfigPreset.MaxIntegrity))
+                if (CompactNumberField.Row("Minimum initial node integrity", ref minIntegrity, 1, 1, ConfigPreset.MaxIntegrity))
                 {
                     integrity.MinIntegrity = minIntegrity;
                     MarkPresetsDirty();
@@ -834,7 +834,7 @@ namespace GatherBuddy.Gui
             if (action is ConfigPreset.ActionConfigYieldBonus yieldBonus)
             {
                 var minYieldBonus = yieldBonus.MinYieldBonus;
-                if (M3Widgets.RowNumber("Minimum yield bonus", ref minYieldBonus, 1, 1, 3))
+                if (CompactNumberField.Row("Minimum yield bonus", ref minYieldBonus, 1, 1, 3))
                 {
                     yieldBonus.MinYieldBonus = minYieldBonus;
                     MarkPresetsDirty();
@@ -844,7 +844,7 @@ namespace GatherBuddy.Gui
             if (action is ConfigPreset.ActionConfigYieldTotal yieldTotal)
             {
                 var minYieldTotal = yieldTotal.MinYieldTotal;
-                if (M3Widgets.RowNumber("Minimum total yield", ref minYieldTotal, 1, 1, 30))
+                if (CompactNumberField.Row("Minimum total yield", ref minYieldTotal, 1, 1, 30))
                 {
                     yieldTotal.MinYieldTotal = minYieldTotal;
                     MarkPresetsDirty();
@@ -905,7 +905,7 @@ namespace GatherBuddy.Gui
             }
 
             var threshold = action.GpThreshold;
-            if (M3Widgets.RowNumber("GP threshold", ref threshold, 10, 0, ConfigPreset.MaxGP, "GP"))
+            if (CompactNumberField.Row("GP threshold", ref threshold, 10, 0, ConfigPreset.MaxGP, "GP"))
             {
                 action.GpThreshold = threshold;
                 MarkPresetsDirty();

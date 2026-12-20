@@ -1108,7 +1108,7 @@ public partial class VulcanWindow
         var quantity = GetVendorPurchaseQuantity(row.Entry);
         using var id = ImRaii.PushId(row.IdSuffix);
         var prevActiveId = ImGuiP.GetActiveID();
-        if (M3Widgets.NumberField("##vendorQty", ref quantity, quantityWidth, 1, 1, 99999))
+        if (CompactNumberField.Draw("##vendorQty", ref quantity, quantityWidth, 1, 1, 99999))
         {
             SetVendorPurchaseQuantity(row.Entry, quantity);
         }

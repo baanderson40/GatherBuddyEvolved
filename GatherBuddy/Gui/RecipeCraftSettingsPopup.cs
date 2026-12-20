@@ -1232,7 +1232,7 @@ public class RecipeCraftSettingsPopup
             {
                 var desiredHQ = ing.DesiredHQ;
                 var prevActiveId = ImGuiP.GetActiveID();
-                if (M3Widgets.NumberField("##hq", ref desiredHQ, useHqWidth, 1, 0, ing.TotalNeeded))
+                if (CompactNumberField.Draw("##hq", ref desiredHQ, useHqWidth, 1, 0, ing.TotalNeeded))
                 {
                     ing.DesiredHQ = Math.Clamp(desiredHQ, 0, ing.TotalNeeded);
                 }
