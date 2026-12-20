@@ -104,3 +104,30 @@ public class RetainerStockSourceTests
         Assert.Equal((10, 0), (nq, hq));
     }
 }
+
+public class RetainerTripTests
+{
+    private sealed class FakeSource(params (ulong Id, int NQ, int HQ, bool Known)[] rows) : IRetainerStockSource
+    {
+        public bool IsReady => true;
+        public bool IsComplete => rows.All(r => r.Known);
+        public IReadOnlyCollection<ulong> GetOwnedRetainerIds() => rows.Select(r => r.Id).ToArray();
+        public IReadOnlyList<RetainerStockCounts> GetCounts(uint itemId) => rows.Select(r => new RetainerStockCounts(r.Id, r.NQ, r.HQ,
+            r.Known ? new RetainerFreshness(RetainerFreshnessKind.LastSeen, System.DateTime.UtcNow) : RetainerFreshness.NeverScanned)).ToArray();
+        public int GetTotal(uint itemId) => rows.Sum(r => r.NQ + r.HQ);
+    }
+
+    private static (uint, IngredientQualityDemand)[] Need(int n) => [(5u, IngredientQualityDemand.FromPreferHQ(n))];
+
+    [Fact]
+    public void CompleteScansWithNoStockSkipTheBell()
+        => Assert.Equal(RetainerTripVerdict.NoMatchingStock, RetainerTrip.Evaluate(new FakeSource((1, 0, 0, true), (2, 0, 0, true)), Need(2)));
+
+    [Fact]
+    public void MatchingStockVisitsTheBell()
+        => Assert.Equal(RetainerTripVerdict.Go, RetainerTrip.Evaluate(new FakeSource((1, 0, 0, true), (2, 3, 0, true)), Need(2)));
+
+    [Fact]
+    public void UnscannedRetainerWithNothingKnownIsUnknown()
+        => Assert.Equal(RetainerTripVerdict.Unknown, RetainerTrip.Evaluate(new FakeSource((1, 0, 0, true), (2, 0, 0, false)), Need(2)));
+}

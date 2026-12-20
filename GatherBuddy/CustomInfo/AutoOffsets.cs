@@ -90,6 +90,13 @@ namespace GatherBuddy.CustomInfo
                     }
                 }
             }
+            catch (FileNotFoundException)
+            {
+                // Nothing learned yet on this profile.
+            }
+            catch (DirectoryNotFoundException)
+            {
+            }
             catch (Exception ex)
             {
                 GatherBuddy.Log.Error($"Error loading auto offsets: {ex.Message}");

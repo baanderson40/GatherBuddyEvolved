@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Dalamud.Game.ClientState.Conditions;
 using GatherBuddy.Plugin;
 
@@ -18,6 +19,8 @@ public partial class CraftingQueueProcessor
     public string RestockOutcomeText { get; private set; } = string.Empty;
     private int _retainerFallbackAttempts;
     private int _retainerWithdrawn;
+    private int _retainerShortfall;
+    private readonly System.Collections.Generic.HashSet<(ulong RetainerId, uint ItemId, bool Hq)> _retainerShortStock = [];
 
     private bool CheckSequentialRestockShortages()
     {
@@ -33,16 +36,33 @@ public partial class CraftingQueueProcessor
         if (!TryCaptureUsableInventory(MaterialTargets.Keys, out var inventory)) return false;
         var demands = _executionPlan.BuildQualityTargetsForItems(MaterialTargets);
         _checkedSequentialRestockShortages = true;
-        // The bell may cover planned final crafts too, even when their raw ingredients are already in bags.
-        if (_executionPlan.SkipIfEnough && QueueItems.Exists(item => !item.IsOriginalRecipe
-                || _executionPlan.SkipFinalIfEnough && RecipeManager.GetRecipe(item.RecipeId) is { } recipe
-                    && !recipe.ItemResult.Value.AlwaysCollectable))
-            return true;
+        var shortages = new List<(uint, IngredientQualityDemand)>();
+        // The bell may cover planned precrafts and final crafts too, even when their raw ingredients are already in bags.
+        // They count toward the trip only while a scanned retainer still holds them.
+        var plannedPulls = _executionPlan.SkipIfEnough ? _executionPlan.ResolvedPlan.RetainerCraftableDemands : null;
+        if (plannedPulls != null)
+            foreach (var (itemId, demand) in plannedPulls)
+                if (demand.Total > 0) shortages.Add((itemId, demand));
         foreach (var (itemId, demand) in demands)
         {
             var owned = inventory[itemId];
-            if (demand.ConsumeSplit(owned.NQ, owned.HQ, out _, out _).Total > 0)
-                return true;
+            var available = _executionPlan.FolderInventory?.Available(itemId, owned) ?? owned;
+            var remaining = demand.ConsumeSplit(available.NQ, available.HQ, out _, out _);
+            if (remaining.Total > 0) shortages.Add((itemId, remaining));
+        }
+
+        if (shortages.Count > 0)
+        {
+            var verdict = RetainerTrip.Evaluate(RetainerItemQuery.ResolveSource(), shortages, failOnNegative: true);
+            if (verdict == RetainerTripVerdict.Go) return true;
+            GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: skipped bell ({verdict}).");
+            RestockOutcomeText = verdict == RetainerTripVerdict.Unknown
+                ? "Restock skipped: retainer stock unknown. Open your retainers once to scan them."
+                : RestockOutcome.Describe(RestockOutcomeKind.NoMatchingStock, 0, 0);
+            // Planned pulls that no longer have stock must drop out of the plan, so replan from the real inventory.
+            if (plannedPulls is { Count: > 0 }) TransitionFromRetainerWithdrawComplete();
+            else BeginMaterialAcquisition();
+            return false;
         }
 
         GatherBuddy.Log.Information($"[Vulcan Restock] {CraftingGatherBridge.FolderHeader}: skipped (bag inventory covers the list).");
@@ -62,25 +82,59 @@ public partial class CraftingQueueProcessor
             return false;
         }
 
-        if (RetainerPrecraftTargets.Count > 0)
-        {
-            _checkedSequentialRestockShortages = true;
-            return true;
-        }
-
         if (!TryCaptureUsableInventory(MaterialTargets.Keys, out var inventory)) return false;
         _checkedSequentialRestockShortages = true;
         var demands = _executionPlan.BuildQualityTargetsForItems(MaterialTargets);
+        if (RetainerPrecraftTargets.Count > 0)
+        {
+            // Planned precraft pulls take the exact retainer amount, so they only count when a retainer holds them.
+            var precraftShortages = new List<(uint, IngredientQualityDemand)>();
+            foreach (var (itemId, demand) in demands)
+            {
+                var owned = inventory[itemId];
+                var remaining = demand.ConsumeSplit(owned.NQ, owned.HQ, out _, out _);
+                if (remaining.Total > 0) precraftShortages.Add((itemId, remaining));
+            }
+
+            foreach (var (itemId, demand) in _executionPlan.BuildQualityTargetsForItems(RetainerPrecraftTargets))
+                precraftShortages.Add((itemId, demand));
+            var precraftVerdict = RetainerTrip.Evaluate(RetainerItemQuery.ResolveSource(), precraftShortages);
+            if (precraftVerdict == RetainerTripVerdict.Go) return true;
+            GatherBuddy.Log.Information($"[CraftingQueueProcessor] Retainer restock skipped: {precraftVerdict} (planned pulls included).");
+            RetainerCoordinationStatus = "Skipped restock: no matching stock on retainers";
+            RestockOutcomeText = precraftVerdict == RetainerTripVerdict.Unknown
+                ? "Restock skipped: retainer stock unknown. Open your retainers once to scan them."
+                : RestockOutcome.Describe(RestockOutcomeKind.NoMatchingStock, 0, 0);
+            // Same path as after a bell visit that pulled nothing: replan from the real inventory, then acquire.
+            TransitionFromRetainerWithdrawComplete();
+            return false;
+        }
+
+        var shortages = new List<(uint, IngredientQualityDemand)>();
         foreach (var (itemId, demand) in demands)
         {
             var owned = inventory[itemId];
-            if (demand.ConsumeSplit(owned.NQ, owned.HQ, out _, out _).Total > 0)
-                return true;
+            var remaining = demand.ConsumeSplit(owned.NQ, owned.HQ, out _, out _);
+            if (remaining.Total > 0) shortages.Add((itemId, remaining));
         }
 
-        GatherBuddy.Log.Information("[CraftingQueueProcessor] Retainer restock skipped: bag inventory already covers the craft.");
-        RetainerCoordinationStatus = "Skipped restock: bags already cover the craft";
-        RestockOutcomeText = RestockOutcome.Describe(RestockOutcomeKind.SkippedBagsCover, 0, 0);
+        if (shortages.Count > 0)
+        {
+            // Bags are short, but the bell only helps if the scanned retainers hold something to pull.
+            var verdict = RetainerTrip.Evaluate(RetainerItemQuery.ResolveSource(), shortages);
+            if (verdict == RetainerTripVerdict.Go) return true;
+            GatherBuddy.Log.Information($"[CraftingQueueProcessor] Retainer restock skipped: {verdict}.");
+            RetainerCoordinationStatus = "Skipped restock: no matching stock on retainers";
+            RestockOutcomeText = verdict == RetainerTripVerdict.Unknown
+                ? "Restock skipped: retainer stock unknown. Open your retainers once to scan them."
+                : RestockOutcome.Describe(RestockOutcomeKind.NoMatchingStock, 0, 0);
+        }
+        else
+        {
+            GatherBuddy.Log.Information("[CraftingQueueProcessor] Retainer restock skipped: bag inventory already covers the craft.");
+            RetainerCoordinationStatus = "Skipped restock: bags already cover the craft";
+            RestockOutcomeText = RestockOutcome.Describe(RestockOutcomeKind.SkippedBagsCover, 0, 0);
+        }
         if (_executionPlan.InventoryOnly)
         {
             _currentState = QueueState.WaitingForJobSwitch;

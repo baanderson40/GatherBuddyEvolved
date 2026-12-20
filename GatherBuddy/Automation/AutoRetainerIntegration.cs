@@ -178,7 +178,7 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
     {
         if (GatherBuddy.MobHunt.Active)
         {
-            GatherBuddy.MobHunt.RequestStop();
+            GatherBuddy.MobHunt.RequestStop(forAutoRetainer: true);
             reason = GatherBuddy.MobHunt.Status;
             return false;
         }

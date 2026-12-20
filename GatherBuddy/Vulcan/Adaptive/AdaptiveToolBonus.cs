@@ -23,10 +23,21 @@ public static class AdaptiveToolBonus
     {
         evidence = null;
         reason = "Missing, unsupported, or ambiguous equipped crafting-tool metadata.";
-        if (itemId == 0 || playerJob is < 8 or > 15 || itemJob != playerJob || !mainHandOnly
-            || specialBonus != 0 || specialBonusParam != 0 || itemAction != 0 || englishDescription == null) return false;
+        string? blocked = itemId == 0 ? "no item id"
+            : playerJob is < 8 or > 15 ? $"job {playerJob} is not a crafter"
+            : itemJob != playerJob ? $"tool job {itemJob} differs from active job {playerJob}"
+            : !mainHandOnly ? "not a main-hand-only tool"
+            : specialBonus != 0 ? $"ItemSpecialBonus row {specialBonus} has an effect"
+            : specialBonusParam != 0 ? $"ItemSpecialBonusParam {specialBonusParam} is set"
+            : itemAction != 0 ? $"ItemAction {itemAction} is set"
+            : englishDescription == null ? "English description unavailable" : null;
+        if (blocked != null)
+        {
+            reason = $"Equipped crafting tool {itemId} unsupported: {blocked}.";
+            return false;
+        }
         // Only newline convention is normalized. No fuzzy/localized/substring classification.
-        var description = englishDescription.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var description = englishDescription!.Replace("\r\n", "\n", StringComparison.Ordinal);
         var percent = description.Length == 0 ? 150 : EnhancedDescriptions.Contains(description) ? 175 : 0;
         if (percent == 0)
         {

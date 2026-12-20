@@ -34,11 +34,20 @@ internal static class CraftingStatusPresentation
             _ => IsRecipePhase(state) ? recipeName : null,
         };
         var phase = GetStateDisplayName(state);
+        // Short activity label for the pill; the specific step (travel, approval, cleanup...) is shown under Details.
+        if (state == CraftingQueueProcessor.QueueState.PurchasingMaterials) phase = "Purchasing";
+        else if (state is CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval or CraftingQueueProcessor.QueueState.MarketboardTravel
+                 or CraftingQueueProcessor.QueueState.MarketboardPurchasing or CraftingQueueProcessor.QueueState.MarketboardCleanup)
+            phase = "Market Board";
+        else if (IsRecipePhase(state) && !string.IsNullOrWhiteSpace(subject)) phase = "Crafting";
         if (state == CraftingQueueProcessor.QueueState.PurchasingMaterials && string.IsNullOrWhiteSpace(subject)) phase = "Purchasing materials";
         if (state == CraftingQueueProcessor.QueueState.WaitingForGather && string.IsNullOrWhiteSpace(subject)) phase = "Gathering materials";
         if (paused) phase = IsRecipePhase(state) ? "Paused" : $"Paused · {phase}";
         return string.IsNullOrWhiteSpace(subject) ? phase : $"{phase} · {subject}";
     }
+
+    /// <summary>Hunt pill: short activity and item. Progress is shown under Details.</summary>
+    public static string GetHuntHeader(string itemName) => string.IsNullOrWhiteSpace(itemName) ? "Hunt" : $"Hunt · {itemName}";
 
     public static bool IsRecipePhase(CraftingQueueProcessor.QueueState state)
         => state is CraftingQueueProcessor.QueueState.WaitingForJobSwitch

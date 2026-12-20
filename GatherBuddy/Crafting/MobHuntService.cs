@@ -83,8 +83,11 @@ internal sealed class MobHuntService : IDisposable
         }
 
         _character = character;
+        _stopForAutoRetainer = false;
+        _interrupted = null;
         _owner = owner;
         _item = item;
+        _mob = mob;
         _name = name;
         _baseline = inventory[item].NQ;
         _target = checked(_baseline + shortage);
@@ -119,9 +122,23 @@ internal sealed class MobHuntService : IDisposable
         return true;
     }
 
-    public void RequestStop(Guid? owner = null)
+    private bool _stopForAutoRetainer;
+    private (Guid Owner, uint Item, uint Mob)? _interrupted;
+    private uint _mob;
+
+    public void RequestStop(Guid? owner = null, bool forAutoRetainer = false)
     {
-        if (_run != null && (!owner.HasValue || owner == _owner)) _run.StopWanted = true;
+        if (_run == null || owner.HasValue && owner != _owner) return;
+        _run.StopWanted = true;
+        if (forAutoRetainer) _stopForAutoRetainer = true;
+    }
+
+    /// <summary>Item of this owner's hunt that AutoRetainer stopped, so the acquisition can resume it. Read once.</summary>
+    public (uint Item, uint Mob)? TakeInterrupted(Guid owner)
+    {
+        if (_interrupted is not { } hit || hit.Owner != owner) return null;
+        _interrupted = null;
+        return (hit.Item, hit.Mob);
     }
 
     private void OnDone(uint mob, bool done) => _run?.ObserveDone(mob, done);
@@ -184,6 +201,8 @@ internal sealed class MobHuntService : IDisposable
         if (now - _readySince < 750) return;
         Status = $"Hunter settled: {Math.Max(0, have - _baseline)} × {_name} acquired; {Math.Max(0, _target - have)} still missing.";
         GatherBuddy.Log.Information($"[Mob Hunt] {Status}");
+        _interrupted = _stopForAutoRetainer && run.StopWanted ? (_owner, _item, _mob) : null;
+        _stopForAutoRetainer = false;
         _run = null;
     }
 

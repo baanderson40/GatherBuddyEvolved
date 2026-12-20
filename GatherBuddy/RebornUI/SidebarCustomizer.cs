@@ -96,17 +96,23 @@ internal sealed class SidebarCustomizer(string key)
             SetShown(_target, false);
 
         var hiddenEntries = _entries.FindAll(e => hidden?.Contains(e.Id) == true && e.Available?.Invoke() != false);
-        using (var sub = M3Menu.BeginSub($"##sidebar_unhide_{key}", "Show hidden pages", FontAwesomeIcon.Eye, hiddenEntries.Count > 0))
+        // M3Menu.BeginSub pops the parent's ID after switching windows (ImGui ID-stack assertions), so use the plain ImGui submenu.
+        string? toShow = null;
+        using (var sub = ImRaii.Menu($"Show hidden pages##sidebar_unhide_{key}", hiddenEntries.Count > 0))
         {
-            if (sub.IsOpen)
+            if (sub)
             {
                 foreach (var entry in hiddenEntries)
                 {
                     if (M3Menu.Item($"##sidebar_show_{key}_{entry.Id}", entry.Label, entry.Icon))
-                        SetShown(entry.Id, true);
+                        toShow = entry.Id;
                 }
             }
         }
+
+        // Apply after the submenu scope closes so the page list does not change mid-menu.
+        if (toShow != null)
+            SetShown(toShow, true);
 
         M3Menu.Divider();
         if (M3Menu.Item($"##sidebar_reset_{key}", "Reset sidebar", FontAwesomeIcon.Undo, enabled: hiddenEntries.Count > 0))

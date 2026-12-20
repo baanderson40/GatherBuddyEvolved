@@ -63,12 +63,31 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         : _mobHunting.Priority.Where(source => source != MobDropSource.BicolorGemstones || DeferGemstones).ToArray();
     private bool WaitingForMobData => !MobDropInfoCache.IsInitialized && _mobDataWaitStarted is { } since
         && DateTime.UtcNow - since < CraftingAcquisitionCoordinator.DataTimeout;
+    private uint _resumeHuntItem, _resumeHuntMob;
+    private bool _resumeHuntPending;
+    private DateTime? _resumeWaitSince;
+    // After an AutoRetainer pass interrupts a hunt, stay parked on the hunt (not the Market Board) until Vulcan can restart it.
+    private bool ResumeHuntWaiting
+    {
+        get
+        {
+            if (!_resumeHuntPending) return false;
+            if (GatherBuddy.AutoRetainerIntegration?.CanStartAutomation(false) == false) return true;
+            if (_resumeWaitSince is { } since && DateTime.UtcNow - since < TimeSpan.FromSeconds(3)) return true;
+            _resumeHuntPending = false;
+            return false;
+        }
+    }
     public bool MobHuntActive => GatherBuddy.MobHunt.Owner == executionPlan.AcquisitionSessionId || WaitingForMobData
-        || _waitingForExternalHunter && !MobHuntService.HunterIdle;
+        || _waitingForExternalHunter && !MobHuntService.HunterIdle || ResumeHuntWaiting;
     public string MobHuntStatus => WaitingForMobData ? "Waiting for mob-drop data."
+        : _resumeHuntPending ? "Hunt paused for AutoRetainer; it resumes afterwards."
         : _waitingForExternalHunter ? "Waiting for the existing WahTools hunt to end." : GatherBuddy.MobHunt.Status;
     public void StopMobHunt(Guid session) => GatherBuddy.MobHunt.RequestStop(session);
     public string MarketboardPurchaseStatus => _marketboardStatus;
+    // Item of the purchase in progress, for the status headline. Null when no purchase is active.
+    public string? MarketboardActiveItemName => _marketboardProposal?.ItemName
+        ?? (_marketboardActiveItemId != 0 && (_marketboardAttemptActive || _marketboardCleanupPending) ? GetItemName(_marketboardActiveItemId) : null);
     public MarketboardPurchaseProposal? MarketboardProposal => _marketboardProposal;
     public bool TimedFallbackEnabled => MarketboardPurchasesEnabled && _marketboardSettings.BuyTimedNodeShortages;
 
@@ -259,6 +278,12 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     public bool TryStartMobHunt(MaterialAcquisitionPlanningInput input, MaterialAcquisitionPlan plan)
     {
         _waitingForExternalHunter = false;
+        if (GatherBuddy.MobHunt.TakeInterrupted(executionPlan.AcquisitionSessionId) is { } interrupted)
+        {
+            _attemptedHunts.Remove(interrupted.Item);
+            _resumeHuntItem = interrupted.Item;
+            _resumeHuntMob = interrupted.Mob;
+        }
         if (!_mobHunting.Enabled || !MobHuntService.Available || !CanContinue(out _)) return false;
         if (!MobDropInfoCache.IsInitialized)
         {
@@ -277,7 +302,8 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 continue;
             var mob = MobDropInfoCache.GetDropInfoForItem(material.ItemId).Mobs
                 .Where(HasHuntZone)
-                .OrderByDescending(mob => mob.Zones.Any(zone => zone.TerritoryTypeId == Dalamud.ClientState.TerritoryType))
+                .OrderByDescending(mob => material.ItemId == _resumeHuntItem && mob.BNpcNameId == _resumeHuntMob)
+                .ThenByDescending(mob => mob.Zones.Any(zone => zone.TerritoryTypeId == Dalamud.ClientState.TerritoryType))
                 .ThenBy(mob => mob.BNpcNameId)
                 .FirstOrDefault();
             if (mob == null) continue;
@@ -290,7 +316,22 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             var name = Dalamud.GameData.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(material.ItemId)?.Name.ExtractText()
                 ?? $"item {material.ItemId}";
             if (GatherBuddy.MobHunt.TryStart(input.SessionId, mob.BNpcNameId, material.ItemId, name, shortage, manual: false))
+            {
+                if (material.ItemId == _resumeHuntItem) { _resumeHuntItem = 0; _resumeWaitSince = null; }
                 return true;
+            }
+            if (material.ItemId == _resumeHuntItem && _resumeWaitSince is null) _resumeWaitSince = DateTime.UtcNow;
+            // Wait for AutoRetainer or a temporary readiness gap (up to 2 minutes) instead of falling through to the Market Board.
+            if (material.ItemId == _resumeHuntItem
+                && (GatherBuddy.AutoRetainerIntegration?.CanStartAutomation(false) == false || GatherBuddy.MobHunt.Status.StartsWith("Hunter unavailable"))
+                && DateTime.UtcNow - _resumeWaitSince < TimeSpan.FromMinutes(2))
+            {
+                // AutoRetainer still owns the character: keep the hunt for later instead of falling through to the Market Board.
+                _attemptedHunts.Remove(material.ItemId);
+                _resumeHuntPending = true;
+                return true;
+            }
+            if (material.ItemId == _resumeHuntItem) { _resumeHuntItem = 0; _resumeWaitSince = null; }
             GatherBuddy.Log.Information($"[Vulcan Acquisition][{input.SessionId}] Skipping Hunter for {name}: {GatherBuddy.MobHunt.Status}");
         }
         return false;

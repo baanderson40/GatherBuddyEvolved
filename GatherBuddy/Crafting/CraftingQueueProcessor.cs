@@ -181,6 +181,7 @@ public partial class CraftingQueueProcessor
         _retainerBellNavigator = null;
         _retainerRestartAfterAr = false;
         _retainerFallbackAttempts = 0;
+        _retainerShortStock.Clear();
         RestockOutcomeText = string.Empty;
         _retainerUsesLocalBell = _retainerLocationFallback = false;
         _checkedSequentialRestockShortages = false;
@@ -1518,7 +1519,7 @@ public partial class CraftingQueueProcessor
         if (_executionPlan?.FolderInventory != null)
             foreach (var (itemId, demand) in _executionPlan.ResolvedPlan.RetainerCraftableDemands)
                 qualityTargets[itemId] = demand;
-        _retainerExecutor = new RetainerTaskExecutor(combinedItems, qualityTargets, [.. RetainerPrecraftTargets.Keys], _executionPlan?.FolderInventory);
+        _retainerExecutor = new RetainerTaskExecutor(combinedItems, qualityTargets, [.. RetainerPrecraftTargets.Keys], _executionPlan?.FolderInventory, _retainerShortStock);
 
         QueueRetainerWithdrawalExecutionTasks();
     }
@@ -1653,19 +1654,31 @@ public partial class CraftingQueueProcessor
                 _retainerWithdrawn += finished.WithdrawnTotal;
                 // Shortfall: replan once from current inventory and the refreshed retainer cache, which may point at
                 // another retainer that holds the remainder, before handing off to acquisition.
-                if (finished.UnmetTotal > 0 && !finished.IsAborted && _executionPlan?.FolderInventory == null
-                    && _retainerFallbackAttempts < 1)
+                // Retainers that came up short are excluded, so the replan only tries others with known stock.
+                // Retry only while it can make progress: each pass excludes the combinations that failed, so it ends when no
+                // eligible stock is left (the cap is a safety net).
+                var excludedBefore = _retainerShortStock.Count;
+                _retainerShortStock.UnionWith(finished.ShortStock);
+                if (finished.UnmetTotal > 0 && !finished.IsAborted && _retainerShortStock.Count > excludedBefore
+                    && _retainerFallbackAttempts < 8)
                 {
                     _retainerFallbackAttempts++;
-                    GatherBuddy.Log.Information($"[CraftingQueueProcessor] {finished.UnmetTotal} item(s) were not withdrawn; checking other retainers once");
+                    _retainerShortfall = finished.UnmetTotal;
+                    GatherBuddy.Log.Information($"[CraftingQueueProcessor] {finished.UnmetTotal} item(s) were not withdrawn; replanning without the retainers that came up short");
                     RebuildQueueAndMaterialsFromCurrentInventory();
                     BuildProtectedRetainerWithdrawalTasks();
                     return CraftingTasks.TaskResult.Done;
                 }
 
-                var kind = RestockOutcome.Classify(finished.HasWithdrawalTargets || _retainerWithdrawn > 0, _retainerWithdrawn, finished.UnmetTotal);
-                RestockOutcomeText = RestockOutcome.Describe(kind, _retainerWithdrawn, finished.UnmetTotal);
+                // A retry that finds nothing left to pull must not hide the shortfall from the first attempt.
+                // Each plan is rebuilt from the real bags, so the last plan's unmet plus what it could not allocate is the
+                // full remaining restock demand, including stock the cache never covered.
+                var attempted = finished.HasWithdrawalTargets || _retainerWithdrawn > 0 || _retainerFallbackAttempts > 0;
+                var unmet = attempted ? finished.UnmetTotal + finished.UnallocatedTotal : 0;
+                var kind = RestockOutcome.Classify(attempted, _retainerWithdrawn, unmet);
+                RestockOutcomeText = RestockOutcome.Describe(kind, _retainerWithdrawn, unmet);
                 _retainerWithdrawn = 0;
+                _retainerShortfall = 0;
             }
 
             TransitionFromRetainerWithdrawComplete();

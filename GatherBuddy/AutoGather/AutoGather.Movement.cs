@@ -801,8 +801,16 @@ namespace GatherBuddy.AutoGather
 
             GatherBuddy.Log.Debug($"[MoveToTerritory] Teleporting to {aetheryte.Name}");
             EnqueueActionWithDelay(() => Teleporter.Teleport(aetheryte.Id));
-            TaskManager.Enqueue(() => Dalamud.Conditions[ConditionFlag.BetweenAreas]);
-            TaskManager.Enqueue(() => !Dalamud.Conditions[ConditionFlag.BetweenAreas]);
+            // Arrival is the destination territory with no zoning in progress. Waiting for BetweenAreas to flip would miss a
+            // transition that finished while the task manager was paused for player readiness.
+            var destination = aetheryte.Territory.Id;
+            var destinationName = aetheryte.Name;
+            TaskManager.Enqueue(() =>
+            {
+                if (Dalamud.Conditions[ConditionFlag.BetweenAreas] || Dalamud.Conditions[ConditionFlag.BetweenAreas51])
+                    return false;
+                return Dalamud.ClientState.TerritoryType == destination ? true : false;
+            }, 45000, $"Arrive at {destinationName} (territory {destination})");
             TaskManager.DelayNext(1500);
 
             return true;

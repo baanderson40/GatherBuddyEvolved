@@ -295,3 +295,22 @@ public class AdaptiveToolBonusTests
         }
     }
 }
+
+public class AdaptiveToolBonusReasonTests
+{
+    [Fact]
+    public void WeatheredSkilletOrdinaryToolResolvesAtBaseMultiplier()
+    {
+        // Reader maps the no-effect ItemSpecialBonus row 1 to 0 before resolving.
+        Assert.True(AdaptiveToolBonus.TryResolve(2493, 15, 15, true, 0, 0, 0, "", out var evidence, out _));
+        Assert.Equal(150, evidence!.GoodQualityPercent);
+    }
+
+    [Fact]
+    public void RejectionNamesTheItemAndFailedField()
+    {
+        Assert.False(AdaptiveToolBonus.TryResolve(777, 15, 15, true, 5, 0, 0, "", out _, out var reason));
+        Assert.Contains("777", reason);
+        Assert.Contains("ItemSpecialBonus row 5", reason);
+    }
+}

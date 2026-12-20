@@ -75,8 +75,8 @@ internal unsafe class RetainerTaskExecutor
     private readonly CraftingFolderInventory? _folderInventory;
     private bool _withdrawalPlanBuilt;
 
-    // Pending withdrawal confirmation (plan section 9 item 1): the target is reduced when the command is sent and
-    // given back if the bag count does not rise.
+    // Pending withdrawal confirmation (plan section 9 item 1): the target is reduced only by the bag gain observed
+    // after the command is sent.
     private bool _pending;
     private uint _pendingItemId;
     private bool _pendingHQ;
@@ -92,6 +92,13 @@ internal unsafe class RetainerTaskExecutor
     // Items confirmed in the bags by this executor.
     public int WithdrawnTotal { get; private set; }
 
+    // (retainer, item) pairs where a planned pull came up short. A replan skips these so it tries other retainers.
+    public HashSet<(ulong RetainerId, uint ItemId, bool Hq)> ShortStock { get; } = [];
+    private readonly IReadOnlySet<(ulong RetainerId, uint ItemId, bool Hq)> _excludedStock;
+
+    // Demand the plan could not allocate to any retainer (no stock, excluded stock or unscanned retainers).
+    public int UnallocatedTotal { get; private set; }
+
     public bool IsComplete => _phase == Phase.Complete;
     public bool IsAborted  => _phase == Phase.Aborted;
     public bool NeedsBellInteraction => _phase == Phase.InteractBell;
@@ -102,8 +109,10 @@ internal unsafe class RetainerTaskExecutor
         Dictionary<uint, int> materials,
         Dictionary<uint, IngredientQualityDemand> qualityTargets,
         HashSet<uint>? precraftItemIds = null,
-        CraftingFolderInventory? folderInventory = null)
+        CraftingFolderInventory? folderInventory = null,
+        IReadOnlySet<(ulong RetainerId, uint ItemId, bool Hq)>? excludedStock = null)
     {
+        _excludedStock = excludedStock ?? new HashSet<(ulong, uint, bool)>();
         _materials = materials;
         _qualityTargets = qualityTargets;
         _precraftItemIds = precraftItemIds ?? [];
@@ -113,6 +122,7 @@ internal unsafe class RetainerTaskExecutor
     private bool BuildWithdrawalPlan()
     {
         PlanningFailure = null;
+        UnallocatedTotal = 0;
         _retainersToVisit.Clear();
         var perRetainerPlan = new Dictionary<ulong, Dictionary<uint, (int NeedHQ, int NeedNQ)>>();
         var sequential = _folderInventory != null;
@@ -183,14 +193,15 @@ internal unsafe class RetainerTaskExecutor
                 continue;
             }
 
-            var allocation = RetainerStockMath.Allocate(remainingDemand, ReadRetainerStock(source, itemId, retainerIds), sequential);
+            var allocation = RetainerStockMath.Allocate(remainingDemand, ReadRetainerStock(source, itemId, retainerIds, _excludedStock), sequential);
             if (allocation.Inconsistent)
             {
                 PlanningFailure = $"Retainer quality counts for item {itemId} are inconsistent. Resume to retry restock.";
                 return false;
             }
 
-            if (allocation.Remaining.Total > 0 && HasUnscanned(source, itemId, retainerIds))
+            // Known stock is pulled even when other retainers are unscanned; only a plan with nothing to pull fails.
+            if (allocation.Remaining.Total > 0 && allocation.Takes.Count == 0 && HasUnscanned(source, itemId, retainerIds))
             {
                 PlanningFailure = $"Some retainers have not been scanned, so stock for item {itemId} is unknown. Open each retainer once at a summoning bell, then resume.";
                 return false;
@@ -214,6 +225,7 @@ internal unsafe class RetainerTaskExecutor
             }
 
             remainingDemand = allocation.Remaining;
+            UnallocatedTotal += Math.Max(0, allocation.Remaining.Total);
         }
 
         _perRetainerPlan = perRetainerPlan;
@@ -265,13 +277,15 @@ internal unsafe class RetainerTaskExecutor
 
     // Per-retainer stock from the configured source. A retainer the source has not scanned reports zero here;
     // the caller checks HasUnscanned before trusting a shortfall.
-    private static IEnumerable<RetainerStockEntry> ReadRetainerStock(IRetainerStockSource source, uint itemId, IEnumerable<ulong> retainerIds)
+    private static IEnumerable<RetainerStockEntry> ReadRetainerStock(IRetainerStockSource source, uint itemId, IEnumerable<ulong> retainerIds,
+        IReadOnlySet<(ulong RetainerId, uint ItemId, bool Hq)> excluded)
     {
         var counts = source.GetCounts(itemId).ToDictionary(c => c.RetainerId);
         foreach (var retainerId in retainerIds)
         {
             yield return counts.TryGetValue(retainerId, out var c) && c.IsKnown
-                ? new RetainerStockEntry(retainerId, c.NQ, c.HQ)
+                ? new RetainerStockEntry(retainerId, excluded.Contains((retainerId, itemId, false)) ? 0 : c.NQ,
+                    excluded.Contains((retainerId, itemId, true)) ? 0 : c.HQ)
                 : new RetainerStockEntry(retainerId, 0, 0);
         }
     }
@@ -657,17 +671,8 @@ internal unsafe class RetainerTaskExecutor
             return HandleRetrieveDispatchFailure("Retrieve");
         }
 
+        // The target is reduced only once the bag count confirms the transfer (ReconcilePending).
         BeginPending(target.ItemId, _lookingForHQ, _foundSlotQty);
-        if (_lookingForHQ)
-        {
-            target.RemainingHQ -= _foundSlotQty;
-        }
-        else
-        {
-            target.RemainingNQ -= _foundSlotQty;
-        }
-
-        _currentRetainerItems[_currentItemIndex] = target;
         _addonRetryCount = 0;
         _phase = Phase.WaitWithdrawComplete;
         Delay(300);
@@ -714,17 +719,6 @@ internal unsafe class RetainerTaskExecutor
         GatherBuddy.Log.Debug($"[RetainerTaskExecutor] Inputting quantity {value} (want={wantQty}, slot={_foundSlotQty})");
         BeginPending(target.ItemId, _lookingForHQ, value);
         Callback.Fire(input, true, value);
-
-        if (_lookingForHQ)
-        {
-            target.RemainingHQ -= value;
-        }
-        else
-        {
-            target.RemainingNQ -= value;
-        }
-
-        _currentRetainerItems[_currentItemIndex] = target;
 
         _phase = Phase.WaitWithdrawComplete;
         Delay(400);
@@ -810,19 +804,22 @@ internal unsafe class RetainerTaskExecutor
             return false;
 
         _pending = false;
-        WithdrawnTotal += decision == WithdrawalConfirmation.Confirmed ? _pendingAmount : gained;
+        var confirmed = decision == WithdrawalConfirmation.Confirmed ? _pendingAmount : gained;
+        WithdrawnTotal += confirmed;
+
+        // Reduce the target by what actually reached the bags, never by what was requested.
+        var target = _currentRetainerItems[_currentItemIndex];
+        if (_pendingHQ)
+            target.RemainingHQ -= confirmed;
+        else
+            target.RemainingNQ -= confirmed;
+        _currentRetainerItems[_currentItemIndex] = target;
         if (decision == WithdrawalConfirmation.Confirmed)
             return true;
 
-        // The transfer did not complete. Give the missing amount back to the target and move on instead of retrying
-        // blindly (full bags or changed stock would loop); the queue rebuilds from the real inventory afterwards.
+        // The transfer did not complete. Move on instead of retrying blindly (full bags or changed stock would loop);
+        // the unmet remainder stays on the target and the queue rebuilds from the real inventory afterwards.
         var missing = _pendingAmount - gained;
-        var target = _currentRetainerItems[_currentItemIndex];
-        if (_pendingHQ)
-            target.RemainingHQ += missing;
-        else
-            target.RemainingNQ += missing;
-        _currentRetainerItems[_currentItemIndex] = target;
         GatherBuddy.Log.Warning($"[RetainerTaskExecutor] Withdrawal of item {_pendingItemId} (HQ={_pendingHQ}) did not reach the bags: expected {_pendingAmount}, gained {gained}. Moving on.");
         ClearFoundSlot();
         _currentItemIndex++;
@@ -837,6 +834,13 @@ internal unsafe class RetainerTaskExecutor
             return;
 
         _unmetTallied = true;
+        if (_retainerVisitIndex < _retainersToVisit.Count)
+            foreach (var t in _currentRetainerItems)
+            {
+                var retainerId = _retainersToVisit[_retainerVisitIndex].RetainerId;
+                if (t.RemainingHQ > 0) ShortStock.Add((retainerId, t.ItemId, true));
+                if (t.RemainingNQ > 0) ShortStock.Add((retainerId, t.ItemId, false));
+            }
         var unmet = WithdrawalConfirmationRule.UnmetTotal(_currentRetainerItems.Select(t => (t.RemainingHQ, t.RemainingNQ)));
         if (unmet > 0)
             GatherBuddy.Log.Warning($"[RetainerTaskExecutor] Left a retainer with {unmet} planned item(s) not withdrawn");

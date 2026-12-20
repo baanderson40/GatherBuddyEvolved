@@ -14,6 +14,7 @@ public sealed class SoundHelper : IDisposable
 {
     private const string SoundResource = "GatherBuddy.CustomInfo.honk-sound.wav";
     private int _disposed;
+    private static long _lastNoDeviceLog;
 
     public void StartHonkSoundTask(int repeatCount)
     {
@@ -47,6 +48,16 @@ public sealed class SoundHelper : IDisposable
                 }
 
                 Task.Delay(200).Wait();
+            }
+        }
+        catch (CSCore.CoreAudioAPI.CoreAudioAPIException ex) when ((uint)ex.HResult == 0x80070490)
+        {
+            // No default playback device (E_NOTFOUND). Skip this honk; the next request retries.
+            var now = Environment.TickCount64;
+            if (now - _lastNoDeviceLog > 60_000)
+            {
+                _lastNoDeviceLog = now;
+                GatherBuddy.Log.Warning("Honk skipped: no default audio playback device found.");
             }
         }
         catch (Exception ex)

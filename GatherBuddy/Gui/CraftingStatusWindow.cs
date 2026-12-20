@@ -310,6 +310,11 @@ public class CraftingStatusWindow : M3PanelWindow
                 M3Text.Draw(_queueProcessor.RetainerCoordinationStatus, M3TextStyle.Muted, true);
             if (!string.IsNullOrEmpty(_queueProcessor.RestockOutcomeText))
                 M3Text.Draw(_queueProcessor.RestockOutcomeText, M3TextStyle.Muted, true);
+            if (_queueProcessor.IsAcquiringMaterials && !string.IsNullOrWhiteSpace(_queueProcessor.AcquisitionStatus)
+                && currentState is not (CraftingQueueProcessor.QueueState.BlockedByMaterials or CraftingQueueProcessor.QueueState.AcquisitionFailed))
+                M3Text.Draw(_queueProcessor.AcquisitionStatus, M3TextStyle.Muted, true);
+            if (currentState == CraftingQueueProcessor.QueueState.HuntingMaterials && GatherBuddy.MobHunt.Progress is { } huntProgress)
+                M3Text.Draw($"{huntProgress.Acquired}/{huntProgress.Needed} drops acquired", M3TextStyle.Muted, true);
             if (currentState is CraftingQueueProcessor.QueueState.BlockedByMaterials or CraftingQueueProcessor.QueueState.AcquisitionFailed)
             {
                 M3Text.Draw(_queueProcessor.AcquisitionStatus, M3TextStyle.Warning, true);
@@ -361,7 +366,7 @@ public class CraftingStatusWindow : M3PanelWindow
                 ? target.Name[GatherBuddy.Language] : null;
 
         if (state == CraftingQueueProcessor.QueueState.HuntingMaterials && !paused && GatherBuddy.MobHunt.Progress is { } hunt)
-            return $"{hunt.Name} · {hunt.Acquired}/{hunt.Needed}";
+            return CraftingStatusPresentation.GetHuntHeader(hunt.Name);
 
         return CraftingStatusPresentation.GetHeader(state, paused, handoff?.State, recipeName,
             processor.ActivePurchaseItemName, gatherItemName);

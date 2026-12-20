@@ -13,7 +13,9 @@ public partial class CraftingQueueProcessor
     private TimeSpan _nextTimedFallbackCheck;
     public string AcquisitionStatus { get; private set; } = string.Empty;
     public string? ActivePurchaseItemName => _currentState == QueueState.PurchasingMaterials && _acquisition != null
-        ? GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_acquisition.VendorSessionId) : null;
+        ? GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_acquisition.VendorSessionId)
+        : _currentState is QueueState.AwaitingMarketboardApproval or QueueState.MarketboardTravel
+            or QueueState.MarketboardPurchasing or QueueState.MarketboardCleanup ? _acquisitionPort?.MarketboardActiveItemName : null;
     public MarketboardPurchaseProposal? MarketboardPurchaseProposal => _acquisition?.MarketboardProposal;
     public IReadOnlyList<string> AcquisitionShortages { get; private set; } = Array.Empty<string>();
     public bool CanRetryMaterialAcquisition => _executionPlan?.InventoryOnly != true;

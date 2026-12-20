@@ -37,7 +37,13 @@ internal static unsafe class AdaptiveShadowNativeReader
         var craftsmanship = playerState->Attributes[70];
         var control = playerState->Attributes[71];
         var cp = (int)player.MaxCp;
-        if (craftsmanship <= 0 || control <= 0 || cp <= 0 || playerState->Attributes[11] != cp) return false;
+        // Control 0 is valid on low-level gear (the snapshot accepts it); the others must be live, positive values.
+        var attributeCp = playerState->Attributes[11];
+        if (craftsmanship <= 0 || control < 0 || cp <= 0 || attributeCp != cp)
+        {
+            reason = $"Live crafting stats rejected: craftsmanship={craftsmanship}, control={control}, maxCP={cp}, attributeCP={attributeCp}.";
+            return false;
+        }
         var level = recipe.RecipeLevelTable.Value;
         var craft = new CraftState
         {
@@ -93,8 +99,14 @@ internal static unsafe class AdaptiveShadowNativeReader
         var sheet = Dalamud.GameData.GetExcelSheet<Item>(ClientLanguage.English);
         if (sheet == null || !sheet.TryGetRow(itemId, out var item)) return false;
         var slot = item.EquipSlotCategory.Value;
+        // Starter tools such as the Weathered Skillet point at ItemSpecialBonus row 1, which has no requirement text:
+        // a no-effect marker, not a bonus. Any other populated row stays unsupported.
+        var bonusRow = item.ItemSpecialBonus.RowId;
+        if (bonusRow != 0 && item.ItemSpecialBonus.IsValid
+            && item.ItemSpecialBonus.Value.RequirementText.IsEmpty)
+            bonusRow = 0;
         return AdaptiveToolBonus.TryResolve(itemId, job, item.ClassJobUse.RowId, slot.MainHand == 1 && slot.OffHand == 0,
-            item.ItemSpecialBonus.RowId, item.ItemSpecialBonusParam, item.ItemAction.RowId,
+            bonusRow, item.ItemSpecialBonusParam, item.ItemAction.RowId,
             item.Description.ExtractText(), out evidence, out reason);
     }
 
