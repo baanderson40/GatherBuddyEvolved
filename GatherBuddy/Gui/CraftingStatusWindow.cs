@@ -127,37 +127,65 @@ public class CraftingStatusWindow : M3PanelWindow
             GatherBuddy.VulcanWindow?.RestoreWindow();
     }
 
-    private static void DrawAutoRetainerStatus()
+    private static AutoRetainerCoordinator? ActiveHandoff
+        => GatherBuddy.AutoRetainerIntegration?.Coordinator is { YieldRequested: true } coordinator ? coordinator : null;
+
+    /// <summary>Caution section below the pill, styled like the Materials window's banners.</summary>
+    private static void DrawFault(string id, string? text)
     {
-        if (GatherBuddy.AutoRetainerIntegration is not { } integration)
+        if (!string.IsNullOrWhiteSpace(text))
+            M3Widgets.Banner(id, text, M3Severity.Warning, FontAwesomeIcon.ExclamationTriangle);
+    }
+
+    private static void DrawHandoffFault()
+    {
+        if (GatherBuddy.AutoRetainerIntegration is not { } integration || integration.Coordinator.State != AutoRetainerHandoffState.Failed)
             return;
 
-        var handoff = integration.Coordinator;
-        if (handoff.YieldRequested)
-            M3Text.Draw(handoff.Status, M3TextStyle.Body, true);
-        if (integration.Completion.State != AutoRetainerCompletionState.Idle)
-            M3Text.Draw(integration.Completion.Status, M3TextStyle.Body, true);
+        DrawFault("##ar_fault", integration.Coordinator.Status);
+        M3Text.Draw("Stop AutoRetainer and return to the original character. Restore required AutoRetainer IPC if unavailable. Recovery leaves retained work paused; resume it manually after checking it.",
+            M3TextStyle.Muted, true);
+        if (M3Widgets.Button("##recoverAutoRetainer", "Recover AutoRetainer handoff", M3ButtonStyle.Tonal, FontAwesomeIcon.Sync))
+            integration.Recover();
+    }
 
-        if (handoff.State == AutoRetainerHandoffState.Failed)
+    private static void DrawDetailsText(params string?[] lines)
+    {
+        if (!ImGui.CollapsingHeader("Details"))
+            return;
+        foreach (var line in lines)
+            if (!string.IsNullOrWhiteSpace(line))
+                M3Text.Draw(line, M3TextStyle.Muted, true);
+    }
+
+    /// <summary>Pill-only status for paths with no crafting processor: queued start, blocked folder, AutoRetainer handoff or completion.</summary>
+    private bool DrawNoQueueStatus()
+    {
+        if (CraftingGatherBridge.PendingCraftingStartMessage is { } pending)
         {
-            M3Text.Draw("Stop AutoRetainer and return to the original character. Restore required AutoRetainer IPC if unavailable. Recovery leaves retained work paused; resume it manually after checking it.",
-                M3TextStyle.Warning, true);
-            if (M3Widgets.Button("##recoverAutoRetainer", "Recover AutoRetainer handoff", M3ButtonStyle.Tonal, FontAwesomeIcon.Sync))
-                integration.Recover();
+            ReportFocus();
+            if (ActiveHandoff is { } owner)
+            {
+                DrawHandoffPill(owner);
+                DrawHandoffFault();
+                DrawDetailsText(pending, owner.State == AutoRetainerHandoffState.Failed ? null : owner.Status);
+            }
+            else
+            {
+                DrawStatusPill(CraftingStatusPresentation.GetPendingStartHeader(), M3.Severity(M3Severity.Info), FontAwesomeIcon.HourglassHalf, false);
+                DrawDetailsText(pending);
+            }
+            if (M3Widgets.Button("##cancel_pending_craft", "Cancel queued craft", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
+                CraftingGatherBridge.StopQueue();
+            return true;
         }
+        return false;
     }
 
     protected override void DrawContents()
     {
-        DrawAutoRetainerStatus();
-        if (CraftingGatherBridge.PendingCraftingStartMessage is { } pending)
-        {
-            ReportFocus();
-            M3Text.Draw(pending, M3TextStyle.Body, true);
-            if (M3Widgets.Button("##cancel_pending_craft", "Cancel queued craft", M3ButtonStyle.Danger, FontAwesomeIcon.Stop))
-                CraftingGatherBridge.StopQueue();
+        if (DrawNoQueueStatus())
             return;
-        }
         if (CraftingGatherBridge.FolderCurrentListName is { } currentList)
         {
             DrawCurrentListName(currentList);
@@ -170,8 +198,20 @@ public class CraftingStatusWindow : M3PanelWindow
         if (CraftingGatherBridge.FolderBlockedReason is { } reason)
         {
             ReportFocus();
-            M3Text.Draw(reason, M3TextStyle.Warning, true);
-            if (!CraftingGatherBridge.FolderRetryPending)
+            var retrying = CraftingGatherBridge.FolderRetryPending;
+            if (ActiveHandoff is { } owner)
+            {
+                DrawHandoffPill(owner);
+                DrawHandoffFault();
+                DrawDetailsText(reason, owner.State == AutoRetainerHandoffState.Failed ? null : owner.Status);
+            }
+            else
+            {
+                DrawStatusPill(CraftingStatusPresentation.GetFolderBlockedHeader(retrying),
+                    M3.Severity(M3Severity.Warning), retrying ? FontAwesomeIcon.Sync : FontAwesomeIcon.ExclamationTriangle, false);
+                DrawFault("##folder_fault", reason);
+            }
+            if (!retrying)
             {
                 if (M3Widgets.Button("##resume_folder", "Resume", M3ButtonStyle.Filled, FontAwesomeIcon.Play))
                     CraftingGatherBridge.ResumeFolder();
@@ -184,6 +224,7 @@ public class CraftingStatusWindow : M3PanelWindow
         }
         if (_queueProcessor == null)
         {
+            DrawAutoRetainerOnly();
             return;
         }
 
@@ -194,6 +235,28 @@ public class CraftingStatusWindow : M3PanelWindow
         var complete = currentState == CraftingQueueProcessor.QueueState.Complete;
         var paused = _queueProcessor.Paused;
         var totalCount = _queueProcessor.QueueCount;
+        var handoff = ActiveHandoff;
+        var header = GetStatusHeader(_queueProcessor, currentState, paused, handoff, out var recipeName);
+
+        var (_, stateTone, stateIcon) = DescribeState(currentState, paused);
+        var isHunt = currentState == CraftingQueueProcessor.QueueState.HuntingMaterials;
+        if (handoff != null)
+        {
+            var failed = handoff.State == AutoRetainerHandoffState.Failed;
+            stateTone = M3.Severity(failed ? M3Severity.Warning : M3Severity.Info);
+            stateIcon = failed ? FontAwesomeIcon.ExclamationTriangle : FontAwesomeIcon.Sync;
+            isHunt = false;
+        }
+        else if (isHunt && !paused)
+            stateIcon = FontAwesomeIcon.Crosshairs;
+        DrawStatusPill(header, stateTone, stateIcon, isHunt);
+        DrawHandoffFault();
+
+        if (handoff == null && currentState == CraftingQueueProcessor.QueueState.AcquisitionFailed)
+            DrawFault("##acquisition_fault", _queueProcessor.AcquisitionStatus);
+        if (handoff == null && paused && !string.IsNullOrWhiteSpace(_queueProcessor.PauseReason))
+            DrawFault("##pause_fault", _queueProcessor.PauseReason);
+
         if (currentState == CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval
             && _queueProcessor.MarketboardPurchaseProposal is { } proposal)
         {
@@ -206,16 +269,20 @@ public class CraftingStatusWindow : M3PanelWindow
                     M3ButtonStyle.Filled, FontAwesomeIcon.ShoppingCart))
                 _queueProcessor.ApproveMarketboardPurchase();
         }
-        var coordinator = GatherBuddy.AutoRetainerIntegration?.Coordinator;
-        var handoff = coordinator?.YieldRequested == true ? coordinator : null;
-        var header = GetStatusHeader(_queueProcessor, currentState, paused, handoff, out var recipeName);
 
-        var (_, stateTone, stateIcon) = DescribeState(currentState, paused);
-        var huntTooltip = currentState == CraftingQueueProcessor.QueueState.HuntingMaterials
-            ? _queueProcessor.AcquisitionStatus : null;
-        if (huntTooltip != null && !paused)
-            stateIcon = FontAwesomeIcon.Crosshairs;
-        DrawStatusPill(header, stateTone, stateIcon, handoff?.Status ?? huntTooltip, huntTooltip != null);
+        if (currentState == CraftingQueueProcessor.QueueState.BlockedByMaterials)
+        {
+            var blockedText = "Remaining work is retained. Add materials and recheck without purchases, or explicitly retry acquisition under the captured run policy.";
+            if (!string.IsNullOrWhiteSpace(_queueProcessor.AcquisitionStatus))
+                blockedText = $"{_queueProcessor.AcquisitionStatus}\n{blockedText}";
+            DrawFault("##blockedMaterials", blockedText);
+            if (M3Widgets.Button("##recheckMaterials", "Recheck materials (no purchases)", M3ButtonStyle.Tonal, FontAwesomeIcon.Sync))
+                _queueProcessor.RecheckAcquiredMaterials();
+            if (_queueProcessor.CanRetryMaterialAcquisition
+             && M3Widgets.Button("##retryAcquisition", "Retry acquisition", M3ButtonStyle.Outlined, FontAwesomeIcon.Redo,
+                    tooltip: "May spend gil/current-GC seals allowed by the captured policy, then gather remaining supported materials. Earlier purchase spending still counts toward the run cap."))
+                _queueProcessor.RetryMaterialAcquisition();
+        }
 
         var progress = _queueProcessor.Progress;
         using (M3Card.Begin("##craftProgress", "Craft progress", FontAwesomeIcon.Tasks, M3.AccentFor(0)))
@@ -230,21 +297,6 @@ public class CraftingStatusWindow : M3PanelWindow
                 M3Text.Draw($"{progress.ExplicitSkips} explicitly skipped", M3TextStyle.Warning);
         }
 
-        if (currentState == CraftingQueueProcessor.QueueState.BlockedByMaterials)
-        {
-            M3Widgets.Banner("##blockedMaterials", "Remaining work is retained. Add materials and recheck without purchases, or explicitly retry acquisition under the captured run policy.",
-                M3Severity.Warning, FontAwesomeIcon.ExclamationTriangle);
-            if (M3Widgets.Button("##recheckMaterials", "Recheck materials (no purchases)", M3ButtonStyle.Tonal, FontAwesomeIcon.Sync))
-                _queueProcessor.RecheckAcquiredMaterials();
-            if (_queueProcessor.CanRetryMaterialAcquisition
-             && M3Widgets.Button("##retryAcquisition", "Retry acquisition", M3ButtonStyle.Outlined, FontAwesomeIcon.Redo,
-                    tooltip: "May spend gil/current-GC seals allowed by the captured policy, then gather remaining supported materials. Earlier purchase spending still counts toward the run cap."))
-                _queueProcessor.RetryMaterialAcquisition();
-        }
-
-        if (paused && !string.IsNullOrWhiteSpace(_queueProcessor.PauseReason))
-            M3Text.Draw(_queueProcessor.PauseReason, M3TextStyle.Warning, true);
-
         if (ShouldShowRemainingEstimate(currentState))
         {
             M3Text.Draw($"About {CraftingTimeEstimator.FormatDuration(GetRemainingEstimate(currentIndex))} left", M3TextStyle.Muted);
@@ -258,7 +310,6 @@ public class CraftingStatusWindow : M3PanelWindow
         ImGui.Dummy(new Vector2(StatusContentWidth, M3.Space1));
         if (complete && !CraftingGatherBridge.HasFolderRun)
         {
-            M3Text.Draw($"All {totalCount} crafts done", M3TextStyle.Success);
             if (M3Widgets.Button("##craft_close", "Close", M3ButtonStyle.Filled, FontAwesomeIcon.Check))
             {
                 IsOpen = false;
@@ -278,7 +329,6 @@ public class CraftingStatusWindow : M3PanelWindow
                     if (M3Widgets.Button("##craft_resume", "Resume", M3ButtonStyle.Filled, FontAwesomeIcon.Play))
                         _queueProcessor.Resume();
                 }
-                if (handoff != null) M3Tooltip.Hovered(handoff.Status);
             }
             else if (M3Widgets.Button("##craft_pause", "Pause", M3ButtonStyle.Tonal, FontAwesomeIcon.Pause,
                          tooltip: "Pause queue processing. An active crafting action may finish first."))
@@ -315,7 +365,7 @@ public class CraftingStatusWindow : M3PanelWindow
                     M3Text.Draw(recipeName, M3TextStyle.Muted, true);
             }
             M3Text.Draw($"Queue entries remaining: {Math.Max(0, totalCount - Math.Max(0, currentIndex))}", M3TextStyle.Muted);
-            if (handoff != null) M3Text.Draw(handoff.Status, M3TextStyle.Warning, true);
+            if (handoff != null && handoff.State != AutoRetainerHandoffState.Failed) M3Text.Draw(handoff.Status, M3TextStyle.Muted, true);
             if (!string.IsNullOrEmpty(_queueProcessor.RetainerCoordinationStatus)
                 && currentState is CraftingQueueProcessor.QueueState.NavigatingToRetainerBell
                     or CraftingQueueProcessor.QueueState.WithdrawingFromRetainer
@@ -330,11 +380,61 @@ public class CraftingStatusWindow : M3PanelWindow
                 M3Text.Draw($"{huntProgress.Acquired}/{huntProgress.Needed} drops acquired", M3TextStyle.Muted, true);
             if (currentState is CraftingQueueProcessor.QueueState.BlockedByMaterials or CraftingQueueProcessor.QueueState.AcquisitionFailed)
             {
-                M3Text.Draw(_queueProcessor.AcquisitionStatus, M3TextStyle.Warning, true);
                 foreach (var shortage in _queueProcessor.AcquisitionShortages)
                     M3Text.Draw(shortage, M3TextStyle.Muted, true);
             }
         }
+    }
+
+    private static void DrawHandoffPill(AutoRetainerCoordinator handoff)
+    {
+        var failed = handoff.State == AutoRetainerHandoffState.Failed;
+        DrawStatusPill(CraftingStatusPresentation.GetHandoffHeader(handoff.State),
+            M3.Severity(failed ? M3Severity.Warning : M3Severity.Info),
+            failed ? FontAwesomeIcon.ExclamationTriangle : FontAwesomeIcon.Sync, false);
+    }
+
+    private static void DrawAutoRetainerOnly()
+    {
+        if (GatherBuddy.AutoRetainerIntegration is not { } integration)
+        {
+            DrawStatusPill("Idle", M3.Severity(M3Severity.Info), FontAwesomeIcon.HourglassHalf, false);
+            return;
+        }
+
+        if (ActiveHandoff is { } handoff)
+        {
+            var failed = handoff.State == AutoRetainerHandoffState.Failed;
+            DrawHandoffPill(handoff);
+            DrawHandoffFault();
+            if (!failed)
+                DrawDetailsText(handoff.Status);
+            return;
+        }
+
+        var completion = integration.Completion;
+        if (CraftingStatusPresentation.GetCompletionHeader(completion.State) is not { } label)
+        {
+            DrawStatusPill("Idle", M3.Severity(M3Severity.Info), FontAwesomeIcon.HourglassHalf, false);
+            return;
+        }
+
+        var severity = completion.State switch
+        {
+            AutoRetainerCompletionState.Failed or AutoRetainerCompletionState.Cancelled => M3Severity.Warning,
+            AutoRetainerCompletionState.HandedOff or AutoRetainerCompletionState.AlreadyEnabled => M3Severity.Success,
+            _ => M3Severity.Info,
+        };
+        DrawStatusPill(label, M3.Severity(severity), severity switch
+        {
+            M3Severity.Warning => FontAwesomeIcon.ExclamationTriangle,
+            M3Severity.Success => FontAwesomeIcon.CheckCircle,
+            _ => FontAwesomeIcon.HourglassHalf,
+        }, false);
+        if (completion.State == AutoRetainerCompletionState.Failed)
+            DrawFault("##ar_completion_fault", completion.Status);
+        else
+            DrawDetailsText(completion.Status);
     }
 
     // Use the same available content width as the progress card and collapsing headers.
@@ -349,7 +449,7 @@ public class CraftingStatusWindow : M3PanelWindow
             M3Tooltip.Hovered(name);
     }
 
-    private static void DrawStatusPill(string header, Vector4 tone, FontAwesomeIcon icon, string? tooltip, bool isHunt)
+    private static void DrawStatusPill(string header, Vector4 tone, FontAwesomeIcon icon, bool isHunt)
     {
         var width = StatusContentWidth;
         var pillChrome = M3Widgets.PillSize(string.Empty, icon);
@@ -372,8 +472,7 @@ public class CraftingStatusWindow : M3PanelWindow
             M3.TextU32(M3.Scheme.OnSurface, 0.95f), shown);
 
         if (shown != header)
-            tooltip = string.IsNullOrWhiteSpace(tooltip) ? header : $"{header}\n{tooltip}";
-        M3Tooltip.Hovered(tooltip);
+            M3Tooltip.Hovered(header);
     }
 
     /// <summary>Shortens the item name, never the count, so the pill stays within <paramref name="maxWidth"/>.</summary>
@@ -407,8 +506,8 @@ public class CraftingStatusWindow : M3PanelWindow
             && GatherBuddy.AutoGather.CurrentRequestedTarget is { } target
                 ? target.Name[GatherBuddy.Language] : null;
 
-        if (state == CraftingQueueProcessor.QueueState.HuntingMaterials && !paused && GatherBuddy.MobHunt.Progress is { } hunt)
-            return CraftingStatusPresentation.GetHuntHeader(hunt.Name);
+        if (state == CraftingQueueProcessor.QueueState.HuntingMaterials && !paused && handoff == null)
+            return CraftingStatusPresentation.GetHuntHeader(processor.ActiveHuntItemName ?? string.Empty);
 
         return CraftingStatusPresentation.GetHeader(state, paused, handoff?.State, recipeName,
             processor.ActivePurchaseItemName, gatherItemName);

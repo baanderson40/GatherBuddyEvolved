@@ -520,7 +520,9 @@ public static partial class CraftingGatherBridge
                     _folderRun = null;
                     GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
                     FinishTrackedCraftingRun("Completed", "Crafting and queue cleanup completed.");
-                    GatherBuddy.AutoRetainerIntegration?.RequestCompletion(completion);
+                    // Only a handoff this queue actually started may reopen the window; an older result must not.
+                    if (GatherBuddy.AutoRetainerIntegration?.RequestCompletion(completion) == true)
+                        GatherBuddy.CraftingStatusWindow?.OpenOrRestore();
                     afterCleanup?.Invoke();
                 }
             }

@@ -12,10 +12,53 @@ public partial class CraftingQueueProcessor
     private CraftingAcquisitionPort? _acquisitionPort;
     private TimeSpan _nextTimedFallbackCheck;
     public string AcquisitionStatus { get; private set; } = string.Empty;
-    public string? ActivePurchaseItemName => _currentState == QueueState.PurchasingMaterials && _acquisition != null
-        ? GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_acquisition.VendorSessionId)
-        : _currentState is QueueState.AwaitingMarketboardApproval or QueueState.MarketboardTravel
-            or QueueState.MarketboardPurchasing or QueueState.MarketboardCleanup ? _acquisitionPort?.MarketboardActiveItemName : null;
+    private string? _stickyVendorItem;
+    private string? _stickyMarketboardItem;
+    private string? _stickyHuntItem;
+
+    /// <summary>Item named by the Purchasing / Market Board pill; kept from the run's own updates through that item's cleanup.</summary>
+    public string? ActivePurchaseItemName
+    {
+        get
+        {
+            RefreshStickyAcquisitionItems();
+            return _currentState is QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup ? _stickyVendorItem
+                : IsAcquiringMarketboard ? _stickyMarketboardItem : null;
+        }
+    }
+
+    /// <summary>Item of this queue's own hunt. Survives stop requests and cleanup; never reads another owner's hunt.</summary>
+    public string? ActiveHuntItemName
+    {
+        get
+        {
+            RefreshStickyAcquisitionItems();
+            return _currentState == QueueState.HuntingMaterials ? _stickyHuntItem : null;
+        }
+    }
+
+    private void RefreshStickyAcquisitionItems()
+    {
+        var vendor = _currentState is QueueState.PurchasingMaterials or QueueState.WaitingForVendorCleanup;
+        if (vendor && _acquisition != null
+            && GatherBuddy.VendorPurchaseManager?.GetActiveItemNameForSession(_acquisition.VendorSessionId) is { Length: > 0 } vendorLive)
+            _stickyVendorItem = vendorLive;
+        if (!vendor) _stickyVendorItem = null;
+
+        var marketboard = IsAcquiringMarketboard;
+        // Cleanup between items still belongs to the previous item, whose proposal is already replaced by the next one.
+        var liveStates = _currentState is QueueState.AwaitingMarketboardApproval or QueueState.MarketboardTravel
+            or QueueState.MarketboardPurchasing || _currentState == QueueState.MarketboardCleanup && _stickyMarketboardItem == null;
+        if (liveStates && _acquisitionPort?.MarketboardActiveItemName is { Length: > 0 } marketboardLive)
+            _stickyMarketboardItem = marketboardLive;
+        if (!marketboard) _stickyMarketboardItem = null;
+
+        var hunting = _currentState == QueueState.HuntingMaterials;
+        if (hunting && _acquisition != null && GatherBuddy.MobHunt.Owner == _acquisition.SessionId
+            && GatherBuddy.MobHunt.Progress is { } progress && !string.IsNullOrWhiteSpace(progress.Name))
+            _stickyHuntItem = progress.Name;
+        if (!hunting) _stickyHuntItem = null;
+    }
     public MarketboardPurchaseProposal? MarketboardPurchaseProposal => _acquisition?.MarketboardProposal;
     public IReadOnlyList<string> AcquisitionShortages { get; private set; } = Array.Empty<string>();
     public bool CanRetryMaterialAcquisition => _executionPlan?.InventoryOnly != true;
@@ -89,6 +132,7 @@ public partial class CraftingQueueProcessor
             CraftingAcquisitionState.Cancelled => QueueState.Cancelled,
             _ => QueueState.WaitingForGather,
         };
+        RefreshStickyAcquisitionItems();
         if (previous != _currentState)
         {
             GatherBuddy.Log.Information($"[Vulcan Acquisition][{_acquisition.SessionId}][P4][State] {_currentState}: {AcquisitionStatus}");

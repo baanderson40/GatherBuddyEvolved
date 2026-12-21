@@ -11,40 +11,66 @@ internal static class CraftingStatusPresentation
         AutoRetainerHandoffState? handoff, string? recipeName, string? purchaseItemName = null, string? gatherItemName = null)
     {
         if (handoff != null)
-            return "AutoRetainer · " + (handoff switch
-            {
-                AutoRetainerHandoffState.Yielding => "Yielding",
-                AutoRetainerHandoffState.StartingPass => "Starting pass",
-                AutoRetainerHandoffState.RunningPass => "Processing pass",
-                AutoRetainerHandoffState.WaitingForIdle => "Cleaning up",
-                AutoRetainerHandoffState.Returning => "Returning",
-                AutoRetainerHandoffState.Settling => "Settling",
-                AutoRetainerHandoffState.Cancelling => "Stopping",
-                AutoRetainerHandoffState.Failed => "Recovery required",
-                _ => "Waiting",
-            });
-        var subject = state switch
+            return GetHandoffHeader(handoff.Value);
+        var vendor = state is CraftingQueueProcessor.QueueState.PurchasingMaterials or CraftingQueueProcessor.QueueState.WaitingForVendorCleanup;
+        var marketboard = state is CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval
+            or CraftingQueueProcessor.QueueState.MarketboardTravel
+            or CraftingQueueProcessor.QueueState.MarketboardPurchasing
+            or CraftingQueueProcessor.QueueState.MarketboardCleanup;
+        var planningMarketboard = state == CraftingQueueProcessor.QueueState.PlanningMarketboard && !string.IsNullOrWhiteSpace(purchaseItemName);
+        marketboard |= planningMarketboard;
+        var subject = vendor || marketboard ? purchaseItemName
+            : state == CraftingQueueProcessor.QueueState.WaitingForGather ? gatherItemName
+            : IsRecipePhase(state) && state != CraftingQueueProcessor.QueueState.WaitingForJobSwitch ? recipeName : null;
+        var hasSubject = !string.IsNullOrWhiteSpace(subject);
+        if (paused)
+            return IsRecipePhase(state) && !string.IsNullOrWhiteSpace(recipeName) ? $"Paused · {recipeName}" : "Paused";
+
+        // Short activity label; the specific step (travel, approval, cleanup...) is shown under Details.
+        var phase = state switch
         {
-            CraftingQueueProcessor.QueueState.PurchasingMaterials => purchaseItemName,
-            CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval
-                or CraftingQueueProcessor.QueueState.MarketboardTravel
-                or CraftingQueueProcessor.QueueState.MarketboardPurchasing
-                or CraftingQueueProcessor.QueueState.MarketboardCleanup => purchaseItemName,
-            CraftingQueueProcessor.QueueState.WaitingForGather => gatherItemName,
-            _ => IsRecipePhase(state) ? recipeName : null,
+            _ when vendor => hasSubject ? "Purchasing" : "Purchasing materials",
+            _ when marketboard => "Market Board",
+            CraftingQueueProcessor.QueueState.WaitingForGather => hasSubject ? "Gathering" : "Gathering materials",
+            CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution => "Solving",
+            CraftingQueueProcessor.QueueState.WaitingForCraftResult => "Confirming output",
+            CraftingQueueProcessor.QueueState.ReadyForCraft => "Preparing",
+            CraftingQueueProcessor.QueueState.Crafting => "Crafting",
+            _ => GetStateDisplayName(state),
         };
-        var phase = GetStateDisplayName(state);
-        // Short activity label for the pill; the specific step (travel, approval, cleanup...) is shown under Details.
-        if (state == CraftingQueueProcessor.QueueState.PurchasingMaterials) phase = "Purchasing";
-        else if (state is CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval or CraftingQueueProcessor.QueueState.MarketboardTravel
-                 or CraftingQueueProcessor.QueueState.MarketboardPurchasing or CraftingQueueProcessor.QueueState.MarketboardCleanup)
-            phase = "Market Board";
-        else if (IsRecipePhase(state) && !string.IsNullOrWhiteSpace(subject)) phase = "Crafting";
-        if (state == CraftingQueueProcessor.QueueState.PurchasingMaterials && string.IsNullOrWhiteSpace(subject)) phase = "Purchasing materials";
-        if (state == CraftingQueueProcessor.QueueState.WaitingForGather && string.IsNullOrWhiteSpace(subject)) phase = "Gathering materials";
-        if (paused) phase = IsRecipePhase(state) ? "Paused" : $"Paused · {phase}";
-        return string.IsNullOrWhiteSpace(subject) ? phase : $"{phase} · {subject}";
+        return hasSubject ? $"{phase} · {subject}" : phase;
     }
+
+    public static string GetHandoffHeader(AutoRetainerHandoffState handoff)
+        => "AutoRetainer · " + handoff switch
+        {
+            AutoRetainerHandoffState.Yielding => "Yielding",
+            AutoRetainerHandoffState.StartingPass => "Starting pass",
+            AutoRetainerHandoffState.RunningPass => "Processing pass",
+            AutoRetainerHandoffState.WaitingForIdle => "Cleaning up",
+            AutoRetainerHandoffState.Returning => "Returning",
+            AutoRetainerHandoffState.Settling => "Settling",
+            AutoRetainerHandoffState.Cancelling => "Stopping",
+            AutoRetainerHandoffState.Failed => "Recovery required",
+            _ => "Waiting",
+        };
+
+    public static string? GetCompletionHeader(AutoRetainerCompletionState state)
+        => state switch
+        {
+            AutoRetainerCompletionState.Waiting => "AutoRetainer · Waiting to start",
+            AutoRetainerCompletionState.Submitted => "AutoRetainer · Starting multi-mode",
+            AutoRetainerCompletionState.HandedOff => "AutoRetainer · Multi-mode enabled",
+            AutoRetainerCompletionState.AlreadyEnabled => "AutoRetainer · Already enabled",
+            AutoRetainerCompletionState.Cancelled => "AutoRetainer · Handoff cancelled",
+            AutoRetainerCompletionState.Failed => "AutoRetainer · Handoff failed",
+            _ => null,
+        };
+
+    public static string GetPendingStartHeader() => "Waiting to start";
+
+    public static string GetFolderBlockedHeader(bool retryPending)
+        => retryPending ? "Retrying list queue" : "List queue blocked";
 
     /// <summary>Hunt pill: short activity and item. Progress is shown under Details.</summary>
     public static string GetHuntHeader(string itemName) => string.IsNullOrWhiteSpace(itemName) ? "Hunt" : $"Hunt · {itemName}";
@@ -67,7 +93,7 @@ internal static class CraftingStatusPresentation
             CraftingQueueProcessor.QueueState.WaitingForVendorData => "Waiting for vendor data",
             CraftingQueueProcessor.QueueState.PurchasingMaterials => "Purchasing",
             CraftingQueueProcessor.QueueState.WaitingForVendorCleanup => "Vendor cleanup",
-            CraftingQueueProcessor.QueueState.HuntingMaterials => "Hunting materials",
+            CraftingQueueProcessor.QueueState.HuntingMaterials => "Hunt",
             CraftingQueueProcessor.QueueState.PlanningMarketboard => "Checking Market Board",
             CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval => "Market Board approval",
             CraftingQueueProcessor.QueueState.MarketboardTravel => "Market Board travel",
@@ -77,15 +103,15 @@ internal static class CraftingStatusPresentation
             CraftingQueueProcessor.QueueState.AcquisitionFailed => "Acquisition failed",
             CraftingQueueProcessor.QueueState.Cancelled => "Cancelled",
             CraftingQueueProcessor.QueueState.WaitingForJobSwitch => "Switching job",
-            CraftingQueueProcessor.QueueState.Repairing => "Repairing",
+            CraftingQueueProcessor.QueueState.Repairing => "Repairing gear",
             CraftingQueueProcessor.QueueState.ExtractingMateria => "Extracting materia",
-            CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution => "Solving with Raphael",
+            CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution => "Solving",
             CraftingQueueProcessor.QueueState.ReadyForCraft => "Preparing",
             CraftingQueueProcessor.QueueState.Crafting => "Crafting",
             CraftingQueueProcessor.QueueState.WaitingForCraftResult => "Confirming output",
             CraftingQueueProcessor.QueueState.WaitingForPlayerInventory => "Waiting for inventory",
-            CraftingQueueProcessor.QueueState.WaitingForTravelCompletion => "Preparing / traveling",
-            CraftingQueueProcessor.QueueState.WaitingForRetainerTravel => "Traveling before retainer restock",
+            CraftingQueueProcessor.QueueState.WaitingForTravelCompletion => "Traveling",
+            CraftingQueueProcessor.QueueState.WaitingForRetainerTravel => "Retainer restock",
             CraftingQueueProcessor.QueueState.Complete => "Complete",
             _ => "Unknown",
         };

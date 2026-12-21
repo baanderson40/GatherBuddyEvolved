@@ -13,10 +13,8 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCompletionPor
     private TimeSpan _nextCompletionClose;
     private AutoRetainerCompletionState _lastCompletionState;
 
-    internal void RequestCompletion(AutoRetainerCompletionTicket? ticket)
-    {
-        if (!_disposed) Completion.Request(ticket, _clock.Elapsed);
-    }
+    internal bool RequestCompletion(AutoRetainerCompletionTicket? ticket)
+        => !_disposed && Completion.Request(ticket, _clock.Elapsed);
 
     public bool CompletionCleanupReady
     {

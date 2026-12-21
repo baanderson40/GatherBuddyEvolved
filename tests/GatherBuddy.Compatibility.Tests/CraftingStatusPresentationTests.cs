@@ -62,7 +62,7 @@ public class CraftingStatusPresentationTests
 
     [Fact]
     public void PausedPurchasingDoesNotLabelRecipeAsPurchase()
-        => Assert.Equal("Paused · Purchasing materials", Header(CraftingQueueProcessor.QueueState.PurchasingMaterials,
+        => Assert.Equal("Paused", Header(CraftingQueueProcessor.QueueState.PurchasingMaterials,
             paused: true, recipe: "Spruce Lumber"));
 
     [Theory]
@@ -71,7 +71,6 @@ public class CraftingStatusPresentationTests
     [InlineData(CraftingQueueProcessor.QueueState.WithdrawingFromRetainer)]
     [InlineData(CraftingQueueProcessor.QueueState.PlanningAcquisition)]
     [InlineData(CraftingQueueProcessor.QueueState.WaitingForVendorData)]
-    [InlineData(CraftingQueueProcessor.QueueState.WaitingForVendorCleanup)]
     [InlineData(CraftingQueueProcessor.QueueState.BlockedByMaterials)]
     [InlineData(CraftingQueueProcessor.QueueState.AcquisitionFailed)]
     [InlineData(CraftingQueueProcessor.QueueState.Cancelled)]
@@ -89,7 +88,6 @@ public class CraftingStatusPresentationTests
     }
 
     [Theory]
-    [InlineData(CraftingQueueProcessor.QueueState.WaitingForJobSwitch)]
     [InlineData(CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution)]
     [InlineData(CraftingQueueProcessor.QueueState.ReadyForCraft)]
     [InlineData(CraftingQueueProcessor.QueueState.Crafting)]
@@ -152,4 +150,45 @@ public class CraftingStatusPresentationTests
         Assert.Equal(1, progress.ExplicitSkips);
         Assert.Equal(43u, queue[3].RecipeId); // Presentation does not reorder/mutate.
     }
+
+    [Theory]
+    [InlineData(CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution, "Solving · Electrum Ingot")]
+    [InlineData(CraftingQueueProcessor.QueueState.ReadyForCraft, "Preparing · Electrum Ingot")]
+    [InlineData(CraftingQueueProcessor.QueueState.WaitingForCraftResult, "Confirming output · Electrum Ingot")]
+    [InlineData(CraftingQueueProcessor.QueueState.WaitingForJobSwitch, "Switching job")]
+    [InlineData(CraftingQueueProcessor.QueueState.Repairing, "Repairing gear")]
+    [InlineData(CraftingQueueProcessor.QueueState.WaitingForTravelCompletion, "Traveling")]
+    [InlineData(CraftingQueueProcessor.QueueState.WaitingForRetainerTravel, "Retainer restock")]
+    public void QueueStatesHaveSpecificPillLabels(CraftingQueueProcessor.QueueState state, string expected)
+        => Assert.Equal(expected, Header(state));
+
+    [Theory]
+    [InlineData(AutoRetainerCompletionState.Waiting, "AutoRetainer · Waiting to start")]
+    [InlineData(AutoRetainerCompletionState.Submitted, "AutoRetainer · Starting multi-mode")]
+    [InlineData(AutoRetainerCompletionState.HandedOff, "AutoRetainer · Multi-mode enabled")]
+    [InlineData(AutoRetainerCompletionState.AlreadyEnabled, "AutoRetainer · Already enabled")]
+    [InlineData(AutoRetainerCompletionState.Cancelled, "AutoRetainer · Handoff cancelled")]
+    [InlineData(AutoRetainerCompletionState.Failed, "AutoRetainer · Handoff failed")]
+    public void CompletionStatesHavePillLabels(AutoRetainerCompletionState state, string expected)
+        => Assert.Equal(expected, (string?)Presentation.GetMethod("GetCompletionHeader")!.Invoke(null, [state]));
+
+    [Fact]
+    public void IdleCompletionHasNoPill()
+        => Assert.Null(Presentation.GetMethod("GetCompletionHeader")!.Invoke(null, [AutoRetainerCompletionState.Idle]));
+
+    [Theory]
+    [InlineData(CraftingQueueProcessor.QueueState.WaitingForVendorCleanup, "Purchasing · Bomb Ash")]
+    [InlineData(CraftingQueueProcessor.QueueState.MarketboardTravel, "Market Board · Bomb Ash")]
+    [InlineData(CraftingQueueProcessor.QueueState.AwaitingMarketboardApproval, "Market Board · Bomb Ash")]
+    [InlineData(CraftingQueueProcessor.QueueState.MarketboardCleanup, "Market Board · Bomb Ash")]
+    public void ItemPillsStayStableThroughTheFlow(CraftingQueueProcessor.QueueState state, string expected)
+        => Assert.Equal(expected, Header(state, purchase: "Bomb Ash"));
+
+    [Fact]
+    public void PlanningBetweenMarketboardStacksKeepsTheItem()
+        => Assert.Equal("Market Board · Bomb Ash", Header(CraftingQueueProcessor.QueueState.PlanningMarketboard, purchase: "Bomb Ash"));
+
+    [Fact]
+    public void InitialMarketboardPlanningHasNoItem()
+        => Assert.Equal("Checking Market Board", Header(CraftingQueueProcessor.QueueState.PlanningMarketboard));
 }
