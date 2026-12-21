@@ -210,22 +210,12 @@ public class CraftingStatusWindow : M3PanelWindow
         var handoff = coordinator?.YieldRequested == true ? coordinator : null;
         var header = GetStatusHeader(_queueProcessor, currentState, paused, handoff, out var recipeName);
 
-        var width = 300f * M3.Scale;
         var (_, stateTone, stateIcon) = DescribeState(currentState, paused);
         var huntTooltip = currentState == CraftingQueueProcessor.QueueState.HuntingMaterials
             ? _queueProcessor.AcquisitionStatus : null;
-        if (huntTooltip != null)
-        {
-            if (!paused)
-                stateIcon = FontAwesomeIcon.Crosshairs;
-            header = FitHuntHeader(header, stateIcon, width);
-        }
-
-        M3Widgets.Pill("##craft_state", header, stateTone, stateIcon);
-        if (huntTooltip != null && ImGui.IsItemHovered() && !string.IsNullOrWhiteSpace(huntTooltip))
-            M3Tooltip.Hovered(huntTooltip);
-        if (handoff != null && ImGui.IsItemHovered())
-            M3Tooltip.Hovered(handoff.Status);
+        if (huntTooltip != null && !paused)
+            stateIcon = FontAwesomeIcon.Crosshairs;
+        DrawStatusPill(header, stateTone, stateIcon, handoff?.Status ?? huntTooltip, huntTooltip != null);
 
         var progress = _queueProcessor.Progress;
         using (M3Card.Begin("##craftProgress", "Craft progress", FontAwesomeIcon.Tasks, M3.AccentFor(0)))
@@ -265,7 +255,7 @@ public class CraftingStatusWindow : M3PanelWindow
             ResetRemainingEstimateCache();
         }
 
-        ImGui.Dummy(new Vector2(width, M3.Space1));
+        ImGui.Dummy(new Vector2(StatusContentWidth, M3.Space1));
         if (complete && !CraftingGatherBridge.HasFolderRun)
         {
             M3Text.Draw($"All {totalCount} crafts done", M3TextStyle.Success);
@@ -347,14 +337,43 @@ public class CraftingStatusWindow : M3PanelWindow
         }
     }
 
-    /// <summary>One-line subheader for the list being crafted; long names are cut with an ellipsis and shown in full on hover.</summary>
+    // Use the same available content width as the progress card and collapsing headers.
+    private static float StatusContentWidth => MathF.Max(1f, ImGui.GetContentRegionAvail().X);
+
     private static void DrawCurrentListName(string name)
     {
-        using var font = M3Text.Push(M3TextStyle.Title);
-        var shown = M3Navigation.Truncate(name, MathF.Max(8f * M3.Scale, ImGui.GetContentRegionAvail().X));
+        using var font = M3Text.Push(M3TextStyle.Heading);
+        var shown = M3Navigation.Truncate(name, StatusContentWidth);
         ImGui.TextUnformatted(shown);
-        if (shown != name && ImGui.IsItemHovered())
-            ImGui.SetTooltip(name);
+        if (shown != name)
+            M3Tooltip.Hovered(name);
+    }
+
+    private static void DrawStatusPill(string header, Vector4 tone, FontAwesomeIcon icon, string? tooltip, bool isHunt)
+    {
+        var width = StatusContentWidth;
+        var pillChrome = M3Widgets.PillSize(string.Empty, icon);
+        var shown = isHunt ? FitHuntHeader(header, icon, width) : header;
+        shown = M3Navigation.Truncate(shown, MathF.Max(1f, width - pillChrome.X));
+
+        ImGui.Dummy(new Vector2(width, pillChrome.Y));
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var drawList = ImGui.GetWindowDrawList();
+        var rounding = pillChrome.Y * 0.5f;
+        drawList.AddRectFilled(min, max, M3.U32(tone, 0.13f), rounding);
+        drawList.AddRect(min, max, M3.U32(tone, 0.40f), rounding, ImDrawFlags.None, M3.Scale);
+
+        var centerY = (min.Y + max.Y) * 0.5f;
+        var inset = 12f * M3.Scale;
+        var iconSize = M3Draw.MeasureIcon(icon);
+        M3Draw.Icon(drawList, icon, new Vector2(min.X + inset, centerY - iconSize.Y * 0.5f), tone);
+        drawList.AddText(new Vector2(min.X + pillChrome.X - inset, centerY - ImGui.GetTextLineHeight() * 0.5f),
+            M3.TextU32(M3.Scheme.OnSurface, 0.95f), shown);
+
+        if (shown != header)
+            tooltip = string.IsNullOrWhiteSpace(tooltip) ? header : $"{header}\n{tooltip}";
+        M3Tooltip.Hovered(tooltip);
     }
 
     /// <summary>Shortens the item name, never the count, so the pill stays within <paramref name="maxWidth"/>.</summary>
