@@ -182,8 +182,8 @@ public partial class Executor
 
     private static GatheringType? PreferredGatheringType(IGatherable item, GatheringType? requested)
         => requested == null && item is Gatherable { GatheringType: GatheringType.Multiple }
-            && GatherBuddy.Config.PreferredGatheringType != GatheringType.Multiple
-            ? GatherBuddy.Config.PreferredGatheringType : requested;
+            && GatherBuddy.Config.EffectivePreferredGatheringType() != GatheringType.Multiple
+            ? GatherBuddy.Config.EffectivePreferredGatheringType() : requested;
 
     private (ILocation? Location, TimeInterval Interval) SelectGatherLocation(IGatherable item, GatheringType? type, bool next)
         => (next, type) switch

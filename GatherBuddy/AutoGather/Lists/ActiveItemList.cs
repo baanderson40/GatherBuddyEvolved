@@ -435,6 +435,7 @@ namespace GatherBuddy.AutoGather.Lists
             var territoryId = _lastTerritoryId;
             var weatherId = _lastWeatherId;
             DateTime? nextAllowance = null;
+            var preferredJob = GatherBuddy.Config.EffectivePreferredGatheringType().ToGroup();
             var currentJobType = Player.Job switch
             {
                 16 /* MIN */ => GatheringType.Miner,
@@ -517,10 +518,10 @@ namespace GatherBuddy.AutoGather.Lists
                         Quantity = quantity,
                         // Prioritize active nodes
                         Inactive = !time.InRange(adjustedServerTime),
-                        // Prioritize preferred location, then current job, then preferred job, then the rest.
+                        // Prioritize preferred location, then preferred job, then current job, then the rest.
                         LocationPriority = GatherableSources.SameLocation(itemLocation, preferredLocation) ? 0
-                            : location.GatheringType.ToGroup() == currentJobType ? 1
-                            : location.GatheringType.ToGroup() == GatherBuddy.Config.PreferredGatheringType ? 2
+                            : preferredJob != GatheringType.Multiple && location.GatheringType.ToGroup() == preferredJob ? 1
+                            : location.GatheringType.ToGroup() == currentJobType ? 2
                             : 3,
                         // Bring Shadow Nodes to the end
                         ShadowNode = location is FishingSpot shadowSpot && shadowSpot.IsShadowNode,

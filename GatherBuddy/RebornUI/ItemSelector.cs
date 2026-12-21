@@ -468,7 +468,8 @@ public class ItemSelector<T>
     {
         using var id = ImRaii.PushId(Label);
         using var group = ImRaii.Group();
-        var buttonRow = HasButtons ? M3Widgets.IconButtonSize + M3.Space1 : 0f;
+        // Toolbar height plus the spacer and the item spacing ImGui adds above it and below the panel, with a small bottom inset so icons are not clipped.
+        var buttonRow = HasButtons ? M3Widgets.IconButtonSize + M3.Space1 * 1.5f + ImGui.GetStyle().ItemSpacing.Y * 2f + 2f * M3.Scale : 0f;
         using (var panel = M3Panel.Begin("##list", new Vector2(width, MathF.Max(1f, ImGui.GetContentRegionAvail().Y - buttonRow)), false))
         {
             if (panel)

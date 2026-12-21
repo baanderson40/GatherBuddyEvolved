@@ -11,7 +11,7 @@ namespace GatherBuddy.RebornUI;
 
 internal sealed partial class GatherBuddySettings
 {
-    private static readonly string[] PreferredJobLabels = ["No Preference", "Miner", "Botanist"];
+    private static readonly string[] PreferredJobLabels = ["No Preference", "Miner", "Botanist", "Lower Level"];
     private static readonly GatheringType[] PreferredJobs = [GatheringType.Multiple, GatheringType.Miner, GatheringType.Botanist];
 
     private static readonly M3Segment[] AetheryteSegments =
@@ -74,11 +74,15 @@ internal sealed partial class GatherBuddySettings
 
     private static void DrawPreferredJob()
     {
-        var current = Config.PreferredGatheringType;
-        var index = Math.Max(0, Array.IndexOf(PreferredJobs, current));
+        var index = Config.PreferLowerLevelJob ? 3 : Math.Max(0, Array.IndexOf(PreferredJobs, Config.PreferredGatheringType));
         SettingRows.Combo("Preferred job",
-            "For items both miners and botanists can gather, turn /gather into /gathermin or /gatherbtn. The other job is ignored even on later tries.",
-            index, PreferredJobLabels, i => Config.PreferredGatheringType = PreferredJobs[i]);
+            "For items both miners and botanists can gather. Auto Gather picks this job over your current one when both have a node (a saved location for the item still wins). "
+          + "/gather is limited to this job; Lower Level uses whichever job has the lower level, and equal levels mean no preference. /gathermin and /gatherbtn still win.",
+            index, PreferredJobLabels, i =>
+            {
+                Config.PreferLowerLevelJob = i == 3;
+                Config.PreferredGatheringType = i is >= 0 and < 3 ? PreferredJobs[i] : GatheringType.Multiple;
+            });
     }
 
     private static void DrawAetherytePreference()

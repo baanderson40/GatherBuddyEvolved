@@ -65,6 +65,20 @@ public partial class Configuration : IPluginConfiguration
     public ModifiableHotkey MainInterfaceHotkey { get; set; } = new();
     public bool PlaceCustomWaymarks { get; set; } = true;
     public GatheringType PreferredGatheringType { get; set; } = GatheringType.Multiple;
+    /// <summary>"Lower Level" preferred job: prefer whichever of Miner/Botanist has the lower level. Overrides <see cref="PreferredGatheringType"/>.</summary>
+    public bool PreferLowerLevelJob { get; set; } = false;
+
+    /// <summary>The job to prefer for items both Miner and Botanist can gather; <see cref="GatheringType.Multiple"/> means no preference.</summary>
+    public GatheringType EffectivePreferredGatheringType()
+    {
+        if (!PreferLowerLevelJob)
+            return PreferredGatheringType;
+        if (!global::GatherBuddy.Dalamud.ClientState.IsLoggedIn)
+            return GatheringType.Multiple;
+        var miner = AutoGather.Helpers.DiscipleOfLand.MinerLevel;
+        var botanist = AutoGather.Helpers.DiscipleOfLand.BotanistLevel;
+        return miner == botanist ? GatheringType.Multiple : miner < botanist ? GatheringType.Miner : GatheringType.Botanist;
+    }
 
     // AutoGather Config
     public AutoGatherConfig AutoGatherConfig { get; set; } = new();

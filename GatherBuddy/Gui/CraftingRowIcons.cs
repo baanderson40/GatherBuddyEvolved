@@ -33,7 +33,7 @@ internal static class CraftingRowIcons
 
     private static IReadOnlyList<RowIcon> GetCrystalIcons()
     {
-        var preferredJobId = GatherBuddy.Config.PreferredGatheringType.ToGroup() switch
+        var preferredJobId = GatherBuddy.Config.EffectivePreferredGatheringType().ToGroup() switch
         {
             GatheringType.Miner => MinerClassJobId,
             GatheringType.Botanist => BotanistClassJobId,
