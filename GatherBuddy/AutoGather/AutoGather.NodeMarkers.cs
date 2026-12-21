@@ -208,7 +208,7 @@ public partial class AutoGather
         // 2. Timed nodes: the minimap marker is the authority, exactly like the engine.
         if ((node.NodeType is NodeType.Legendary or NodeType.Unspoiled or NodeType.Clouded) && ShouldUseFlag)
         {
-            var gracePeriod = next.Time == TimeInterval.Always ? 0 : next.Time.Start - GatherBuddy.Time.ServerTime.AddSeconds(-8);
+            var gracePeriod = next.Time == TimeInterval.Always ? 0 : global::GatherBuddy.AutoGather.Lists.ActiveItemList.ActualOpen(next) - GatherBuddy.Time.ServerTime.AddSeconds(-8);
             var minimap = gracePeriod <= 0 ? TimedNodePosition : null;
             if (minimap is not { } flag)
             {

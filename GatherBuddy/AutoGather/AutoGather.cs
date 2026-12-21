@@ -2456,7 +2456,7 @@ namespace GatherBuddy.AutoGather
 
             // Only Legendary, Unspoiled, and Clouded nodes show a map marker.
             // Wait an additional 8 seconds because it takes a few seconds for the previous flag to disappear.
-            var gracePeriod = next.Time == TimeInterval.Always ? 0 : next.Time.Start - GatherBuddy.Time.ServerTime.AddSeconds(-8);
+            var gracePeriod = next.Time == TimeInterval.Always ? 0 : ActiveItemList.ActualOpen(next) - GatherBuddy.Time.ServerTime.AddSeconds(-8);
             var mapMarker = isTimedNode && gracePeriod <= 0 ? TimedNodePosition : null;
             var excludedPositions = isTimedNode
                 ? _timedNodeSearchState.ExcludedPositions

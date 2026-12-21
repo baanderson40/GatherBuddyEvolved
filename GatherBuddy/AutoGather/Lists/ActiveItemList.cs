@@ -102,6 +102,7 @@ namespace GatherBuddy.AutoGather.Lists
                 return _currentItem = default;
             }
             if (IsUpdateNeeded() && !DoUpdate()) return _currentItem = default;
+            LogOpenedWindows();
 
             _currentItem = _gatherableItems
                 .FirstOrDefault(x => x.Time.InRange(_lastUpdateTime) && NeedsGathering(x));
@@ -428,6 +429,7 @@ namespace GatherBuddy.AutoGather.Lists
         /// </summary>
         private void UpdateItemsToGather()
         {
+            _wakeup.Reset();
             // Items are unlocked in tiers of 5 levels, so we round up to the nearest 5.
             var minerLevel = (DiscipleOfLand.MinerLevel + 5) / 5 * 5;
             var botanistLevel = (DiscipleOfLand.BotanistLevel + 5) / 5 * 5;
@@ -508,7 +510,10 @@ namespace GatherBuddy.AutoGather.Lists
                         time = TimeInterval.Invalid;
                     }
 
+                    TrackTimedWindow(source, location, time, adjustedServerTime);
                     time = ApplyDepartureDelay(source, location, time, adjustedServerTime);
+                    if (time != TimeInterval.Always && time != TimeInterval.Invalid && time != TimeInterval.Never)
+                        _wakeup.Consider(time.Start.Time, adjustedServerTime.Time);
 
                     var candidate = new TargetCandidate
                     {
@@ -624,6 +629,39 @@ namespace GatherBuddy.AutoGather.Lists
             GatherBuddy.Log.Verbose($"Gatherable items: ({_gatherableItems.Count}): {string.Join(", ", _gatherableItems.ConvertAll(x => x.Item.Name.ToString()))}.");
         }
 
+        private readonly TimedNodeWakeup _wakeup = new();
+        private readonly TimedNodeOpenTracker<(uint Node, long Open), string> _openTracker = new();
+
+        // Registers a timed-node window (before the departure delay is applied) so its real opening is logged and
+        // the scheduler wakes at every opening and departure threshold, even for candidates that lose the ranking.
+        private void TrackTimedWindow(IGatherable item, ILocation location, TimeInterval time, TimeStamp adjustedNow)
+        {
+            if (location is not GatheringNode { NodeType: NodeType.Unspoiled or NodeType.Ephemeral or NodeType.Legendary } node
+                || time == TimeInterval.Always || time == TimeInterval.Invalid || time == TimeInterval.Never)
+                return;
+
+            long open = time.Start, close = time.End;
+            var precogMs = GatherBuddy.Config.AutoGatherConfig.TimedNodePrecog * 1000L;
+            var realNow = GatherBuddy.Time.ServerTime.Time;
+            var info = $"{item.Name} at node {node.Id} ({node.NodeType}): window {ServerClock(open)}-{ServerClock(close)} server";
+            if (_openTracker.Track((node.Id, open), info, open, realNow))
+                GatherBuddy.Log.Debug($"[TimedNode] Already open when first seen: {info}; opened {(realNow - open) / 1000}s ago.");
+            // Real opening, expressed in adjusted (precog) time, so the list refreshes exactly when the node opens.
+            _wakeup.Consider(open + precogMs, adjustedNow.Time);
+        }
+
+        private void LogOpenedWindows()
+        {
+            var realNow = GatherBuddy.Time.ServerTime.Time;
+            foreach (var (key, info, open) in _openTracker.TakeOpened(realNow))
+            {
+                var retained = _gatherableItems.Exists(x => x.Node?.Id == key.Node);
+                var eligible = _gatherableItems.Exists(x => x.Node?.Id == key.Node && x.Time.InRange(_lastUpdateTime));
+                GatherBuddy.Log.Debug($"[TimedNode] Opened: {info}; opened {ServerClock(open)} server, logged {(realNow - open) / 1000.0:0.0}s after opening; "
+                  + $"in list: {(retained ? "yes" : "no")}, eligible to gather now: {(eligible ? "yes" : "no (delay or lower priority)")}.");
+            }
+        }
+
         // Each log line is written once per node window.
         private static readonly HashSet<(uint Node, long Open, byte Kind)> LoggedDepartures = [];
 
@@ -651,16 +689,27 @@ namespace GatherBuddy.AutoGather.Lists
             {
                 if (LogOnce(node.Id, open, 0))
                     GatherBuddy.Log.Debug($"[TimedNodeDelay] Skipped {item.Name} at node {node.Id} ({node.NodeType}): window {ServerClock(open)}-{ServerClock(close)} server, "
-                      + $"delay {config.TimedNodeDepartureDelay}s + precog {config.TimedNodePrecog}s would depart at {ServerClock(open + (config.TimedNodeDepartureDelay + (long)config.TimedNodePrecog) * 1000)}, at or after the window closes.");
+                      + $"delay {config.TimedNodeDepartureDelay}s + precog {config.TimedNodePrecog}s would depart at {ServerClock(open + config.TimedNodeDepartureDelay * 1000L)}, at or after the window closes.");
                 return TimeInterval.Invalid;
             }
 
             if (LogOnce(node.Id, open, 1))
                 GatherBuddy.Log.Debug($"[TimedNodeDelay] Scheduled {item.Name} at node {node.Id} ({node.NodeType}): window {ServerClock(open)}-{ServerClock(close)} server, "
-                  + $"delay {config.TimedNodeDepartureDelay}s, precog {config.TimedNodePrecog}s, departure {ServerClock(start)} (adjusted time).");
+                  + $"delay {config.TimedNodeDepartureDelay}s, precog {config.TimedNodePrecog}s, departure {ServerClock(start - config.TimedNodePrecog * 1000L)} server (open + delay).");
             if (now.Time >= start && now.Time < close && LogOnce(node.Id, open, 2))
                 GatherBuddy.Log.Debug($"[TimedNodeDelay] Delay elapsed for {item.Name} at node {node.Id}: travel is now allowed {System.Math.Max(0, (now.Time - open) / 1000 - config.TimedNodePrecog)}s after the window opened.");
             return new TimeInterval(new TimeStamp(start), time.End);
+        }
+
+        /// <summary>Real opening of a target's window: undoes the departure-delay shift applied to timed nodes.</summary>
+        internal static TimeStamp ActualOpen(GatherTarget target)
+        {
+            var config = GatherBuddy.Config.AutoGatherConfig;
+            if (config.TimedNodeDepartureDelay <= 0
+                || target.Node is not { NodeType: NodeType.Unspoiled or NodeType.Ephemeral or NodeType.Legendary }
+                || target.Time == TimeInterval.Always || target.Time == TimeInterval.Invalid || target.Time == TimeInterval.Never)
+                return target.Time.Start;
+            return new TimeStamp(target.Time.Start.Time - (config.TimedNodeDepartureDelay + (long)config.TimedNodePrecog) * 1000);
         }
 
         /// <summary>Logs once per window when Auto Gather actually picks a delayed timed node as its target.</summary>
@@ -924,6 +973,7 @@ namespace GatherBuddy.AutoGather.Lists
                 || _forceUpdateUnconditionally
                 || _lastUpdateTime.TotalEorzeaHours() != adjustedServerTime.TotalEorzeaHours()
                 || HasAvailabilityChanged(adjustedServerTime)
+                || _wakeup.IsDue(adjustedServerTime.Time)
                 || _lastTerritoryId != Dalamud.ClientState.TerritoryType
                 || Diadem.IsInside && _lastWeatherId != EnhancedCurrentWeather.GetCurrentWeatherId()
                 || _lastJob != currentJob)

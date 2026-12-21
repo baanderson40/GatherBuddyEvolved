@@ -140,7 +140,12 @@ public readonly struct BitfieldUptime : IEquatable<BitfieldUptime>
         now = now.SyncToEorzeaHour();
         if (nextUptime == 0)
         {
-            return new TimeInterval(now, now.AddEorzeaHours(nextDowntime));
+            // Already open: report the real opening of this continuous window, not the start of the current Eorzea hour.
+            var hoursOpen = 0;
+            while (hoursOpen < RealTime.HoursPerDay - 1
+                && IsUp((uint)(((hour - hoursOpen - 1) % RealTime.HoursPerDay + RealTime.HoursPerDay) % RealTime.HoursPerDay)))
+                ++hoursOpen;
+            return new TimeInterval(now.AddEorzeaHours(-hoursOpen), now.AddEorzeaHours(nextDowntime));
         }
 
         now = now.AddEorzeaHours(nextUptime);
