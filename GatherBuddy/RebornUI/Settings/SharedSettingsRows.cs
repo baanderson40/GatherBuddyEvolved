@@ -41,7 +41,7 @@ internal static class SharedSettingsRows
         var supporting = npcs.Count == 0
             ? "The list of menders is still loading."
             : "The mender to travel to when a mender is used. Current Zone NPCs uses the nearest mender in this zone.";
-        if (M3Widgets.RowCombo("Preferred repair NPC", ref index, npcs.Count + 1,
+        if (global::GatherBuddy.RebornUI.StandardRows.RowCombo("Preferred repair NPC", ref index, npcs.Count + 1,
                 i => i == 0 ? "Current Zone NPCs" : $"{npcs[i - 1].Name} - {TerritoryName(npcs[i - 1].TerritoryType)}",
                 supporting, search: true))
         {
@@ -70,7 +70,7 @@ internal static class SharedSettingsRows
             fallbackIndex = found >= 0 ? found + 1 : 0;
         }
 
-        if (!M3Widgets.RowCombo("Fallback repair NPC", ref fallbackIndex, npcs.Count + 1,
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowCombo("Fallback repair NPC", ref fallbackIndex, npcs.Count + 1,
                 i => i == 0 ? "None" : $"{npcs[i - 1].Name} - {TerritoryName(npcs[i - 1].TerritoryType)}",
                 "Used when no mender in the current zone can be used. None: stop and run your return command instead.", search: true))
             return;

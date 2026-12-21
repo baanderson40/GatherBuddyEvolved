@@ -15,6 +15,9 @@ namespace GatherBuddy.AutoGather
         public bool UseGivingLandOnCooldown { get; set; } = false;
 
         public int TimedNodePrecog { get; set; } = 20;
+
+        // Seconds after a timed node opens before Auto Gather starts traveling to or looking for it. 0 = no delay.
+        public int TimedNodeDepartureDelay { get; set; } = 0;
         public bool DoGathering { get; set; } = true;
         public bool AutoRetainerMultiMode { get; set; } = false;
         public bool EnableAutoRetainerWhenFinished { get; set; } = false;

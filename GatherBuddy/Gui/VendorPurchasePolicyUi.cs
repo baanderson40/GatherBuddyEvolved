@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Dalamud.Bindings.ImGui;
 using GatherBuddy.Crafting;
+using GatherBuddy.RebornUI.Settings;
 using GatherBuddy.Vulcan.Vendors;
 
 namespace GatherBuddy.Gui;
@@ -37,12 +38,8 @@ internal static class VendorPurchasePolicyUi
     public static void DrawListSettings(VendorPurchaseListSettings settings, ref Marketboard.MarketboardPurchaseSettings? marketboard,
         ref MobHuntSettings? mobHunting)
     {
-        var mode = (int)settings.Mode;
-        ImGui.SetNextItemWidth(VulcanUiScaling.Scaled(220f));
-        if (ImGui.Combo("Policy", ref mode, new[] { "Use global settings", "Disabled", "Custom settings" }, 3))
-        {
-            settings.Mode = (VendorPurchaseOverrideMode)mode;
-        }
+        SettingRows.Combo("Policy", "Use the global material acquisition settings, turn automatic purchases off for this list, or customize them here.",
+            (int)settings.Mode, ["Use global settings", "Disabled", "Custom settings"], v => settings.Mode = (VendorPurchaseOverrideMode)v);
         if (settings.Mode == VendorPurchaseOverrideMode.Custom)
         {
             DrawPolicy(settings.CustomPolicy);
@@ -72,11 +69,9 @@ internal static class VendorPurchasePolicyUi
     private static bool DrawPolicy(AutomaticVendorPurchasePolicy policy)
     {
         var changed = false;
-        var enabled = policy.Enabled;
-        if (ImGui.Checkbox("Enable automatic vendor purchases", ref enabled))
-        { policy.Enabled = enabled; changed = true; }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Applies to the next Gather + Craft run. To stop current automation, use the queue's Stop button; changing this setting does not change its captured policy.");
+        changed |= SettingRows.Switch("Enable automatic vendor purchases",
+            "Applies to the next Gather + Craft run. To stop current automation, use the queue's Stop button; changing this setting does not change its captured policy.",
+            policy.Enabled, v => policy.Enabled = v);
         if (!policy.Enabled)
         {
             ImGui.TextDisabled("Currency permissions and limits appear when enabled.");

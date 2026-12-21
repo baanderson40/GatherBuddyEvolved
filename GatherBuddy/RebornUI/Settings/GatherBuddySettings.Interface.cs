@@ -216,7 +216,7 @@ internal sealed partial class GatherBuddySettings
     internal static void TextContrast()
     {
         var contrast = Config.UiTextContrast * 100f;
-        if (M3Widgets.RowDragFloat("Text contrast", ref contrast, M3.MinTextContrast * 100f, M3.MaxTextContrast * 100f, "%.0f%%",
+        if (global::GatherBuddy.RebornUI.StandardRows.RowDragFloat("Text contrast", ref contrast, M3.MinTextContrast * 100f, M3.MaxTextContrast * 100f, "%.0f%%",
             "Brightens text and descriptions against the background. 0% is the standard look.", step: M3Appearance.ContrastStepPercent))
         {
             Config.UiTextContrast = MathF.Round(contrast) / 100f;

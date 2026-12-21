@@ -220,7 +220,7 @@ public sealed class CollectablesWindow : M3PanelWindow
             ? $"NPC: {selectedRoute.Vendor.Name} · Territory: {selectedRoute.ZoneName} · Source: {selectedRoute.Location.Source}"
             : "Pick where collectables runs turn in.";
         var previous = index;
-        if (M3Widgets.RowCombo("Preferred turn-in route", ref index, routes.Count, i => routes[i].DisplayName, supporting, search: routes.Count > 8)
+        if (global::GatherBuddy.RebornUI.StandardRows.RowCombo("Preferred turn-in route", ref index, routes.Count, i => routes[i].DisplayName, supporting, search: routes.Count > 8)
          && index != previous && index >= 0 && index < routes.Count)
         {
             GatherBuddy.Config.CollectableConfig.PreferredTurnInRoute = CollectableTurnInRouteResolver.ToPreference(routes[index]);
@@ -263,7 +263,7 @@ public sealed class CollectablesWindow : M3PanelWindow
         var index = selectedListId == Guid.Empty ? 0 : lists.FindIndex(list => list.Id == selectedListId) + 1;
         var supporting = selectedList != null ? $"{purpose} {GetPurchaseListSummary(selectedList)}." : purpose;
         var previous = index;
-        if (M3Widgets.RowCombo($"{label}##{label}", ref index, lists.Count + 1, i => i == 0 ? "No list selected" : lists[i - 1].Name, supporting,
+        if (global::GatherBuddy.RebornUI.StandardRows.RowCombo($"{label}##{label}", ref index, lists.Count + 1, i => i == 0 ? "No list selected" : lists[i - 1].Name, supporting,
                 search: lists.Count > 8)
          && index != previous && index >= 0 && index <= lists.Count)
         {

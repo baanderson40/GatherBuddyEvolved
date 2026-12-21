@@ -76,7 +76,7 @@ internal static class SettingRows
         string format = "%.1f", string? unit = null, bool enabled = true)
     {
         var value = current;
-        if (!M3Widgets.RowNumber(label, ref value, step, min, max, format, unit, supporting, enabled))
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowNumber(label, ref value, step, min, max, format, unit, supporting, enabled))
         {
             return false;
         }
@@ -95,7 +95,7 @@ internal static class SettingRows
     public static bool Slider(string label, string? supporting, int current, int min, int max, Action<int> setter, int step = 0, bool enabled = true)
     {
         var value = current;
-        if (!M3Widgets.RowDragInt(label, ref value, min, max, supporting, enabled: enabled, step: step))
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowDragInt(label, ref value, min, max, supporting, enabled: enabled, step: step))
         {
             return false;
         }
@@ -115,7 +115,7 @@ internal static class SettingRows
         float step = 0f, bool enabled = true)
     {
         var value = current;
-        if (!M3Widgets.RowDragFloat(label, ref value, min, max, format, supporting, enabled: enabled, step: step))
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowDragFloat(label, ref value, min, max, format, supporting, enabled: enabled, step: step))
         {
             return false;
         }
@@ -135,7 +135,7 @@ internal static class SettingRows
         bool enabled = true) where T : struct, Enum
     {
         var value = current;
-        if (!M3Widgets.RowCombo(label, ref value, supporting, itemLabel, search, enabled) || EqualityComparer<T>.Default.Equals(value, current))
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowCombo(label, ref value, supporting, itemLabel, search, enabled) || EqualityComparer<T>.Default.Equals(value, current))
         {
             return false;
         }
@@ -149,7 +149,7 @@ internal static class SettingRows
         bool enabled = true)
     {
         var index = current;
-        if (!M3Widgets.RowCombo(label, ref index, items, supporting, search, enabled) || index == current || index < 0 || index >= items.Count)
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowCombo(label, ref index, items, supporting, search, enabled) || index == current || index < 0 || index >= items.Count)
         {
             return false;
         }
@@ -176,7 +176,7 @@ internal static class SettingRows
         bool enabled = true)
     {
         var value = current;
-        if (!M3Widgets.RowText(label, ref value, hint, supporting, maxLength, enabled) || value == current)
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowText(label, ref value, hint, supporting, maxLength, enabled) || value == current)
         {
             return false;
         }
@@ -221,7 +221,7 @@ internal static class SettingRows
     public static bool Hotkey(string label, string? supporting, ModifiableHotkey current, Action<ModifiableHotkey> setter)
     {
         var value = ToM3(current);
-        if (!M3Widgets.RowHotkey(label, ref value, supporting))
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowHotkey(label, ref value, supporting))
         {
             return false;
         }
@@ -240,7 +240,7 @@ internal static class SettingRows
     public static bool HoldKey(string label, string? supporting, VirtualKey current, VirtualKey[] allowed, Action<VirtualKey> setter)
     {
         var value = current == VirtualKey.NO_KEY ? M3Hotkey.None : new M3Hotkey(current);
-        if (!M3Widgets.RowHotkey(label, ref value, supporting, modifiers: false, modifierKeys: true) || value.Key == current
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowHotkey(label, ref value, supporting, modifiers: false, modifierKeys: true) || value.Key == current
          || Array.IndexOf(allowed, value.Key) < 0)
         {
             return false;
@@ -254,7 +254,7 @@ internal static class SettingRows
     public static bool Modifier(string label, string? supporting, ModifierHotkey current, Action<ModifierHotkey> setter)
     {
         var index = Math.Max(0, Array.IndexOf(ModifierHotkey.ValidModifiers, current));
-        if (!M3Widgets.RowCombo(label, ref index, ModifierLabels, supporting) || ModifierHotkey.ValidModifiers[index] == current)
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowCombo(label, ref index, ModifierLabels, supporting) || ModifierHotkey.ValidModifiers[index] == current)
         {
             return false;
         }

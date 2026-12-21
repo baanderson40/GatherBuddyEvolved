@@ -70,7 +70,7 @@ public partial class VulcanWindow
         using (M3Card.Begin("##debugGearset", "Gearset stats", FontAwesomeIcon.UserCog, M3.AccentFor(4)))
         {
             var jobIndex = Math.Max(0, Array.IndexOf(DebugJobIds, _debugSelectedJobId));
-            if (M3Widgets.RowCombo("Job", ref jobIndex, DebugJobIds.Length, i => GetDebugJobName(DebugJobIds[i])))
+            if (global::GatherBuddy.RebornUI.StandardRows.RowCombo("Job", ref jobIndex, DebugJobIds.Length, i => GetDebugJobName(DebugJobIds[i])))
             {
                 _debugSelectedJobId = DebugJobIds[jobIndex];
                 _debugLastTestResult = null;

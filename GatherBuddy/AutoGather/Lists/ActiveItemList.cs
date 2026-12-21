@@ -507,6 +507,8 @@ namespace GatherBuddy.AutoGather.Lists
                         time = TimeInterval.Invalid;
                     }
 
+                    time = ApplyDepartureDelay(location, time);
+
                     var candidate = new TargetCandidate
                     {
                         Item = source,
@@ -619,6 +621,20 @@ namespace GatherBuddy.AutoGather.Lists
             LogFishPriorityOrder(adjustedServerTime);
 
             GatherBuddy.Log.Verbose($"Gatherable items: ({_gatherableItems.Count}): {string.Join(", ", _gatherableItems.ConvertAll(x => x.Item.Name.ToString()))}.");
+        }
+
+        // The delay is measured from the node window's opening time, so a restart mid-window only waits for what is left.
+        private static TimeInterval ApplyDepartureDelay(ILocation location, TimeInterval time)
+        {
+            var config = GatherBuddy.Config.AutoGatherConfig;
+            if (config.TimedNodeDepartureDelay <= 0
+                || location is not GatheringNode { NodeType: NodeType.Unspoiled or NodeType.Ephemeral or NodeType.Legendary }
+                || time == TimeInterval.Always || time == TimeInterval.Invalid || time == TimeInterval.Never)
+                return time;
+
+            return TimedNodeDeparture.TryShiftStart(time.Start, time.End, config.TimedNodeDepartureDelay, config.TimedNodePrecog, out var start)
+                ? new TimeInterval(new TimeStamp(start), time.End)
+                : TimeInterval.Invalid;
         }
 
         private struct TargetCandidate

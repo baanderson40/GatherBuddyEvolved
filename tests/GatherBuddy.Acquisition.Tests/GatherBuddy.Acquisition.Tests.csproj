@@ -17,6 +17,7 @@
     <Compile Include="../../GatherBuddy/Utility/DiagnosticThrottle.cs" Link="Production/DiagnosticThrottle.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/Helpers/LegacyMovementModeObserver.cs" Link="Production/LegacyMovementModeObserver.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/TimedNodeSearchState.cs" Link="Production/TimedNodeSearchState.cs" />
+    <Compile Include="../../GatherBuddy/AutoGather/TimedNodeDeparture.cs" Link="Production/TimedNodeDeparture.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/FailedGatherSpawnCooldown.cs" Link="Production/FailedGatherSpawnCooldown.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/GatherNodeApproachRules.cs" Link="Production/GatherNodeApproachRules.cs" />
     <Compile Include="../../GatherBuddy/AutoGather/Lists/GatherInventoryDemand.cs" Link="Production/GatherInventoryDemand.cs" />

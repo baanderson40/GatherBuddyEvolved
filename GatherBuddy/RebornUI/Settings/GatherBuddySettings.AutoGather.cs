@@ -189,6 +189,8 @@ internal sealed partial class GatherBuddySettings
                     () => AutoCfg.NavResetThreshold, v => AutoCfg.NavResetThreshold = v, 0.1f, 10f, 0.1f, unit: "s"),
                 Int("Timed node precognition", "How many seconds before a node is actually up GBR should consider it up.",
                     () => AutoCfg.TimedNodePrecog, v => AutoCfg.TimedNodePrecog = v, 0, 600, 5, "s", "seconds"),
+                Int("Timed node departure delay", "Wait this many seconds after the node opens before traveling. 0 keeps normal timing.",
+                    () => AutoCfg.TimedNodeDepartureDelay, v => AutoCfg.TimedNodeDepartureDelay = Math.Clamp(v, 0, 600), 0, 600, 5, "s", "seconds"),
                 Int("Execution delay", "Delay executing each action by this amount.",
                     () => (int)AutoCfg.ExecutionDelay, v => AutoCfg.ExecutionDelay = (uint)Math.Clamp(v, 0, 10000), 0, 10000, 50, "ms", "milliseconds"),
                 Toggle("Enable gathering window interaction",
@@ -267,7 +269,7 @@ internal sealed partial class GatherBuddySettings
         RefreshMounts();
         var current = AutoCfg.AutoGatherMountId;
         var index = Math.Max(0, _mounts.FindIndex(m => m.Id == current));
-        if (M3Widgets.RowCombo("Mount", ref index, _mounts.Count, i => _mounts[i].Name, "The mount auto-gather summons.", search: true)
+        if (global::GatherBuddy.RebornUI.StandardRows.RowCombo("Mount", ref index, _mounts.Count, i => _mounts[i].Name, "The mount auto-gather summons.", search: true)
          && index >= 0 && index < _mounts.Count && _mounts[index].Id != current)
         {
             AutoCfg.AutoGatherMountId = _mounts[index].Id;
@@ -299,7 +301,7 @@ internal sealed partial class GatherBuddySettings
         }
 
         var index = _presetFishIndex;
-        if (M3Widgets.RowCombo("Target fish##preset_fish", ref index, _presetFishNames, "Generate an AutoHook preset for this fish.", search: true)
+        if (global::GatherBuddy.RebornUI.StandardRows.RowCombo("Target fish##preset_fish", ref index, _presetFishNames, "Generate an AutoHook preset for this fish.", search: true)
          && index >= 0 && index < _presetFish.Length && index != _presetFishIndex)
         {
             _presetFishIndex = index;
@@ -312,7 +314,7 @@ internal sealed partial class GatherBuddySettings
         }
 
         var fish = _presetFish[_presetFishIndex];
-        M3Widgets.RowText("Preset name##preset_name", ref _presetName, fish.ItemId.ToString(),
+        global::GatherBuddy.RebornUI.StandardRows.RowText("Preset name##preset_name", ref _presetName, fish.ItemId.ToString(),
             "The preset name should match the fish's item ID for GBR to use it automatically.", 64);
         if (M3Widgets.RowButton("Generate the preset##preset_generate", "Generate preset", null, M3ButtonStyle.Filled, FontAwesomeIcon.Magic))
         {
@@ -447,7 +449,7 @@ internal sealed partial class GatherBuddySettings
         }
 
         var index = selected;
-        if (M3Widgets.RowCombo(label, ref index, options.Length,
+        if (global::GatherBuddy.RebornUI.StandardRows.RowCombo(label, ref index, options.Length,
                 i => $"{options[i].Name} ({options[i].Count})", "Configured consumable item; HQ and NQ are separate choices.",
                 search: true)
          && index >= 0 && index < options.Length && options[index].RowId != selectedItemId)

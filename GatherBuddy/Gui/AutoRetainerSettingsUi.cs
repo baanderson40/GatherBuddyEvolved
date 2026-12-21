@@ -21,29 +21,15 @@ internal static class AutoRetainerSettingsUi
         if (enabled)
         {
             ImGui.TextWrapped("Requires AutoRetainer single-pass IPC and Lifestream for character return.");
-            var mode = (int)config.AutoRetainerMode;
-            if (ImGui.Combo("Process", ref mode, "Ventures\0Deployables\0Both\0"))
-            {
-                config.AutoRetainerMode = (AutoRetainerProcessingMode)mode;
-                GatherBuddy.Config.Save();
-            }
+            SettingRows.Combo("Process", "Which retainer work to wait for: ventures, airships and submarines, or both.",
+                (int)config.AutoRetainerMode, ["Ventures", "Deployables", "Both"], v => config.AutoRetainerMode = (AutoRetainerProcessingMode)v);
             if (config.AutoRetainerMode is AutoRetainerProcessingMode.Ventures or AutoRetainerProcessingMode.Both)
-            {
-                var seconds = config.AutoRetainerMultiModeThreshold;
-                if (ImGui.SliderInt("Venture threshold (seconds)", ref seconds, 0, 3600))
-                {
-                    config.AutoRetainerMultiModeThreshold = seconds;
-                    GatherBuddy.Config.Save();
-                }
-            }
+                SettingRows.Number("Venture threshold", "Seconds before a venture is ready at which Auto Gather yields to AutoRetainer.",
+                    config.AutoRetainerMultiModeThreshold, 0, 3600, v => config.AutoRetainerMultiModeThreshold = v, 30, "s");
             if (config.AutoRetainerMode is AutoRetainerProcessingMode.Deployables or AutoRetainerProcessingMode.Both)
                 ImGui.TextWrapped("Deployables: airships and submarines. Readiness uses AutoRetainer's advance timer and wait-for-all settings.");
-            var timed = config.AutoRetainerDelayForTimedNodes;
-            if (ImGui.Checkbox("Prioritize timed gathering nodes", ref timed))
-            {
-                config.AutoRetainerDelayForTimedNodes = timed;
-                GatherBuddy.Config.Save();
-            }
+            SettingRows.Switch("Prioritize timed gathering nodes", "Hold off handing over to AutoRetainer while a timed gathering node is up or about to be.",
+                config.AutoRetainerDelayForTimedNodes, v => config.AutoRetainerDelayForTimedNodes = v);
         }
         DrawStatus();
     }

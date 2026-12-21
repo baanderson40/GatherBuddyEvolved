@@ -1052,11 +1052,20 @@ namespace GatherBuddy.AutoGather
                 }
 
                 var waitAtAetheryte = false;
+                string? delayedStatus = null;
                 if (GatherBuddy.Config.AutoGatherConfig.TeleportToNextNode)
                 {
                     var nextTimed = _activeItemList.PeekNextTimed();
                     waitAtAetheryte = nextTimed != default;
-                    if (waitAtAetheryte && nextTimed.Location.Territory.Id != currentTerritory)
+                    var departureDelay = GatherBuddy.Config.AutoGatherConfig.TimedNodeDepartureDelay;
+                    if (waitAtAetheryte && departureDelay > 0 && nextTimed.Node is { NodeType: NodeType.Unspoiled or NodeType.Ephemeral or NodeType.Legendary })
+                    {
+                        // Delayed timed nodes are not approached, searched for or pre-positioned for until the delay has passed.
+                        var remaining = (nextTimed.Time.Start - AdjustedServerTime) / 1000;
+                        if (remaining > 0 && remaining <= departureDelay)
+                            delayedStatus = $"Timed node travel in {remaining}s";
+                    }
+                    else if (waitAtAetheryte && nextTimed.Location.Territory.Id != currentTerritory)
                     {
                         // Replace next target and fall through to teleport to its location.
                         next = nextTimed;
@@ -1122,7 +1131,7 @@ namespace GatherBuddy.AutoGather
                         _plugin.Ipc?.AutoGatherWaiting?.Invoke();
                     }
 
-                    AutoStatus = "No available items to gather";
+                    AutoStatus = delayedStatus ?? "No available items to gather";
                     return;
                 }
             }

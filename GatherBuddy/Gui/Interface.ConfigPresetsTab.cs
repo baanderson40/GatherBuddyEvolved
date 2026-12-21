@@ -330,7 +330,7 @@ namespace GatherBuddy.Gui
             if (!isDefault)
             {
                 var name = preset.Name;
-                if (M3Widgets.RowText("Name", ref name, "Preset name", null, 64))
+                if (global::GatherBuddy.RebornUI.StandardRows.RowText("Name", ref name, "Preset name", null, 64))
                 {
                     preset.Name = name;
                     MarkPresetsDirty();
@@ -756,7 +756,7 @@ namespace GatherBuddy.Gui
             if (available.Count > 0)
             {
                 var addIndex = -1;
-                if (M3Widgets.RowCombo("Add cordial", ref addIndex, available.Count, i => available[i].Name, "Select a cordial to add", search: true)
+                if (global::GatherBuddy.RebornUI.StandardRows.RowCombo("Add cordial", ref addIndex, available.Count, i => available[i].Name, "Select a cordial to add", search: true)
                  && addIndex >= 0 && addIndex < available.Count)
                 {
                     cordial.PriorityItemIds.Add(available[addIndex].RowId);
@@ -855,7 +855,7 @@ namespace GatherBuddy.Gui
             {
                 var choices = ConsumableChoices(name, items);
                 var index = Math.Max(0, choices.FindIndex(c => c.RowId == consumable.ItemId));
-                if (M3Widgets.RowCombo("Item", ref index, choices.Count, i => choices[i].Name, null, search: true)
+                if (global::GatherBuddy.RebornUI.StandardRows.RowCombo("Item", ref index, choices.Count, i => choices[i].Name, null, search: true)
                  && index >= 0 && index < choices.Count && choices[index].RowId != consumable.ItemId)
                 {
                     consumable.ItemId = choices[index].RowId;
