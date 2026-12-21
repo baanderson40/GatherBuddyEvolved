@@ -977,6 +977,7 @@ namespace GatherBuddy.AutoGather
             var next = _activeItemList.GetNextOrDefault();
             if (_activeItemList.IsInitialized && _activeItemList.HasItemsToGather) _completionHadGatherWork = true;
             _currentRequestedTarget = next != default ? next.Item : null;
+            if (next != default) ActiveItemList.LogTimedTargetStarted(next, AdjustedServerTime);
 
             if (next.Fish == null || next.FishingSpot?.Spearfishing == true)
             {

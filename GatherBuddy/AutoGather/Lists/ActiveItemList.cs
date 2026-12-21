@@ -508,7 +508,7 @@ namespace GatherBuddy.AutoGather.Lists
                         time = TimeInterval.Invalid;
                     }
 
-                    time = ApplyDepartureDelay(location, time);
+                    time = ApplyDepartureDelay(source, location, time, adjustedServerTime);
 
                     var candidate = new TargetCandidate
                     {
@@ -624,18 +624,58 @@ namespace GatherBuddy.AutoGather.Lists
             GatherBuddy.Log.Verbose($"Gatherable items: ({_gatherableItems.Count}): {string.Join(", ", _gatherableItems.ConvertAll(x => x.Item.Name.ToString()))}.");
         }
 
+        // Each log line is written once per node window.
+        private static readonly HashSet<(uint Node, long Open, byte Kind)> LoggedDepartures = [];
+
+        private static bool LogOnce(uint node, long open, byte kind)
+        {
+            if (LoggedDepartures.Count > 500)
+                LoggedDepartures.Clear();
+            return LoggedDepartures.Add((node, open, kind));
+        }
+
+        private static string ServerClock(long ms)
+            => new TimeStamp(ms).DateTime.ToString("HH:mm:ss");
+
         // The delay is measured from the node window's opening time, so a restart mid-window only waits for what is left.
-        private static TimeInterval ApplyDepartureDelay(ILocation location, TimeInterval time)
+        private static TimeInterval ApplyDepartureDelay(IGatherable item, ILocation location, TimeInterval time, TimeStamp now)
         {
             var config = GatherBuddy.Config.AutoGatherConfig;
             if (config.TimedNodeDepartureDelay <= 0
-                || location is not GatheringNode { NodeType: NodeType.Unspoiled or NodeType.Ephemeral or NodeType.Legendary }
+                || location is not GatheringNode { NodeType: NodeType.Unspoiled or NodeType.Ephemeral or NodeType.Legendary } node
                 || time == TimeInterval.Always || time == TimeInterval.Invalid || time == TimeInterval.Never)
                 return time;
 
-            return TimedNodeDeparture.TryShiftStart(time.Start, time.End, config.TimedNodeDepartureDelay, config.TimedNodePrecog, out var start)
-                ? new TimeInterval(new TimeStamp(start), time.End)
-                : TimeInterval.Invalid;
+            long open = time.Start, close = time.End;
+            if (!TimedNodeDeparture.TryShiftStart(open, close, config.TimedNodeDepartureDelay, config.TimedNodePrecog, out var start))
+            {
+                if (LogOnce(node.Id, open, 0))
+                    GatherBuddy.Log.Debug($"[TimedNodeDelay] Skipped {item.Name} at node {node.Id} ({node.NodeType}): window {ServerClock(open)}-{ServerClock(close)} server, "
+                      + $"delay {config.TimedNodeDepartureDelay}s + precog {config.TimedNodePrecog}s would depart at {ServerClock(open + (config.TimedNodeDepartureDelay + (long)config.TimedNodePrecog) * 1000)}, at or after the window closes.");
+                return TimeInterval.Invalid;
+            }
+
+            if (LogOnce(node.Id, open, 1))
+                GatherBuddy.Log.Debug($"[TimedNodeDelay] Scheduled {item.Name} at node {node.Id} ({node.NodeType}): window {ServerClock(open)}-{ServerClock(close)} server, "
+                  + $"delay {config.TimedNodeDepartureDelay}s, precog {config.TimedNodePrecog}s, departure {ServerClock(start)} (adjusted time).");
+            if (now.Time >= start && now.Time < close && LogOnce(node.Id, open, 2))
+                GatherBuddy.Log.Debug($"[TimedNodeDelay] Delay elapsed for {item.Name} at node {node.Id}: travel is now allowed {System.Math.Max(0, (now.Time - open) / 1000 - config.TimedNodePrecog)}s after the window opened.");
+            return new TimeInterval(new TimeStamp(start), time.End);
+        }
+
+        /// <summary>Logs once per window when Auto Gather actually picks a delayed timed node as its target.</summary>
+        internal static void LogTimedTargetStarted(GatherTarget target, TimeStamp now)
+        {
+            var config = GatherBuddy.Config.AutoGatherConfig;
+            if (config.TimedNodeDepartureDelay <= 0
+                || target.Node is not { NodeType: NodeType.Unspoiled or NodeType.Ephemeral or NodeType.Legendary } node
+                || target.Time == TimeInterval.Always || target.Time == TimeInterval.Invalid || !target.Time.InRange(now))
+                return;
+
+            var open = (long)target.Time.Start - (config.TimedNodeDepartureDelay + (long)config.TimedNodePrecog) * 1000;
+            if (LogOnce(node.Id, open, 3))
+                GatherBuddy.Log.Debug($"[TimedNodeDelay] Targeting {target.Item.Name} at node {node.Id} ({node.NodeType}): window opened {ServerClock(open)} server, "
+                  + $"{System.Math.Max(0, (now.Time - open) / 1000 - config.TimedNodePrecog)}s ago (configured delay {config.TimedNodeDepartureDelay}s).");
         }
 
         private struct TargetCandidate
