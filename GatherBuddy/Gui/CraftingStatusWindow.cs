@@ -68,9 +68,13 @@ public class CraftingStatusWindow : M3PanelWindow
     public bool HasActiveQueue
         => _queueProcessor != null || CraftingGatherBridge.HasFolderRun || CraftingGatherBridge.HasPendingCraftingStart;
 
+    public bool HasStatus
+        => HasActiveQueue || GatherBuddy.AutoRetainerIntegration is { } integration
+            && (integration.Coordinator.YieldRequested || integration.Completion.State != AutoRetainerCompletionState.Idle);
+
     public void OpenOrRestore()
     {
-        if (!HasActiveQueue)
+        if (!HasStatus)
         {
             return;
         }
@@ -123,8 +127,29 @@ public class CraftingStatusWindow : M3PanelWindow
             GatherBuddy.VulcanWindow?.RestoreWindow();
     }
 
+    private static void DrawAutoRetainerStatus()
+    {
+        if (GatherBuddy.AutoRetainerIntegration is not { } integration)
+            return;
+
+        var handoff = integration.Coordinator;
+        if (handoff.YieldRequested)
+            M3Text.Draw(handoff.Status, M3TextStyle.Body, true);
+        if (integration.Completion.State != AutoRetainerCompletionState.Idle)
+            M3Text.Draw(integration.Completion.Status, M3TextStyle.Body, true);
+
+        if (handoff.State == AutoRetainerHandoffState.Failed)
+        {
+            M3Text.Draw("Stop AutoRetainer and return to the original character. Restore required AutoRetainer IPC if unavailable. Recovery leaves retained work paused; resume it manually after checking it.",
+                M3TextStyle.Warning, true);
+            if (M3Widgets.Button("##recoverAutoRetainer", "Recover AutoRetainer handoff", M3ButtonStyle.Tonal, FontAwesomeIcon.Sync))
+                integration.Recover();
+        }
+    }
+
     protected override void DrawContents()
     {
+        DrawAutoRetainerStatus();
         if (CraftingGatherBridge.PendingCraftingStartMessage is { } pending)
         {
             ReportFocus();
@@ -215,8 +240,6 @@ public class CraftingStatusWindow : M3PanelWindow
                 M3Text.Draw($"{progress.ExplicitSkips} explicitly skipped", M3TextStyle.Warning);
         }
 
-        if (handoff?.State == AutoRetainerHandoffState.Failed)
-            AutoRetainerSettingsUi.DrawStatus();
         if (currentState == CraftingQueueProcessor.QueueState.BlockedByMaterials)
         {
             M3Widgets.Banner("##blockedMaterials", "Remaining work is retained. Add materials and recheck without purchases, or explicitly retry acquisition under the captured run policy.",

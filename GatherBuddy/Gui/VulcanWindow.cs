@@ -83,7 +83,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     public CraftingListDefinition? CurrentCraftingList
         => _editingList;
 
-    private readonly record struct ArtisanChip(string Label, FontAwesomeIcon Icon, bool Selected, bool Enabled, string Tooltip, bool Loaded);
+    private readonly record struct ArtisanChip(string? Label, FontAwesomeIcon Icon, bool Selected, bool Enabled, string Tooltip, bool Loaded);
 
     public VulcanWindow(Interface mainWindow)
         : base(WindowId, "vulcan", "Vulcan", "Vulcan", DefaultSize, DefaultConstraints)
@@ -313,7 +313,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
 
                 break;
             case 2:
-                if (GatherBuddy.CraftingStatusWindow?.HasActiveQueue == true)
+                if (GatherBuddy.CraftingStatusWindow?.HasStatus == true)
                 {
                     GatherBuddy.CraftingStatusWindow.OpenOrRestore();
                 }
@@ -470,12 +470,9 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         var installed = state.IsInstalled;
         var loaded = state.IsLoaded;
         var inProgress = UpdatePendingArtisanToggle(installed, loaded);
-        var blocked = installed && !state.CanToggle && !inProgress;
-
         if (!installed)
         {
-            return new ArtisanChip("Artisan missing", FontAwesomeIcon.Ban, false, false,
-                "Artisan isn't installed. Once it is installed, Vulcan can turn it on and off for you while crafting.", false);
+            return default;
         }
 
         if (inProgress)
@@ -484,7 +481,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
                 "Waiting for Dalamud to finish.", loaded);
         }
 
-        if (blocked)
+        if (!state.CanToggle)
         {
             return new ArtisanChip(loaded ? "Artisan on" : "Artisan off", loaded ? FontAwesomeIcon.ToggleOn : FontAwesomeIcon.ToggleOff, loaded, false,
                 "Artisan can't be turned on or off from here right now.", loaded);

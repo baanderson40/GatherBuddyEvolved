@@ -15,7 +15,7 @@ namespace GatherBuddy.RebornUI;
 
 internal sealed partial class GatherBuddySettings
 {
-    private static readonly M3PluginRequirement Lifestream = new("Lifestream");
+    internal static readonly M3PluginRequirement Lifestream = new("Lifestream");
     private static readonly M3PluginRequirement AutoHook = new("AutoHook");
     internal static readonly M3PluginRequirement AutoRetainer = new("AutoRetainer");
 
@@ -149,7 +149,7 @@ internal sealed partial class GatherBuddySettings
                 {
                     SettingRows.PluginSwitch("Wait for AutoRetainer multi-mode",
                         "Pause GBR automatically when AutoRetainer has retainers to process during multi-mode.",
-                        AutoCfg.AutoRetainerMultiMode, v => AutoCfg.AutoRetainerMultiMode = v, AutoRetainer);
+                        AutoCfg.AutoRetainerMultiMode, v => AutoCfg.AutoRetainerMultiMode = v, AutoRetainer, Lifestream);
                     if (!AutoCfg.AutoRetainerMultiMode)
                     {
                         return;
