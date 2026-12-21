@@ -43,13 +43,6 @@ internal sealed class RetainerTableQuery
     public string ItemFilter { get; set; } = string.Empty;
     // Null or empty means every retainer.
     public HashSet<ulong>? Retainers { get; set; }
-    // A bound of 0 or less means no bound.
-    public int NqMin { get; set; }
-    public int NqMax { get; set; }
-    public int HqMin { get; set; }
-    public int HqMax { get; set; }
-    public int TotalMin { get; set; }
-    public int TotalMax { get; set; }
     public RetainerFreshnessFilter Freshness { get; set; }
     public List<RetainerTableSort> Sorts { get; } = [];
 
@@ -68,9 +61,6 @@ internal sealed class RetainerTableQuery
 
         Add(RetainerTableColumn.Item, !string.IsNullOrWhiteSpace(ItemFilter));
         Add(RetainerTableColumn.Retainer, Retainers is { Count: > 0 });
-        Add(RetainerTableColumn.NQ, NqMin > 0 || NqMax > 0);
-        Add(RetainerTableColumn.HQ, HqMin > 0 || HqMax > 0);
-        Add(RetainerTableColumn.Total, TotalMin > 0 || TotalMax > 0);
         Add(RetainerTableColumn.LastScanned, Freshness != RetainerFreshnessFilter.Any);
         return active;
     }
@@ -81,9 +71,6 @@ internal sealed class RetainerTableQuery
         {
             case RetainerTableColumn.Item: ItemFilter = string.Empty; break;
             case RetainerTableColumn.Retainer: Retainers = null; break;
-            case RetainerTableColumn.NQ: NqMin = NqMax = 0; break;
-            case RetainerTableColumn.HQ: HqMin = HqMax = 0; break;
-            case RetainerTableColumn.Total: TotalMin = TotalMax = 0; break;
             case RetainerTableColumn.LastScanned: Freshness = RetainerFreshnessFilter.Any; break;
         }
     }
@@ -113,12 +100,6 @@ internal sealed class RetainerTableQuery
             return false;
         if (active.Contains(RetainerTableColumn.Retainer) && Retainers != null && !Retainers.Contains(row.RetainerId))
             return false;
-        if (active.Contains(RetainerTableColumn.NQ) && !InRange(row.NQ, NqMin, NqMax))
-            return false;
-        if (active.Contains(RetainerTableColumn.HQ) && !InRange(row.HQ, HqMin, HqMax))
-            return false;
-        if (active.Contains(RetainerTableColumn.Total) && !InRange(row.Total, TotalMin, TotalMax))
-            return false;
         if (active.Contains(RetainerTableColumn.LastScanned))
         {
             if (Freshness == RetainerFreshnessFilter.Stale && !row.IsStale)
@@ -132,9 +113,6 @@ internal sealed class RetainerTableQuery
 
     private static bool Contains(string text, string needle)
         => text.Contains(needle.Trim(), StringComparison.OrdinalIgnoreCase);
-
-    private static bool InRange(int value, int min, int max)
-        => (min <= 0 || value >= min) && (max <= 0 || value <= max);
 
     private IReadOnlyList<RetainerTableRow> Sort(List<RetainerTableRow> rows)
     {

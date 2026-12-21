@@ -35,20 +35,13 @@ public class RetainerTableModelTests
     [Fact]
     public void ColumnFiltersCombineWithSearch()
     {
-        var query = new RetainerTableQuery { Search = "ore", NqMin = 5 };
-        Assert.Equal(["Copper Ore@Alpha"], Names(query.Apply(Rows)));
+        var query = new RetainerTableQuery { Search = "ore", Retainers = [11] };
+        Assert.Equal(["Copper Ore@Alpha", "Iron Ore@Alpha"], Names(query.Apply(Rows)));
     }
 
     [Fact]
     public void RetainerFilterIsMultiSelect()
         => Assert.Equal(["Copper Ore@Alpha", "Iron Ore@Alpha"], Names(new RetainerTableQuery { Retainers = [11] }.Apply(Rows)));
-
-    [Fact]
-    public void QuantityFiltersUseMinAndMaxWithZeroMeaningNoBound()
-    {
-        Assert.Equal(["Copper Ore@Beta", "Rock Salt@Beta"], Names(new RetainerTableQuery { TotalMin = 5, TotalMax = 5 }.Apply(Rows)));
-        Assert.Equal(["Iron Ore@Alpha"], Names(new RetainerTableQuery { HqMin = 6 }.Apply(Rows)));
-    }
 
     [Fact]
     public void FreshnessFilterSplitsFreshAndStale()
@@ -60,12 +53,12 @@ public class RetainerTableModelTests
     [Fact]
     public void HiddenColumnFilterDoesNotExcludeRows()
     {
-        var query = new RetainerTableQuery { NqMin = 100 };
-        var visibleWithoutNq = new HashSet<RetainerTableColumn> { RetainerTableColumn.Item, RetainerTableColumn.Retainer };
+        var query = new RetainerTableQuery { ItemFilter = "zzz" };
+        var visibleWithoutItem = new HashSet<RetainerTableColumn> { RetainerTableColumn.Retainer, RetainerTableColumn.NQ };
 
         Assert.Empty(query.Apply(Rows));
-        Assert.Equal(4, query.Apply(Rows, visibleWithoutNq).Count);
-        Assert.False(query.HasFilters(visibleWithoutNq));
+        Assert.Equal(4, query.Apply(Rows, visibleWithoutItem).Count);
+        Assert.False(query.HasFilters(visibleWithoutItem));
     }
 
     [Fact]
@@ -99,7 +92,7 @@ public class RetainerTableModelTests
     [Fact]
     public void ClearAllResetsSearchAndEveryFilter()
     {
-        var query = new RetainerTableQuery { Search = "x", ItemFilter = "y", Retainers = [11], NqMin = 1, HqMax = 2, TotalMin = 3, Freshness = RetainerFreshnessFilter.Stale };
+        var query = new RetainerTableQuery { Search = "x", ItemFilter = "y", Retainers = [11], Freshness = RetainerFreshnessFilter.Stale };
 
         query.ClearAll();
 
@@ -110,9 +103,9 @@ public class RetainerTableModelTests
     [Fact]
     public void ClearColumnOnlyClearsThatColumn()
     {
-        var query = new RetainerTableQuery { ItemFilter = "ore", NqMin = 2 };
+        var query = new RetainerTableQuery { ItemFilter = "ore", Freshness = RetainerFreshnessFilter.Stale };
 
-        query.ClearColumn(RetainerTableColumn.NQ);
+        query.ClearColumn(RetainerTableColumn.LastScanned);
 
         Assert.Equal([RetainerTableColumn.Item], query.ActiveColumns());
     }

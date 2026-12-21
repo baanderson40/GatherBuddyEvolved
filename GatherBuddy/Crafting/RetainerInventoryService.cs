@@ -162,8 +162,57 @@ internal static class RetainerInventoryService
             DateTime.UtcNow, TimeSpan.FromHours(hours));
     }
 
+    // Live names from the game, with remembered names filling in whatever the game has not loaded yet.
     public static IReadOnlyDictionary<ulong, string> GetRetainerNames()
-        => GameRetainerInventoryPort.ReadRetainerNames();
+    {
+        var live = GameRetainerInventoryPort.ReadRetainerNames();
+        RememberNames(live);
+        return _names.Resolve(live);
+    }
+
+    private static RetainerNameBook _names = new();
+    private static ulong _namesCharacter;
+    private static long _lastNameCheckTick;
+
+    private static string NamesPathFor(ulong character)
+        => Path.Combine(Dalamud.PluginInterface.ConfigDirectory.FullName, $"RetainerNames.{character}.json");
+
+    private static void RememberNames(IReadOnlyDictionary<ulong, string> live)
+    {
+        var character = Dalamud.ClientState.IsLoggedIn ? Dalamud.PlayerState.ContentId : 0;
+        if (character == 0 || character != _namesCharacter)
+            return;
+
+        var changed = _names.Merge(live);
+        var owned = live.Count > 0 ? live.Keys.ToList() : [];
+        changed |= _names.Prune(owned);
+        if (!changed)
+            return;
+
+        try
+        {
+            File.WriteAllText(NamesPathFor(character), _names.Serialize());
+            Log($"remembered {_names.Names.Count} retainer name(s) for {character} (game roster: {live.Count})");
+        }
+        catch (Exception ex)
+        {
+            GatherBuddy.Log.Warning($"[RetainerInventory] could not save retainer names: {ex.Message}");
+        }
+    }
+
+    private static void LoadNames(ulong character)
+    {
+        _namesCharacter = character;
+        try
+        {
+            var path = NamesPathFor(character);
+            _names = RetainerNameBook.Parse(File.Exists(path) ? File.ReadAllText(path) : null);
+        }
+        catch (Exception)
+        {
+            _names = new RetainerNameBook();
+        }
+    }
 
     // Scan state for UI hints. Null when the scanner is off.
     public static RetainerScanStatus? GetScanStatus()
@@ -206,6 +255,13 @@ internal static class RetainerInventoryService
         try
         {
             _scanner?.OnFrame();
+            // Pick names up as soon as the game loads the roster, so they are remembered even if the page is never opened.
+            var now = Environment.TickCount64;
+            if (now - _lastNameCheckTick > 5000)
+            {
+                _lastNameCheckTick = now;
+                RememberNames(GameRetainerInventoryPort.ReadRetainerNames());
+            }
         }
         catch (Exception ex)
         {
@@ -228,6 +284,8 @@ internal static class RetainerInventoryService
         if (character == 0 || _scanner == null)
             return;
 
+        LoadNames(character);
+        Log($"loaded {_names.Names.Count} saved retainer name(s) for {character}");
         var result = RetainerInventoryStore.Load(PathFor(character));
         Log($"loaded cache for {character}: {result.Status}, {result.Snapshots.Count} snapshot(s)");
         if (result.Status == RetainerInventoryLoadStatus.Ok && result.OwnerContentId == character)

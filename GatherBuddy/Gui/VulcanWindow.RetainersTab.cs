@@ -277,13 +277,9 @@ public partial class VulcanWindow
                     DrawRetainerPicker();
                     break;
                 case RetainerTableColumn.NQ:
-                    DrawRange("nq", () => (_retQuery.NqMin, _retQuery.NqMax), (min, max) => { _retQuery.NqMin = min; _retQuery.NqMax = max; });
-                    break;
                 case RetainerTableColumn.HQ:
-                    DrawRange("hq", () => (_retQuery.HqMin, _retQuery.HqMax), (min, max) => { _retQuery.HqMin = min; _retQuery.HqMax = max; });
-                    break;
                 case RetainerTableColumn.Total:
-                    DrawRange("total", () => (_retQuery.TotalMin, _retQuery.TotalMax), (min, max) => { _retQuery.TotalMin = min; _retQuery.TotalMax = max; });
+                    // Quantity columns are sortable but have no filter.
                     break;
                 default:
                     DrawFreshnessPicker();
@@ -324,32 +320,6 @@ public partial class VulcanWindow
         }
 
         ImGui.EndCombo();
-    }
-
-    private static void DrawRange(string id, Func<(int Min, int Max)> get, Action<int, int> set)
-    {
-        var (min, max) = get();
-        var width = (ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) * 0.5f;
-        var changed = false;
-        ImGui.SetNextItemWidth(width);
-        changed |= ImGui.InputInt($"##{id}Min", ref min, 0, 0);
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Minimum (0 = no limit)");
-        }
-
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(width);
-        changed |= ImGui.InputInt($"##{id}Max", ref max, 0, 0);
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Maximum (0 = no limit)");
-        }
-
-        if (changed)
-        {
-            set(Math.Max(0, min), Math.Max(0, max));
-        }
     }
 
     private void DrawFreshnessPicker()
