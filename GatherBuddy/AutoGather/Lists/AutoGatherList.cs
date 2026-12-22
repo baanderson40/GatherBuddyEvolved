@@ -277,6 +277,13 @@ public class AutoGatherList
 
     public static bool FromConfig(Config cfg, out AutoGatherList list)
     {
+        // A saved list with explicit nulls must still load instead of resetting every list.
+        cfg.ItemIds ??= [];
+        cfg.Quantities ??= [];
+        cfg.PrefferedLocations ??= [];
+        cfg.Name ??= string.Empty;
+        cfg.Description ??= string.Empty;
+
         //Migrate Individual Enabled
         if (cfg.EnabledItems == null || cfg.EnabledItems.Count == 0)
         {
