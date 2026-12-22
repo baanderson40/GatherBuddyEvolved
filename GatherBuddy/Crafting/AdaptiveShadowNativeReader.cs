@@ -110,10 +110,13 @@ internal static unsafe class AdaptiveShadowNativeReader
             item.Description.ExtractText(), out evidence, out reason);
     }
 
+    // The only retryable read failure: the window may simply not be populated yet right after the craft starts.
+    internal const string FrameUnavailableReason = "Synthesis addon/player unavailable.";
+
     internal static bool TryFrame(out AdaptiveObservedFrame frame, out string reason)
     {
         frame = default;
-        reason = "Synthesis addon/player unavailable.";
+        reason = FrameUnavailableReason;
         var player = Dalamud.Objects.LocalPlayer;
         var addon = SynthesisReader.GetSynthesisAddon();
         if (player == null || addon == null || !addon->IsVisible || addon->AtkValues == null || addon->AtkValuesCount < 16) return false;

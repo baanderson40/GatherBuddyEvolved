@@ -215,6 +215,20 @@ internal static class AdaptiveLiveDiagnostics
         _analysisVersion = -1;
         _analysis = AdaptiveLiveAnalysisSnapshot.Empty;
         _export = "{}";
+        _pendingStart = false;
+        AttemptStart(recipe, permitted);
+        return true;
+    }
+
+    // The game sets the Crafting condition a moment before the Synthesis window is readable, so an unreadable window
+    // is polled on later updates (reads only; nothing is sent) instead of rejecting the start on the first miss.
+    private static readonly TimeSpan SynthesisReadWait = TimeSpan.FromSeconds(3);
+    private static bool _pendingStart, _pendingPermitted;
+    private static Recipe _pendingRecipe;
+    private static TimeSpan _pendingDeadline;
+
+    private static void AttemptStart(Recipe recipe, bool permitted)
+    {
         try
         {
             if (!permitted)
@@ -226,7 +240,24 @@ internal static class AdaptiveLiveDiagnostics
             if (!CraftingGameInterop.TryResolveAdaptiveGoal(craft!, out var goal, out var policy, out reason))
                 throw new InvalidOperationException(reason);
             if (!AdaptiveShadowNativeReader.TryFrame(out var initial, out reason))
-                throw new InvalidOperationException(reason);
+            {
+                if (reason == AdaptiveShadowNativeReader.FrameUnavailableReason && (!_pendingStart || Clock.Elapsed < _pendingDeadline))
+                {
+                    if (!_pendingStart)
+                    {
+                        _pendingStart = true;
+                        _pendingRecipe = recipe;
+                        _pendingPermitted = permitted;
+                        _pendingDeadline = Clock.Elapsed + SynthesisReadWait;
+                    }
+                    _status = "Waiting for the Synthesis window to become readable.";
+                    return;
+                }
+                throw new InvalidOperationException(_pendingStart
+                    ? $"{reason} Waited {SynthesisReadWait.TotalSeconds:0}s for the Synthesis window."
+                    : reason);
+            }
+            _pendingStart = false;
             if (_capture == null || !_capture.TryAttach(recipe.RowId, initial.Quality, out var native) || native == null)
                 throw new InvalidOperationException("Missing matching fresh native start; no mid-craft attachment.");
             _recipe = recipe;
@@ -251,8 +282,14 @@ internal static class AdaptiveLiveDiagnostics
             _status = _trial.Status;
             Refresh();
         }
-        catch (Exception error) { Stop($"Trial start rejected: {error.Message}"); }
-        return true;
+        catch (Exception error)
+        {
+            _pendingStart = false;
+            var reason = $"Trial start rejected: {error.Message}";
+            Stop(reason);
+            // Synthesis already started and Adaptive will not act: pause so Crafting Status shows why.
+            CraftingGatherBridge.AutoRetainerQueue?.Pause(reason);
+        }
     }
 
     internal static void Tick()
@@ -263,7 +300,11 @@ internal static class AdaptiveLiveDiagnostics
             return;
         }
         if (!_owns) { _capture?.Drain(out _); return; }
-        if (_trial == null) return;
+        if (_trial == null)
+        {
+            if (_pendingStart) AttemptStart(_pendingRecipe, _pendingPermitted);
+            return;
+        }
         try
         {
             Drain();
@@ -356,6 +397,7 @@ internal static class AdaptiveLiveDiagnostics
     internal static void Stop(string reason, uint attemptedRecipeId = 0)
     {
         if (attemptedRecipeId != 0) { _attemptedRecipe = attemptedRecipeId; _attemptedTicket = default; }
+        _pendingStart = false; // A stopped trial must not keep polling for the Synthesis window.
         CancelPreparation();
         _trial?.Stop(reason);
         if (!_owns) { _capture?.Dispose(); _capture = null; }
@@ -370,6 +412,7 @@ internal static class AdaptiveLiveDiagnostics
 
     internal static void End(bool managedEnded)
     {
+        _pendingStart = false;
         if (!_owns) return;
         Drain();
         _trial?.End(Clock.Elapsed, managedEnded);

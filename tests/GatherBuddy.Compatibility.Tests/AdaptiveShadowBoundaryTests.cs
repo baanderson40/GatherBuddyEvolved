@@ -365,7 +365,7 @@ public class AdaptiveShadowBoundaryTests
         var start = assembly.Calls("CraftingGameInterop", "TransitionFromWaitStart");
         Assert.True(Array.IndexOf(start, "TryBegin") >= 0);
         Assert.True(Array.IndexOf(start, "TryBegin") < Array.IndexOf(start, "OnCraftStarted"));
-        var calls = assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin");
+        var calls = assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin").Concat(assembly.Calls("AdaptiveLiveDiagnostics", "AttemptStart")).ToArray();
         Assert.Contains("get_Quiescent", calls);
         Assert.Contains("TryAttach", calls);
         Assert.Contains("TryResolveAdaptiveGoal", calls);
@@ -494,7 +494,7 @@ public class AdaptiveShadowBoundaryTests
         Assert.Contains("_adaptiveCraftRequired", assembly.Fields("CraftingGameInterop", "ExecuteCraft"));
         Assert.Contains("get_CaptureReady", assembly.Calls("CraftingGameInterop", "ExecuteCraft"));
         Assert.Contains("_adaptiveCraftRequired", assembly.Fields("CraftingGameInterop", "TransitionFromWaitStart"));
-        var begin = assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin");
+        var begin = assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin").Concat(assembly.Calls("AdaptiveLiveDiagnostics", "AttemptStart")).ToArray();
         Assert.Contains("Stop", begin);
         Assert.DoesNotContain("OnCraftStarted", begin);
         Assert.DoesNotContain("RegisterSolver", begin);
@@ -558,7 +558,7 @@ public class AdaptiveShadowBoundaryTests
     public void LiveSeedHandoffIsOneTimeAndStillRequiresFreshNativeStart()
     {
         using var assembly = new AssemblyView();
-        var begin = assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin");
+        var begin = assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin").Concat(assembly.Calls("AdaptiveLiveDiagnostics", "AttemptStart")).ToArray();
         Assert.Contains("Consume", begin);
         Assert.Contains("TryAttach", begin);
         Assert.DoesNotContain("QueueSeed", begin);
@@ -600,9 +600,9 @@ public class AdaptiveShadowBoundaryTests
         Assert.Contains("get_OwnsCraft", shadowEnable);
         Assert.Contains("get_Quiescent", shadowEnable);
         Assert.Contains("RunOnFrameworkThread", assembly.Calls("AdaptiveLiveDiagnostics", "RequestStop"));
-        Assert.Contains("TryConsume", assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin"));
+        Assert.Contains("TryConsume", assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin").Concat(assembly.Calls("AdaptiveLiveDiagnostics", "AttemptStart")).ToArray());
         foreach (var forbidden in new[] { "Save", "SaveIfDirty", "RegisterSolver", "TryEnable" })
-            Assert.DoesNotContain(forbidden, assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin"));
+            Assert.DoesNotContain(forbidden, assembly.Calls("AdaptiveLiveDiagnostics", "TryBegin").Concat(assembly.Calls("AdaptiveLiveDiagnostics", "AttemptStart")).ToArray());
     }
 
     [Fact]
@@ -735,5 +735,16 @@ public class AdaptiveShadowBoundaryTests
     {
         public Task<AdaptiveSearchResult> Schedule(AdaptiveSearchRequest request, CancellationToken cancellation)
             => new TaskCompletionSource<AdaptiveSearchResult>(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+    }
+
+    [Fact]
+    public void UnreadableSynthesisWindowIsPolledByTickAndNeverSendsActions()
+    {
+        using var assembly = new AssemblyView();
+        Assert.Contains("AttemptStart", assembly.Calls("AdaptiveLiveDiagnostics", "Tick"));
+        var attempt = assembly.Calls("AdaptiveLiveDiagnostics", "AttemptStart");
+        Assert.Contains("TryFrame", attempt);
+        foreach (var forbidden in new[] { "UseAction", "TryExecuteActionAsync", "TryDispatch" })
+            Assert.DoesNotContain(forbidden, attempt);
     }
 }
