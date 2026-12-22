@@ -13,7 +13,7 @@ public sealed class GatherBuddyIpc : IDisposable
     private readonly GatherBuddy _plugin;
     internal VendorPurchaseIpcOperations VendorPurchases { get; }
     internal CraftingListIpcOperations CraftingLists { get; } = new();
-    internal MarketboardOrderOperations MarketboardOrders { get; } = new(() => new MarketboardOrderPort());
+    internal MarketboardOrderOperations MarketboardOrders { get; } = new(() => new MarketboardOrderPort()) { Announce = message => Communicator.Print(message) };
     private readonly EzIPCDisposalToken[] _ipcTokens;
     private int _disposed;
 

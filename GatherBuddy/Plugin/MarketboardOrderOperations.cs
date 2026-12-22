@@ -32,6 +32,7 @@ internal sealed class MarketboardOrderOperations(Func<IMarketboardOrderPort> cre
     private MarketboardOrder? _active;
     private MarketboardOrder? _lastCommand;
     private bool _disposed;
+    public Action<string>? Announce { get; init; }
 
     public string Start(string requestJson)
     {
@@ -97,6 +98,7 @@ internal sealed class MarketboardOrderOperations(Func<IMarketboardOrderPort> cre
             if (_operations.Remove(id, out var entry) && entry.Key is { } oldKey) _requests.Remove(oldKey);
         }
         order = new(request, createPort(), fromCommand: key == null);
+        order.Finished += view => Announce?.Invoke($"Market Board purchase {view.Outcome?.ToString().ToLowerInvariant()}: {view.Message}");
         _operations.Add(order.Id, new(order, key));
         _history.Enqueue(order.Id);
         _active = order;

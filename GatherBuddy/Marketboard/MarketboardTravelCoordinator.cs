@@ -18,6 +18,7 @@ public enum MarketboardPurchaseCleanupState { None, Waiting, Complete, Failed }
 public sealed record MarketboardPurchaseAuthorization(uint Quantity, uint MaximumUnitPrice, ulong? GilCap,
     ulong? MaximumStackTotal = null)
 {
+    internal bool Announce { get; init; } // Manual and crafting purchases announce their own start/result in chat.
     internal Func<bool>? CanSubmit { get; init; }
     internal string? SubmissionRefusedReason { get; init; }
     internal IReadOnlySet<ulong>? UnavailableListingIds { get; init; }

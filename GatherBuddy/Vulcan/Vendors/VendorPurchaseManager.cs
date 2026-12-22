@@ -1512,7 +1512,7 @@ public sealed class VendorPurchaseManager : IDisposable
         }
 
         GatherBuddy.Log.Information($"[VendorPurchaseManager] {message}");
-        Communicator.Print($"[{GatherBuddy.DisplayName}] {message}");
+        // Batch-level step; the transaction announces its own start and result.
         var result = new PurchaseResult(
             CompletionState.Completed,
             _request.ItemId,

@@ -25,6 +25,8 @@ internal sealed partial class MarketboardPurchaseCapture
             Add($"Purchase settled: item={_requestedItemId}, count={_baselineItemCount}->{items}, gil={_baselineGil}->{gil}.");
             if (_automaticPurchaseAuthorization?.MaximumStackTotal.HasValue == true)
                 _lastSettledCraftingListingId = _selectedListingId;
+            if (_automaticPurchaseAuthorization?.Announce == true)
+                global::GatherBuddy.Plugin.Communicator.Print($"Market Board purchase complete: {_requestedQuantity:N0}x {_requiredItemName} for {_expectedTotal:N0} gil.");
             RecordGuidedPurchaseAttempt(true, true, _requestedItemId, _requestedQuantity, _expectedTotal, _status,
                 purchasedListing: _selectedQuantity <= int.MaxValue && _selectedUnitPrice <= int.MaxValue
                     ? new MarketListing { ListingId = _selectedListingId, Quantity = (int)_selectedQuantity,

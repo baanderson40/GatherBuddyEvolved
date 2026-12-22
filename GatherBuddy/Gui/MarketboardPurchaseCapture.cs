@@ -198,7 +198,11 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
         if (!_guidedTravelTrace) return;
 
         if (ArmGuidedReview(destination, out var checkingAlternatives))
-            Communicator.Print("Authorized stack found; checking exact quantity, price ceiling, gil, and receipt.");
+        {
+            GatherBuddy.Log.Debug("[Market Board capture] Authorized stack found; checking exact quantity, price ceiling, gil, and receipt.");
+            if (destination.PurchaseAuthorization?.Announce == true)
+                Communicator.Print($"Market Board purchase started: {destination.PurchaseAuthorization.Quantity:N0}x {destination.ItemName} on {destination.WorldName}.");
+        }
         else if (!checkingAlternatives)
             Communicator.PrintError("Market Board purchase review could not continue: " + _status);
     }

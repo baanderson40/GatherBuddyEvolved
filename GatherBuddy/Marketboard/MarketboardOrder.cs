@@ -70,6 +70,7 @@ internal sealed class MarketboardOrder
     public Guid Id { get; } = Guid.NewGuid();
     public MarketboardOrderRequest Request { get; }
     public bool FromCommand { get; }
+    public event Action<MarketboardOrderView>? Finished;
     public MarketboardOrderView View => Volatile.Read(ref _view);
     public bool CancelRequested => (Volatile.Read(ref _submissionGate) & Cancelled) != 0;
     public void Cancel() => Interlocked.Or(ref _submissionGate, Cancelled);
@@ -354,6 +355,7 @@ internal sealed class MarketboardOrder
         {
             Outcome = _finishOutcome, ReasonCode = _finishCode, CleanupSucceeded = cleanupSucceeded, Stacks = _stacks.ToArray(),
         });
+        Finished?.Invoke(_view);
     }
 
     private MarketboardOrderView MakeView(MarketboardOrderPhase phase, string message, string? destination = null)

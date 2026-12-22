@@ -27,6 +27,7 @@ public sealed class TransientVendorPurchaseService : ITransientVendorPort, IDisp
     private Guid _loggedSession;
     private int _loggedEvents;
     private bool _loggedSummary;
+    private bool _announceFinish;
     private Guid? _craftingSession;
     private VendorPurchaseAllocation? _retainedInteraction;
     private readonly HashSet<(uint Npc, uint Shop, uint Source, VendorMenuShopType Menu)> _unavailableShops = new();
@@ -49,6 +50,7 @@ public sealed class TransientVendorPurchaseService : ITransientVendorPort, IDisp
         _craftingSession = session;
         var start = Execution.Start(session, policy, allocations, inventoryTargets);
         if (start != TransientVendorStartResult.Started) _craftingSession = null;
+        else { _announceFinish = true; Communicator.Print("Vendor purchase started for crafting materials."); }
         return start;
     }
 
@@ -87,6 +89,7 @@ public sealed class TransientVendorPurchaseService : ITransientVendorPort, IDisp
         {
             Dalamud.Log.Information(trace.Summary);
             _loggedSummary = true;
+            if (_announceFinish) { _announceFinish = false; Communicator.Print($"Vendor purchase complete: {trace.Summary}"); }
         }
     }
 

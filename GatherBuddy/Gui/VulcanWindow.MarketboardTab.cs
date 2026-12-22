@@ -338,7 +338,7 @@ public partial class VulcanWindow
                                 (ulong)listing.PricePerUnit * priceMultiplier / 100);
                             var authorization = new MarketboardPurchaseAuthorization(
                                 checked((uint)listing.Quantity), checked((uint)maxUnitPrice),
-                                purchaseSettings.GilCapPerShortage);
+                                purchaseSettings.GilCapPerShortage) { Announce = true };
                             var purchaseDestination = destination with { PurchaseAuthorization = authorization };
                             if (!_marketboardPurchaseCapture.ArmGuidedTravelTrace(purchaseDestination))
                             {

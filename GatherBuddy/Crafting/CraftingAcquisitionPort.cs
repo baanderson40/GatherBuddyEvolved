@@ -655,6 +655,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                     checked((uint)selected.Quantity), MaximumUnitPrice: 0, GilCap: gilCap,
                     MaximumStackTotal: selected.StackTotalWithTax)
                 {
+                    Announce = true,
                     UnavailableListingIds = OfferHistory(material.ItemId, isHq, destination.WorldName).UnavailableListingIds,
                     CanSubmit = () => !CraftingGatherBridge.TrackedCancellationPending && (!timedFallback
                         || !_marketboardPaused && _timedFallbackTargets?.TryGetValue(material.ItemId, out var targetQuantity) == true

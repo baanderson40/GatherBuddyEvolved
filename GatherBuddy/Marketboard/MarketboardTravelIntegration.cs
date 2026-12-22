@@ -1115,7 +1115,8 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     public void Notify(string message, bool error)
     {
         var text = $"Marketboard travel ({Coordinator.Destination?.WorldName}): {message}";
-        if (error) Communicator.PrintError(text); else Communicator.Print(text);
+        // Routine steps (arrival, search start) go to the log only; the purchase announces its own start and result.
+        if (error) Communicator.PrintError(text); else GatherBuddy.Log.Debug(text);
     }
     public void Dispose()
     {

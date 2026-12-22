@@ -492,6 +492,8 @@ public class CraftingStatusWindow : M3PanelWindow
         bool paused, AutoRetainerCoordinator? handoff)
         => GetStatusHeader(processor, state, paused, handoff, out _);
 
+    private static uint? _lastCraftingRecipeId;
+
     private static string GetStatusHeader(CraftingQueueProcessor processor, CraftingQueueProcessor.QueueState state,
         bool paused, AutoRetainerCoordinator? handoff, out string? recipeName)
     {
@@ -508,6 +510,22 @@ public class CraftingStatusWindow : M3PanelWindow
 
         if (state == CraftingQueueProcessor.QueueState.HuntingMaterials && !paused && handoff == null)
             return CraftingStatusPresentation.GetHuntHeader(processor.ActiveHuntItemName ?? string.Empty);
+
+        // The queue passes through the job-check state between crafts; only call it a switch when the job really differs.
+        if (state == CraftingQueueProcessor.QueueState.WaitingForJobSwitch && currentItem != null
+            && Dalamud.GameData.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()?.TryGetRow(currentItem.RecipeId, out var jobRecipe) == true
+            && Dalamud.Objects.LocalPlayer?.ClassJob.RowId == jobRecipe.CraftType.RowId + 8)
+            state = CraftingQueueProcessor.QueueState.ReadyForCraft;
+
+        // Repeated crafts of the same recipe keep showing Crafting instead of cycling through Preparing/Solving/Confirming.
+        if (state == CraftingQueueProcessor.QueueState.Crafting) _lastCraftingRecipeId = currentItem?.RecipeId;
+        else if (state is CraftingQueueProcessor.QueueState.ReadyForCraft or CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution
+                 or CraftingQueueProcessor.QueueState.WaitingForCraftResult or CraftingQueueProcessor.QueueState.WaitingForJobSwitch)
+        {
+            if (currentItem != null && _lastCraftingRecipeId == currentItem.RecipeId)
+                state = CraftingQueueProcessor.QueueState.Crafting;
+        }
+        else _lastCraftingRecipeId = null;
 
         return CraftingStatusPresentation.GetHeader(state, paused, handoff?.State, recipeName,
             processor.ActivePurchaseItemName, gatherItemName);
@@ -639,8 +657,12 @@ public class CraftingStatusWindow : M3PanelWindow
 
     private static bool ShouldShowRemainingEstimate(CraftingQueueProcessor.QueueState state)
     {
+        // Shown for the whole per-craft cycle so the window layout does not jump between crafts.
         return state == CraftingQueueProcessor.QueueState.ReadyForCraft
-            || state == CraftingQueueProcessor.QueueState.Crafting;
+            || state == CraftingQueueProcessor.QueueState.Crafting
+            || state == CraftingQueueProcessor.QueueState.WaitingForJobSwitch
+            || state == CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution
+            || state == CraftingQueueProcessor.QueueState.WaitingForCraftResult;
     }
 
     private static bool ShouldRetainRemainingEstimateCache(CraftingQueueProcessor.QueueState state)
@@ -648,6 +670,8 @@ public class CraftingStatusWindow : M3PanelWindow
         return state == CraftingQueueProcessor.QueueState.ReadyForCraft
             || state == CraftingQueueProcessor.QueueState.Crafting
             || state == CraftingQueueProcessor.QueueState.WaitingForJobSwitch
+            || state == CraftingQueueProcessor.QueueState.WaitingForRaphaelSolution
+            || state == CraftingQueueProcessor.QueueState.WaitingForCraftResult
             || state == CraftingQueueProcessor.QueueState.Repairing
             || state == CraftingQueueProcessor.QueueState.ExtractingMateria;
     }
