@@ -834,7 +834,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         var catalog = (InfoProxyCatalogSearch*)proxy;
         if (catalog == null) return SellerListingOpenResult.Pending;
         var query = catalog->Query.ToString().Trim();
-        if (!string.Equals(query, destination.ItemName, StringComparison.OrdinalIgnoreCase))
+        if (!MarketboardItemNameMatch.QueryMatches(query, destination.ItemName))
         {
             reason = $"Waiting for exact item query; current query is \"{query}\".";
             return SellerListingOpenResult.Pending;
@@ -867,7 +867,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
             if (renderer->ListItemIndex != index
                 || hasCatalogEntries && (index >= catalog->EntryCount || catalogItemId != destination.ItemId))
                 continue;
-            if (texts.Contains(destination.ItemName, StringComparer.OrdinalIgnoreCase))
+            if (MarketboardItemNameMatch.RowTextMatches(texts, destination.ItemName, hasCatalogEntries))
                 matchingRows.Add(index);
         }
 
