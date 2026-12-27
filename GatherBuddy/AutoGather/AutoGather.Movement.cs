@@ -10,6 +10,7 @@ using GatherBuddy.Data;
 using GatherBuddy.Helpers;
 using GatherBuddy.Interfaces;
 using GatherBuddy.Plugin;
+using GatherBuddy.Plugin.Navigation;
 using GatherBuddy.SeFunctions;
 using GatherBuddy.Utilities;
 using System;
@@ -89,7 +90,15 @@ namespace GatherBuddy.AutoGather
             // We can open a node with less than 3 vertical and less than 3.5 horizontal separation
             var hSeparation = Vector2.Distance(gameObject.Position.ToVector2(), Player.Position.ToVector2());
             var vSeparation = Math.Abs(gameObject.Position.Y - Player.Position.Y);
-            var inInteractionRange = GatherNodeApproachRules.IsWithinInteractionRange(gameObject.Position, Player.Position);
+            if (TryNativeNodeApproach(gameObject, hSeparation, targetItem.ItemId))
+                return;
+
+            // After a native approach, the game's own interaction check for this exact node decides range.
+            var nativeReady = _nodeNativeArrivedObjectId == gameObject.GameObjectId
+                && NativeInteractionRange.IsReady(gameObject, gameObject.GameObjectId);
+            if (!nativeReady)
+                _nodeNativeArrivedObjectId = 0;
+            var inInteractionRange = nativeReady || GatherNodeApproachRules.IsWithinInteractionRange(gameObject.Position, Player.Position);
             if (inInteractionRange)
             {
                 ResetNodeApproachRecovery();
@@ -118,7 +127,7 @@ namespace GatherBuddy.AutoGather
                     return;
             }
 
-            if (hSeparation < 3.5)
+            if (hSeparation < 3.5 || nativeReady)
             {
                 var waitGP = targetItem.ItemData.IsCollectable && Player.Object.CurrentGp < config.CollectableMinGP;
                 waitGP |= !targetItem.ItemData.IsCollectable && Player.Object.CurrentGp < config.GatherableMinGP;
@@ -165,7 +174,7 @@ namespace GatherBuddy.AutoGather
 
                         // If flying direct path to offset, complete navigation first, since offset is expected to be on the ground.
                         // Otherwise, stop once in range to interact.
-                        if (vSeparation < 3 && !(_navState.offset && Dalamud.Conditions[ConditionFlag.InFlight] && IsPathing))
+                        if ((vSeparation < 3 || nativeReady) && !(_navState.offset && Dalamud.Conditions[ConditionFlag.InFlight] && IsPathing))
                         {
                             StopNavigation();
                             EnqueueNodeInteraction(gameObject, targetItem);
@@ -181,6 +190,151 @@ namespace GatherBuddy.AutoGather
             {
                 Navigate(gameObject.Position, ShouldFly(gameObject.Position), nodeId: gameObject.BaseId);
             }
+        }
+
+        /// <summary>
+        /// On MappingTheRealm, the final approach to a loaded node uses <c>PathToInteractable</c> with mount and flight
+        /// allowed, so MTR also picks the landing (verified airborne in Northern Thanalan), and finishes without a stop at GBE's
+        /// 3.5-yalm threshold. True while the native approach owns this tick. Two failed attempts on one node fall back
+        /// to the existing approach for that node.
+        /// </summary>
+        /// <summary>Loaded nodes farther than this keep the regular route until closer.</summary>
+        private const float NativeNodeApproachMaxDistance = 150f;
+
+        private bool TryNativeNodeApproach(IGameObject node, float hSeparation, uint itemId)
+        {
+            if (!VNavmesh.Path.CanApproachInteractable())
+            {
+                if (_nodeNativeOperation != 0)
+                {
+                    VNavmesh.Path.StopOperation(_nodeNativeOperation);
+                    _nodeNativeOperation = 0;
+                }
+
+                return false;
+            }
+
+            var id = node.GameObjectId;
+            var pinnedOther = false;
+            if (_nodeNativeOperation != 0)
+            {
+                if (_nodeNativeObjectId != id && _nodeNativeItemId == itemId && FindPinnedNativeNode() is { } pinned)
+                {
+                    // Pinned: a newly loaded or closer node for the same item does not interrupt a live native route.
+                    if (_nodeNativePinLogged != id)
+                    {
+                        _nodeNativePinLogged = id;
+                        GatherBuddy.Log.Debug($"[AutoGather] Native node approach #{_nodeNativeOperation} stays on node {pinned.BaseId}; "
+                          + $"ignoring node {node.BaseId} at {node.Position} until it settles.");
+                    }
+
+                    node        = pinned;
+                    id          = pinned.GameObjectId;
+                    hSeparation = Vector2.Distance(pinned.Position.ToVector2(), Player.Position.ToVector2());
+                    pinnedOther = true;
+                }
+
+                if (_nodeNativeObjectId != id)
+                {
+                    // Target changed (other item, or the pinned node is gone): stop only our approach and wait for it to settle.
+                    VNavmesh.Path.StopOperation(_nodeNativeOperation);
+                    if (!VNavmesh.Path.IsOperationSettled(_nodeNativeOperation))
+                        return true;
+                    _nodeNativeOperation = 0;
+                    return true;
+                }
+
+                var outcome = VNavmesh.Path.OutcomeOf(_nodeNativeOperation);
+                if (outcome == NativeMoveOutcome.Running)
+                {
+                    if ((DateTime.UtcNow - _nodeNativeStarted).TotalSeconds > 60)
+                    {
+                        GatherBuddy.Log.Warning($"[AutoGather] Native node approach #{_nodeNativeOperation} timed out; stopping it.");
+                        VNavmesh.Path.StopOperation(_nodeNativeOperation);
+                    }
+
+                    AutoStatus = "Approaching node (MappingTheRealm)...";
+                    return true;
+                }
+
+                if (!VNavmesh.Path.IsOperationSettled(_nodeNativeOperation))
+                    return true;
+
+                var ready  = outcome == NativeMoveOutcome.Completed && NativeInteractionRange.IsReady(node, id);
+                GatherBuddy.Log.Debug($"[AutoGather] Native node approach #{_nodeNativeOperation} {outcome}: node={node.BaseId}; "
+                  + $"horizontal={hSeparation:F2}; vertical={Player.Position.Y - node.Position.Y:F2}; native range={NativeInteractionRange.NativeResult(id)}; "
+                  + $"grounded={NativeInteractionRange.IsGrounded()}; ready={ready}"
+                  + (outcome == NativeMoveOutcome.Completed ? string.Empty : $"; failure={VNavmesh.Path.LastFailure() ?? "stopped"}"));
+                _nodeNativeOperation = 0;
+                _nodeNativePinLogged = 0;
+                if (ready)
+                {
+                    _nodeNativeArrivedObjectId = id;
+                    // The regular flow opens the node using the native range; if another node was passed in, reselect next tick.
+                    return pinnedOther;
+                }
+
+                var failure = VNavmesh.Path.LastFailure();
+                if (outcome == NativeMoveOutcome.Failed && GatherNodeApproachRules.ShouldSkipNativeRetry(failure, _nodeNativeStart, Player.Position))
+                {
+                    _nodeNativeFallbackObjectId = id;
+                    GatherBuddy.Log.Debug($"[AutoGather] No complete flight path to node {node.BaseId} from the same start; "
+                      + "using the coordinate approach without a second native attempt.");
+                }
+                else if (_nodeNativeAttempts >= 2)
+                {
+                    _nodeNativeFallbackObjectId = id;
+                    GatherBuddy.Log.Warning($"[AutoGather] Native node approach failed twice for node {node.BaseId}; using the regular approach for it.");
+                }
+
+                return pinnedOther;
+            }
+
+            if (_nodeNativeArrivedObjectId == id || _nodeNativeFallbackObjectId == id)
+                return false;
+            if (Dalamud.Conditions[ConditionFlag.Diving] || Dalamud.Conditions[ConditionFlag.Jumping])
+                return false; // Underwater and mid-jump keep the regular approach.
+            if (hSeparation > NativeNodeApproachMaxDistance || GatherNodeApproachRules.IsWithinInteractionRange(node.Position, Player.Position))
+                return false;
+            if (VNavmesh.IsForeignRouteActive())
+            {
+                AutoStatus = "Waiting for another MappingTheRealm route to finish...";
+                return true;
+            }
+
+            if (_nodeNativeAttemptObjectId != id)
+            {
+                _nodeNativeAttemptObjectId = id;
+                _nodeNativeAttempts        = 0;
+            }
+
+            if (_nodeNativeAttempts >= 2)
+            {
+                _nodeNativeFallbackObjectId = id;
+                return false;
+            }
+
+            StopNavigation(); // Our own coordinate route only; the native approach replaces it after settlement.
+            ++_nodeNativeAttempts;
+            _nodeNativeObjectId  = id;
+            _nodeNativeItemId    = itemId;
+            _nodeNativeStart     = Player.Position;
+            _nodeNativePinLogged = 0;
+            _nodeNativeStarted   = DateTime.UtcNow;
+            _nodeNativeOperation = VNavmesh.Path.ApproachInteractable(node.Position, node.BaseId, allowFlight: true);
+            GatherBuddy.Log.Debug($"[AutoGather] Native node approach #{_nodeNativeOperation} to node {node.BaseId} at {node.Position} "
+              + $"({hSeparation:F1}y, attempt {_nodeNativeAttempts}/2, mounted {Dalamud.Conditions[ConditionFlag.Mounted]}, flying {Dalamud.Conditions[ConditionFlag.InFlight]}).");
+            AutoStatus = "Approaching node (MappingTheRealm)...";
+            return true;
+        }
+
+        /// <summary>The node the running native approach targets, while it is still loaded and targetable.</summary>
+        private IGameObject? FindPinnedNativeNode()
+        {
+            foreach (var obj in Dalamud.Objects)
+                if (obj.GameObjectId == _nodeNativeObjectId)
+                    return obj.IsTargetable && obj.ObjectKind == global::Dalamud.Game.ClientState.Objects.Enums.ObjectKind.GatheringPoint ? obj : null;
+            return null;
         }
 
         private bool TryRecoverElevatedNodeApproach(IGameObject node)
@@ -357,6 +511,7 @@ namespace GatherBuddy.AutoGather
             StopPathfinding();
 
             _navState = default;
+            _replacedNav = null;
             if (VNavmesh.Enabled)
             {
                 VNavmesh.Path.Stop();
@@ -389,6 +544,20 @@ namespace GatherBuddy.AutoGather
 
         private void Navigate(Vector3 destination, bool shouldFly, bool direct = false, uint? nodeId = null)
         {
+            if (!VNavmesh.Nav.IsReady())
+            {
+                // Mesh builds (cold zones on MappingTheRealm) can take minutes; wait visibly instead of requesting paths that cannot succeed.
+                AutoStatus = VNavmesh.Nav.ReadinessText();
+                return;
+            }
+
+            if (VNavmesh.IsForeignRouteActive())
+            {
+                // Never take over a user /mtr route or another plugin's route.
+                AutoStatus = "Waiting for another MappingTheRealm route to finish...";
+                return;
+            }
+
             var canMount = Vector2.Distance(destination.ToVector2(), Player.Position.ToVector2()) >= GatherBuddy.Config.AutoGatherConfig.MountUpDistance && CanMount();
             if (!Dalamud.Conditions[ConditionFlag.Mounted] && canMount)
             {
@@ -407,8 +576,8 @@ namespace GatherBuddy.AutoGather
             {
                 _navState.lastTry = Environment.TickCount64;
                 _navState.cts = new CancellationTokenSource();
-                _navState.task = FindCombinedPath(Player.Position, destination, landingDistance, Dalamud.Conditions[ConditionFlag.InFlight], _navState.cts.Token);
-                GatherBuddy.Log.Debug($"Retrying combined pathfinding to {destination}.");
+                _navState.task = FindCombinedPath(Player.Position, _navState.pathTarget, landingDistance, Dalamud.Conditions[ConditionFlag.InFlight], _navState.cts.Token);
+                GatherBuddy.Log.Debug($"Retrying combined pathfinding to {_navState.pathTarget}.");
                 return;
             }
 
@@ -423,8 +592,21 @@ namespace GatherBuddy.AutoGather
             shouldFly |= Dalamud.Conditions[ConditionFlag.Diving];
 
             var offsettedDestination = GetCorrectedDestination(destination, Player.Position, nodeId);
+            var pathTarget = destination == offsettedDestination ? GetLandableNodeTarget(destination, nodeId) : offsettedDestination;
+            var targets    = GetLandingCandidates(destination, pathTarget, nodeId);
+
+            // MappingTheRealm: keep the route that is moving now until the replacement actually has a path.
+            // A pending replacement keeps the originally moving route; only a route that is actually moving is saved.
+            _replacedNav = _replacedNav is { } kept && IsPathing
+                ? kept
+                : VNavmesh.IsMappingTheRealm && IsPathing && _navState.task == null && _navState.destination != default && _navState.destination != destination
+                    ? _navState with { cts = null }
+                    : null;
             _navState = default;
             _navState.destination = destination;
+            _navState.pathTarget  = pathTarget;
+            _navState.nodeId      = nodeId ?? 0;
+            _navState.targets     = targets;
             _navState.flying = shouldFly;
             _navState.mountingUp = shouldFly && !Dalamud.Conditions[ConditionFlag.Mounted] && !Dalamud.Conditions[ConditionFlag.Diving];
             _navState.direct = direct || !shouldFly || landingDistance == 0 || destination != offsettedDestination || Dalamud.Conditions[ConditionFlag.Diving];
@@ -433,15 +615,15 @@ namespace GatherBuddy.AutoGather
 
             if (_navState.direct)
             {
-                _navState.task = VNavmesh.Nav.PathfindCancelable(Player.Position, offsettedDestination, shouldFly, _navState.cts.Token);
-                GatherBuddy.Log.Debug($"Starting direct pathfinding to {offsettedDestination} (original: {destination}), flying: {shouldFly}.");
+                _navState.task = VNavmesh.Nav.PathfindCancelable(Player.Position, pathTarget, shouldFly, _navState.cts.Token);
+                GatherBuddy.Log.Debug($"Starting direct pathfinding to {pathTarget} (original: {destination}), flying: {shouldFly}.");
             }
             else
             {
                 _navState.lastTry = Environment.TickCount64;
                 _navState.stage = PathfindingStage.InitialCombinedPathfinding;
-                _navState.task = FindCombinedPath(Player.Position, destination, landingDistance, Dalamud.Conditions[ConditionFlag.InFlight], _navState.cts.Token);
-                GatherBuddy.Log.Debug($"Starting combined pathfinding to {destination}.");
+                _navState.task = FindCombinedPath(Player.Position, pathTarget, landingDistance, Dalamud.Conditions[ConditionFlag.InFlight], _navState.cts.Token);
+                GatherBuddy.Log.Debug($"Starting combined pathfinding to {pathTarget}{(pathTarget != destination ? $" (node {destination})" : string.Empty)}.");
             }
         }
 
@@ -470,9 +652,10 @@ namespace GatherBuddy.AutoGather
                 return;
             }
 
-            if (_navState.flying && _navState.mountingUp && Dalamud.Conditions[ConditionFlag.Mounted])
+            if (_navState.flying && _navState.mountingUp && Dalamud.Conditions[ConditionFlag.Mounted] && _navState.task == null)
             {
-                // Switch vnavmesh to fly mode when mounted up
+                // Switch vnavmesh to fly mode when mounted up. A search still pending is handled first (below); its result starts
+                // on the ground and is switched on a later tick.
                 var waypoints = VNavmesh.Path.ListWaypoints();
                 // Remove waypoints that are too close.
                 var skip = 0;
@@ -482,6 +665,13 @@ namespace GatherBuddy.AutoGather
                 }
 
                 path = waypoints.GetRange(skip, waypoints.Count - skip);
+                if (path.Count == 0)
+                {
+                    // Nothing left to fly: never stop a route just to submit an empty one.
+                    _navState.mountingUp = false;
+                    GatherBuddy.Log.Debug($"Mounted with {waypoints.Count} waypoints left, none ahead; keeping the current movement.");
+                    return;
+                }
 
                 VNavmesh.Path.Stop();
                 VNavmesh.Path.MoveTo(path, true);
@@ -514,16 +704,54 @@ namespace GatherBuddy.AutoGather
             {
                 if (_navState.direct || _navState.stage == PathfindingStage.FallbackDirectPathfinding)
                 {
-                    GatherBuddy.Log.Error($"VNavmesh failed to find a path.");
+                    var failedNode   = _navState.nodeId;
+                    var failedTarget = _navState.destination;
+                    var candidates   = _navState.targets?.Length ?? 1;
+                    GatherBuddy.Log.Error($"{VNavmesh.ActivePluginName} failed to find a path to {_navState.pathTarget}"
+                      + (candidates > 1 ? $" (landing candidate {_navState.targetIndex + 1}/{candidates})." : "."));
+                    if (TryNextLandingCandidate(player, landingDistance))
+                        return;
+
+                    var exhausted = failedNode != 0 && candidates > 1;
+                    if (_replacedNav is { } previous && IsPathing)
+                    {
+                        // The replacement has no route; the route already moving stays in charge.
+                        _navState    = previous;
+                        _replacedNav = null;
+                        if (failedNode != 0 && (exhausted || _pathFailures.RecordFailure(failedNode, failedTarget)))
+                            _failedGatherSpawnCooldown.MarkFailed(Dalamud.ClientState.TerritoryType, failedNode, failedTarget, DateTime.UtcNow);
+                        GatherBuddy.Log.Debug($"[AutoGather] No route to {failedTarget}; keeping the current route to {previous.destination}.");
+                        return;
+                    }
+
                     StopNavigation();
-                    _advancedUnstuck.Force();
+                    if (exhausted)
+                    {
+                        _failedGatherSpawnCooldown.MarkFailed(Dalamud.ClientState.TerritoryType, failedNode, failedTarget, DateTime.UtcNow);
+                        GatherBuddy.Log.Warning($"[AutoGather] No route to any of {candidates} landing points; skipping gathering spawn for {FailedGatherSpawnCooldown.Duration.TotalSeconds:F0}s: territory={Dalamud.ClientState.TerritoryType}; node={failedNode}; position={failedTarget}; player={player}");
+                        AutoStatus = "No route to this spawn; trying another...";
+                        return;
+                    }
+
+                    if (failedNode != 0 && _pathFailures.RecordFailure(failedNode, failedTarget))
+                    {
+                        // Same spawn failed repeatedly: skip it for a while instead of looping searches and unstuck.
+                        _failedGatherSpawnCooldown.MarkFailed(Dalamud.ClientState.TerritoryType, failedNode, failedTarget, DateTime.UtcNow);
+                        GatherBuddy.Log.Warning($"[AutoGather] No route to gathering spawn after {RepeatedPathFailureTracker.Limit} attempts; skipping it for {FailedGatherSpawnCooldown.Duration.TotalSeconds:F0}s: territory={Dalamud.ClientState.TerritoryType}; node={failedNode}; position={failedTarget}; player={player}");
+                        AutoStatus = "No route to this spawn; trying another...";
+                        return;
+                    }
+
+                    // An empty search is "no route", not "stuck": on MappingTheRealm a node target retries or cools down instead.
+                    if (failedNode == 0 || !VNavmesh.IsMappingTheRealm)
+                        _advancedUnstuck.Force();
                 }
                 else if (_navState.stage == PathfindingStage.InitialCombinedPathfinding)
                 {
                     GatherBuddy.Log.Debug($"VNavmesh failed to find a combined path, falling back to direct path.");
                     _navState.stage++;
                     _navState.cts = new CancellationTokenSource();
-                    _navState.task = VNavmesh.Nav.PathfindCancelable(player, _navState.destination, _navState.flying, _navState.cts.Token);
+                    _navState.task = VNavmesh.Nav.PathfindCancelable(player, _navState.pathTarget, _navState.flying, _navState.cts.Token);
                 }
                 else if (_navState.stage != PathfindingStage.RetryCombinedPathfinding)
                 {
@@ -533,6 +761,8 @@ namespace GatherBuddy.AutoGather
             }
             else
             {
+                _pathFailures.Reset();
+                _replacedNav = null;
                 var pathtype = "unknown";
                 if (_navState.direct)
                 {
@@ -708,6 +938,85 @@ namespace GatherBuddy.AutoGather
                 // Final point on the segment.
                 return p1 + (p2 - p1) * t;
             }
+        }
+
+        /// <summary>
+        /// On MappingTheRealm, a node's coordinate is rarely on the mesh and flight landings off the mesh are rejected; route to the nearest
+        /// ground mesh point that still allows interaction. Legacy backends keep the exact coordinate.
+        /// </summary>
+        /// <summary>MappingTheRealm only: the preferred endpoint plus up to two other ground points beside the node.</summary>
+        private static Vector3[] GetLandingCandidates(Vector3 node, Vector3 preferred, uint? nodeId)
+        {
+            if (nodeId is null or 0 || !VNavmesh.IsMappingTheRealm)
+                return [preferred];
+
+            var projections = new List<Vector3?>(8);
+            const float radius = 2f;
+            for (var i = 0; i < 8; i++)
+            {
+                var angle = i * MathF.Tau / 8f;
+                var probe = new Vector3(node.X + MathF.Cos(angle) * radius, node.Y, node.Z + MathF.Sin(angle) * radius);
+                try
+                {
+                    projections.Add(VNavmesh.Query.Mesh.NearestPoint(probe, 1f, GatherNodeApproachRules.VerticalInteractionLimit - 0.5f));
+                }
+                catch (Exception ex)
+                {
+                    GatherBuddy.Log.Debug($"[AutoGather] Landing candidate projection failed at {probe}: {ex.GetBaseException().Message}");
+                }
+            }
+
+            return GatherNodeApproachRules.SelectLandingCandidates(node, preferred, projections, Player.Position);
+        }
+
+        /// <summary>Restart the search with the next landing point of the same node; false when none is left.</summary>
+        private bool TryNextLandingCandidate(Vector3 player, float landingDistance)
+        {
+            if (_navState.targets is not { } targets || _navState.targetIndex + 1 >= targets.Length)
+                return false;
+
+            _navState.targetIndex++;
+            _navState.pathTarget = targets[_navState.targetIndex];
+            _navState.cts        = new CancellationTokenSource();
+            if (_navState.direct)
+            {
+                _navState.task = VNavmesh.Nav.PathfindCancelable(player, _navState.pathTarget, _navState.flying, _navState.cts.Token);
+            }
+            else
+            {
+                _navState.stage   = PathfindingStage.InitialCombinedPathfinding;
+                _navState.lastTry = Environment.TickCount64;
+                _navState.task    = FindCombinedPath(player, _navState.pathTarget, landingDistance, Dalamud.Conditions[ConditionFlag.InFlight], _navState.cts.Token);
+            }
+
+            GatherBuddy.Log.Debug($"[AutoGather] Trying landing candidate {_navState.targetIndex + 1}/{targets.Length} {_navState.pathTarget} for node at {_navState.destination}.");
+            return true;
+        }
+
+        private static Vector3 GetLandableNodeTarget(Vector3 destination, uint? nodeId)
+        {
+            if (nodeId is null or 0 || !VNavmesh.IsMappingTheRealm)
+                return destination;
+
+            Vector3? mesh = null;
+            try
+            {
+                mesh = VNavmesh.Query.Mesh.NearestPoint(destination, GatherNodeApproachRules.HorizontalInteractionLimit - 0.5f,
+                    GatherNodeApproachRules.VerticalInteractionLimit - 0.5f);
+            }
+            catch (Exception ex)
+            {
+                GatherBuddy.Log.Debug($"[AutoGather] Node landing projection failed at {destination}: {ex.GetBaseException().Message}");
+            }
+
+            if (GatherNodeApproachRules.TryGetLandableEndpoint(destination, mesh, out var endpoint))
+            {
+                if (endpoint != destination)
+                    GatherBuddy.Log.Debug($"[AutoGather] Routing to ground mesh {endpoint} beside node {nodeId} at {destination} ({Vector3.Distance(endpoint, destination):F2}y).");
+                return endpoint;
+            }
+
+            return destination;
         }
 
         private static Vector3 GetCorrectedDestination(in Vector3 destination, in Vector3 player, uint? nodeId)

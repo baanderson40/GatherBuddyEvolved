@@ -220,7 +220,11 @@ public class VulcanGatherPanel
 
         if (!cfg.UseNavigation)
         {
-            list.Add(new Warning("vnavmesh navigation is off — character will not path automatically.", false));
+            list.Add(new Warning("Navigation is off — character will not path automatically.", false));
+        }
+        else if (!VNavmesh.Enabled)
+        {
+            list.Add(new Warning($"Navigation unavailable: {VNavmesh.UnavailableReason ?? "no navigation plugin loaded."}", true));
         }
 
         var hasFish = false;
@@ -312,7 +316,7 @@ public class VulcanGatherPanel
         }
 
         var useNav = cfg.UseNavigation;
-        if (ImGui.Checkbox("Use vnavmesh##vgNav", ref useNav) && useNav != cfg.UseNavigation)
+        if (ImGui.Checkbox("Use navigation##vgNav", ref useNav) && useNav != cfg.UseNavigation)
         {
             cfg.UseNavigation = useNav;
             GatherBuddy.Config.Save();
@@ -321,7 +325,7 @@ public class VulcanGatherPanel
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip("Let Auto-Gather move your character with vnavmesh.");
+            ImGui.SetTooltip($"Let Auto-Gather move your character ({VNavmesh.ActivePluginName}; change the plugin in Settings > Auto-Gather).");
         }
 
         var highlight = cfg.HighlightNextNode;

@@ -1177,6 +1177,13 @@ namespace GatherBuddy.AutoGather
                 return;
             }
 
+            if (!VNavmesh.Enabled)
+            {
+                // Explicit backend choices are strict; say why instead of silently using another provider.
+                AutoStatus = $"Navigation unavailable: {VNavmesh.UnavailableReason ?? "no navigation plugin loaded."}";
+                return;
+            }
+
             var territoryId = currentTerritory;
             var targetTerritoryId = next.Location.Territory.Id;
 

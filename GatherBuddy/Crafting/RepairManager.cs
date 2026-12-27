@@ -5,6 +5,8 @@ using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using GatherBuddy.Automation;
+using GatherBuddy.Plugin;
+using GatherBuddy.Plugin.Navigation;
 using GatherBuddy.Utilities;
 using Lumina.Excel.Sheets;
 using System;
@@ -117,7 +119,7 @@ public static unsafe class RepairManager
                     if (FindRepairDataIndex(enpc) >= 0)
                     {
                         var npcDistance = Vector3.Distance(obj.Position, Dalamud.Objects.LocalPlayer.Position);
-                        if (npcDistance > 7)
+                        if (npcDistance > 7 && !(VNavmesh.Path.CanApproachInteractable() && NativeInteractionRange.IsReady(obj, obj.GameObjectId)))
                         {
                             continue;
                         }

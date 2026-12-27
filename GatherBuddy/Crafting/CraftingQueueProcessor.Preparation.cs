@@ -108,8 +108,7 @@ public partial class CraftingQueueProcessor
             if (Lifestream.Enabled && Lifestream.IsBusy()) blockers |= CraftPreparationBlocker.LifestreamBusy;
             // Observe all active nav work, including unrelated movement; never stop it
             // or claim ownership merely because crafting preparation is blocked.
-            if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress()
-                    || VNavmesh.Nav.PathfindInProgress())) blockers |= CraftPreparationBlocker.NavigationBusy;
+            if (VNavmesh.IsNavigationBusy()) blockers |= CraftPreparationBlocker.NavigationBusy;
         }
         catch (Exception) { blockers |= CraftPreparationBlocker.TravelStatusUnavailable; }
         return blockers;

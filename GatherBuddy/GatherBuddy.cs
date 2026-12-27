@@ -352,6 +352,8 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         }
 
         Config.SaveIfDirty();
+        global::GatherBuddy.Plugin.Navigation.MappingTheRealmNative.Update();
+        global::GatherBuddy.Plugin.Navigation.NodeApproachProbe.Update();
         _craftingLogMaterialsPane?.RestoreAfterCrafting();
         Ipc?.UpdateVendorPurchases();
         CraftingGatherBridge.UpdateTrackedCraftingRun();
@@ -477,6 +479,8 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         Crafting.RetainerInventoryService.Stop();
         MobHunt.Dispose();
         RetainerBellNavigator.StopAll();
+        try { global::GatherBuddy.Plugin.Navigation.MappingTheRealmNative.Shutdown(); }
+        catch (Exception e) { Log?.Warning($"Failed to stop MappingTheRealm movement on unload: {e.Message}"); }
         AutoRetainerIntegration?.Dispose();
         MarketboardTravel?.Dispose();
         if (CraftingGatherBridge.IsGatherOnlySessionActive)

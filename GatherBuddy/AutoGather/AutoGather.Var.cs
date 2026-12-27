@@ -53,7 +53,21 @@ namespace GatherBuddy.AutoGather
             RetryCombinedPathfinding = 2,
             Done = 3
         }
-        private (Task<List<Vector3>>? task, CancellationTokenSource? cts, Vector3 destination, bool flying, bool mountingUp, bool direct, bool offset, PathfindingStage stage, long lastTry, int landWP) _navState;
+        private (Task<List<Vector3>>? task, CancellationTokenSource? cts, Vector3 destination, bool flying, bool mountingUp, bool direct, bool offset, PathfindingStage stage, long lastTry, int landWP, Vector3 pathTarget, uint nodeId, Vector3[]? targets, int targetIndex) _navState;
+        // MappingTheRealm: the route that was moving when a replacement search started; restored if the replacement finds no path.
+        private (Task<List<Vector3>>? task, CancellationTokenSource? cts, Vector3 destination, bool flying, bool mountingUp, bool direct, bool offset, PathfindingStage stage, long lastTry, int landWP, Vector3 pathTarget, uint nodeId, Vector3[]? targets, int targetIndex)? _replacedNav;
+        private readonly RepeatedPathFailureTracker _pathFailures = new();
+        // MappingTheRealm PathToInteractable final approach to a loaded mining/botany node (flight enabled).
+        private long     _nodeNativeOperation;
+        private ulong    _nodeNativeObjectId;
+        private DateTime _nodeNativeStarted;
+        private ulong    _nodeNativeArrivedObjectId;
+        private ulong    _nodeNativeAttemptObjectId;
+        private int      _nodeNativeAttempts;
+        private ulong    _nodeNativeFallbackObjectId;
+        private Vector3  _nodeNativeStart;      // Player position when the current attempt started.
+        private uint     _nodeNativeItemId;     // Item the pinned route gathers; a different item releases the pin.
+        private ulong    _nodeNativePinLogged;  // Last other node logged as ignored while pinned.
         public Vector3 CurrentDestination { get { return _navState.destination; } }
 
         public bool LureSuccess { get; private set; } = false;
@@ -129,6 +143,12 @@ namespace GatherBuddy.AutoGather
             }
 
             if (GatherBuddy.Config.AutoGatherConfig.ForceWalking || Dalamud.Objects.LocalPlayer == null)
+            {
+                return false;
+            }
+
+            // MappingTheRealm builds the flight volume separately from the ground mesh; walk until it is ready.
+            if (!VNavmesh.Nav.CanPathInFlight())
             {
                 return false;
             }

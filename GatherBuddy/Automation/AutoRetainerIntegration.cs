@@ -71,7 +71,7 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
                 || Dalamud.Conditions[ConditionFlag.Occupied39]) return false;
             try
             {
-                return !VNavmesh.Enabled || !(VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress());
+                return !VNavmesh.IsNavigationBusy();
             }
             catch (Exception) { return false; }
         }
@@ -210,7 +210,7 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCoordinationP
             || Dalamud.Conditions[ConditionFlag.Crafting] || Dalamud.Conditions[ConditionFlag.ExecutingCraftingAction]
             || Dalamud.Conditions[ConditionFlag.PreparingToCraft]) return false;
         if (Lifestream.Enabled && Lifestream.IsBusy()) { reason = "Travel in progress"; return false; }
-        if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress()))
+        if (VNavmesh.IsNavigationBusy())
         { reason = "Navigation in progress (no unrelated movement stopped)"; return false; }
         var home = CraftingGatherBridge.HomeTravelForAutoRetainer(Coordinator.Owner);
         if (home != null)

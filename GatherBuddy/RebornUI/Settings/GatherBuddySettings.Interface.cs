@@ -135,7 +135,7 @@ internal sealed partial class GatherBuddySettings
             new M3SettingsGroup("node_markers", "Node markers", FontAwesomeIcon.MapMarkerAlt,
                 "Shows a marker on the next node. Visual only, it never moves your character.",
                 Toggle("Highlight next node",
-                    "Marks the next node while Auto-Gather is running. Works without NavReborn or vnavmesh.",
+                    "Marks the next node while Auto-Gather is running. Works without a navigation plugin.",
                     () => AutoCfg.HighlightNextNode, v => AutoCfg.HighlightNextNode = v, "marker overlay"),
                 Toggle("Line from character", "Draws a line from your character to the node.",
                     () => AutoCfg.HighlightDrawLine, v => AutoCfg.HighlightDrawLine = v, "marker overlay",

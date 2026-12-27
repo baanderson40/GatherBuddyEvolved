@@ -346,7 +346,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             || Dalamud.Conditions[ConditionFlag.InCombat] || Dalamud.Conditions[ConditionFlag.Crafting]
             || Dalamud.Conditions[ConditionFlag.Gathering] || GatherBuddy.CollectableManager.IsRunning
             || Dalamud.Objects.LocalPlayer == null || !GenericHelpers.IsScreenReady()) return false;
-        if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress())
+        if (VNavmesh.IsNavigationBusy()
             || Lifestream.Enabled && Lifestream.IsBusy()) return false;
         reason = "Vendor cleanup complete";
         return true;

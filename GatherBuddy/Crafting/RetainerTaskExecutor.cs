@@ -1196,7 +1196,7 @@ internal unsafe class RetainerTaskExecutor
                 continue;
             }
 
-            if (!RetainerBellGeometry.InRange(player.Position, obj.Position, obj.HitboxRadius))
+            if (!RetainerBellNavigator.InRange(player, obj))
                 continue;
 
             if (!obj.IsTargetable)

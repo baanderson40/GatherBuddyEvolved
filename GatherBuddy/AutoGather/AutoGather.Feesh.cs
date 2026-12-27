@@ -66,7 +66,7 @@ public partial class AutoGather
         }
         if (_navState.task != null || CurrentDestination != default)
             StopNavigation();
-        if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.Nav.PathfindInProgress() || VNavmesh.SimpleMove.PathfindInProgress()))
+        if (VNavmesh.IsNavigationBusy())
         {
             AutoStatus = "Waiting for navigation before WahTools fishing...";
             return;
@@ -185,8 +185,7 @@ public partial class AutoGather
 
         var ready = stable
             && CraftingQueueProcessor.GetPlayerInventoryAvailability() == PlayerInventoryAvailability.Ready
-            && (!VNavmesh.Enabled || !VNavmesh.Path.IsRunning() && !VNavmesh.Nav.PathfindInProgress()
-                && !VNavmesh.SimpleMove.PathfindInProgress());
+            && !VNavmesh.IsNavigationBusy();
         if (trip.CanSettle(ready, rodOut) && !_feeshReleaseAttempted)
         {
             _feeshReleaseAttempted = true;

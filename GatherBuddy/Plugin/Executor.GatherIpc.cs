@@ -38,7 +38,7 @@ public partial class Executor
             return false;
         }
         if (Lifestream.Enabled && Lifestream.IsBusy()
-            || VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress()))
+            || VNavmesh.IsNavigationBusy())
         {
             reason = "Travel or navigation is already active.";
             return false;

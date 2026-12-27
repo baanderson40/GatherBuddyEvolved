@@ -13,6 +13,7 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 using GatherBuddy.AutoGather.Helpers;
 using GatherBuddy.Automation;
 using GatherBuddy.Plugin;
+using GatherBuddy.Plugin.Navigation;
 using GatherBuddy.SeFunctions;
 using GatherBuddy.Utility;
 using Lumina.Excel;
@@ -561,6 +562,23 @@ public class VendorNavigator
     private const double VendorApproachDiagnosticsCooldown = 5.0;
     private const double VendorGroundApproachStabilizationSeconds = 2.0;
     private const double VendorGroundProgressTimeout = 2.0;
+    private DateTime _lastMeshWaitLog = DateTime.MinValue;
+    private DateTime _lastForeignRouteLog = DateTime.MinValue;
+
+    // MappingTheRealm final approach (PathToInteractable): MTR chooses reachable ground in the game's interaction range.
+    private const double NativeApproachTimeoutSeconds = 60;
+    private const int    NativeApproachMaxAttempts    = 2;
+    private long     _nativeOperation;
+    private ulong    _nativeNpcObjectId;
+    private bool     _nativeArrivalPending;
+    private int      _nativeAttempts;
+    private DateTime _nativeStartedTime = DateTime.MinValue;
+
+    // MappingTheRealm walk to the aethernet crystal/shard before a Lifestream transfer.
+    private long  _sourceNativeOperation;
+    private ulong _sourceNativeObjectId;
+    private int   _sourceNativeAttempts;
+    private bool  _sourceNativeArrived;
     private const double VendorGroundProgressRetryCooldown = 1.0;
     private const double VendorGroundInteractionRangeStallTimeout = 0.75;
     private const double VendorGroundInteractionRangeFallbackTimeout = 1.0;
@@ -740,7 +758,8 @@ public class VendorNavigator
 
             var destination = GetDesiredNavigationDestination(liveNpc, out _, out var destinationMode, out _);
             if (destinationMode != NavigationDestinationMode.SafeStagingPoint
-             && HasReachedNavigationDestination(playerPos, liveNpc, destination, destinationMode))
+             && HasReachedNavigationDestination(playerPos, liveNpc, destination, destinationMode)
+             || IsNativeInteractionReady(liveNpc))
             {
                 GatherBuddy.Log.Information($"[VendorNavigator] Already adjacent to {GetDisplayName(liveNpc)} ({GetTargetDistance(playerPos, liveNpc):F1}m)");
                 _state = State.ReadyToPurchase;
@@ -840,6 +859,7 @@ public class VendorNavigator
         _lastGroundRetryPosition             = Vector3.Zero;
         _lastGroundRetryTime                 = DateTime.MinValue;
         _groundRetryCount                    = 0;
+        _nativeAttempts                      = 0;
         _forceInteractionRangeApproachUntil  = DateTime.MinValue;
         _teleportWaitStartTime               = DateTime.MinValue;
         _lastTeleportWaitDiagnosticsLogTime  = DateTime.MinValue;
@@ -1101,6 +1121,11 @@ public class VendorNavigator
 
         if (!VNavmesh.Nav.IsReady())
         {
+            if ((DateTime.UtcNow - _lastMeshWaitLog).TotalSeconds >= 10)
+            {
+                _lastMeshWaitLog = DateTime.UtcNow;
+                GatherBuddy.Log.Debug($"[VendorNavigator] {VNavmesh.Nav.ReadinessText()}");
+            }
             return;
         }
 
@@ -1113,7 +1138,8 @@ public class VendorNavigator
         var destination = GetDesiredNavigationDestination(liveNpc, out var usingLiveNpc, out var destinationMode, out var navigationReason);
 
         if (destinationMode != NavigationDestinationMode.SafeStagingPoint
-         && HasReachedNavigationDestination(pos, liveNpc, destination, destinationMode))
+         && HasReachedNavigationDestination(pos, liveNpc, destination, destinationMode)
+         || IsNativeInteractionReady(liveNpc))
         {
             GatherBuddy.Log.Information($"[VendorNavigator] Already near {GetDisplayName(liveNpc)} after zone load ({GetTargetDistance(pos, liveNpc):F1}m)");
             _state = State.ReadyToPurchase;
@@ -1367,6 +1393,17 @@ public class VendorNavigator
             return;
         }
 
+        if (VNavmesh.IsForeignRouteActive())
+        {
+            // A user /mtr route or another plugin's route owns movement; never take it over. Retried on the next update.
+            if ((DateTime.UtcNow - _lastForeignRouteLog).TotalSeconds >= 10)
+            {
+                _lastForeignRouteLog = DateTime.UtcNow;
+                GatherBuddy.Log.Information("[VendorNavigator] Waiting for another MappingTheRealm route to finish before moving to the vendor.");
+            }
+            return;
+        }
+
         StopPathing();
 
         _state = State.Navigating;
@@ -1392,7 +1429,8 @@ public class VendorNavigator
             && CanMountForDestination(destination);
         var shouldFly = !forceGroundApproach
             && !useGroundLiveNpcApproach
-            && ShouldFly(destination);
+            && ShouldFly(destination)
+            && (VNavmesh.Nav.CanPathInFlight() || Dalamud.Conditions[ConditionFlag.InFlight] || Dalamud.Conditions[ConditionFlag.Diving]);
         _pathUsesFlight = shouldFly && (canMount || Dalamud.Conditions[ConditionFlag.Mounted]);
         _pathUsesFlight |= Dalamud.Conditions[ConditionFlag.Diving];
         _mountingUp = _pathUsesFlight && !Dalamud.Conditions[ConditionFlag.Mounted] && !Dalamud.Conditions[ConditionFlag.Diving];
@@ -1482,6 +1520,12 @@ public class VendorNavigator
             return;
         }
 
+        if (_nativeOperation != 0 || ShouldUseNativeApproach(liveNpc, usingLiveNpc, destinationMode) || ShouldUseNativeIndexedApproach(liveNpc))
+        {
+            UpdateNativeApproach(playerPos, liveNpc);
+            return;
+        }
+
         if (HasReachedNavigationDestination(playerPos, liveNpc, destination, destinationMode))
         {
             if (destinationMode == NavigationDestinationMode.SafeStagingPoint)
@@ -1554,6 +1598,221 @@ public class VendorNavigator
         {
             StartVNavmesh(destination, usingLiveNpc, destinationMode);
         }
+    }
+
+    /// <summary>On MappingTheRealm: the game itself allows interaction with this live vendor from a grounded player.</summary>
+    private static bool IsNativeInteractionReady(IGameObject? liveNpc)
+        => liveNpc != null
+        && VNavmesh.Path.CanApproachInteractable()
+        && NativeInteractionRange.IsReady(liveNpc, liveNpc.GameObjectId);
+
+    /// <summary>
+    /// The final, grounded leg to a loaded vendor uses MTR's interaction approach. Travel, staging and airborne legs keep the legacy flow;
+    /// the exact NPC point is often behind a counter and has no route.
+    /// </summary>
+    private bool ShouldUseNativeApproach(IGameObject? liveNpc, bool usingLiveNpc, NavigationDestinationMode destinationMode)
+        => liveNpc != null
+        && usingLiveNpc
+        && destinationMode != NavigationDestinationMode.SafeStagingPoint
+        && _nativeAttempts < NativeApproachMaxAttempts
+        && _landingApproach.Phase == VendorLandingPhase.None
+        && !_pathUsesFlight
+        && !_mountingUp
+        && !_waitingForMount
+        && !Dalamud.Conditions[ConditionFlag.InFlight]
+        && !Dalamud.Conditions[ConditionFlag.Diving]
+        && VNavmesh.Path.CanApproachInteractable();
+
+    /// <summary>
+    /// Vendor not loaded yet, in its own zone, on a walking route: let MTR resolve the NPC's placement from its index. GBE's cached
+    /// position can be on the wrong floor (Soemrwyb: Y 0 instead of 42.5), so it is not sent as a goal.
+    /// </summary>
+    private bool ShouldUseNativeIndexedApproach(IGameObject? liveNpc)
+        => liveNpc == null
+        && _target is { NpcId: not 0 } target
+        && Dalamud.ClientState.TerritoryType == target.TerritoryId
+        && _nativeAttempts < NativeApproachMaxAttempts
+        && _landingApproach.Phase == VendorLandingPhase.None
+        && !IsFlightVendorApproachActive(target.Position)
+        && !Dalamud.Conditions[ConditionFlag.Mounted]
+        && VNavmesh.Path.CanApproachInteractableById();
+
+    private void UpdateNativeApproach(Vector3 playerPos, IGameObject? liveNpc)
+    {
+        if (_nativeOperation == 0)
+        {
+            if (liveNpc == null)
+            {
+                StartNativeIndexedApproach(playerPos);
+                return;
+            }
+            if (IsNativeInteractionReady(liveNpc))
+            {
+                StopPathing();
+                GatherBuddy.Log.Information($"[VendorNavigator] Arrived at {GetDisplayName(liveNpc)} ({GetTargetDistance(playerPos, liveNpc):F1}m, game interaction range)");
+                _state = State.ReadyToPurchase;
+                return;
+            }
+
+            if (VNavmesh.IsForeignRouteActive())
+            {
+                if ((DateTime.UtcNow - _lastForeignRouteLog).TotalSeconds >= 10)
+                {
+                    _lastForeignRouteLog = DateTime.UtcNow;
+                    GatherBuddy.Log.Information("[VendorNavigator] Waiting for another MappingTheRealm route to finish before moving to the vendor.");
+                }
+
+                return;
+            }
+
+            StopPathing(); // Clears any legacy query or path before the native route owns movement.
+            ++_nativeAttempts;
+            _nativeNpcObjectId    = liveNpc.GameObjectId;
+            _nativeArrivalPending = false;
+            _nativeStartedTime    = DateTime.UtcNow;
+            _hasNavigationDestination = true;
+            _navigationDestination    = liveNpc.Position;
+            _usingLiveNpcDestination  = true;
+            _nativeOperation = VNavmesh.Path.ApproachInteractable(liveNpc.Position, liveNpc.BaseId);
+            GatherBuddy.Log.Debug($"[VendorNavigator] Native interaction approach #{_nativeOperation} to {GetDisplayName(liveNpc)} "
+              + $"(base {liveNpc.BaseId}, attempt {_nativeAttempts}/{NativeApproachMaxAttempts}, {GetTargetDistance(playerPos, liveNpc):F1}m)");
+            return;
+        }
+
+        if (_nativeNpcObjectId == 0 && liveNpc != null)
+        {
+            // Indexed approach: pin the instance as soon as it loads; only this one can satisfy the arrival check.
+            _nativeNpcObjectId = liveNpc.GameObjectId;
+            GatherBuddy.Log.Debug($"[VendorNavigator] Native approach #{_nativeOperation}: {GetDisplayName(liveNpc)} loaded at {liveNpc.Position} ({GetTargetDistance(playerPos, liveNpc):F1}m)");
+        }
+
+        if (_nativeNpcObjectId == 0)
+        {
+            // Still unloaded: wait for MTR, which navigates from its own index.
+            switch (VNavmesh.Path.OutcomeOf(_nativeOperation))
+            {
+                case NativeMoveOutcome.Running:
+                    if ((DateTime.UtcNow - _nativeStartedTime).TotalSeconds > NativeApproachTimeoutSeconds)
+                    {
+                        GatherBuddy.Log.Warning($"[VendorNavigator] Native approach to {_target?.NpcName ?? "vendor"} timed out before the NPC loaded");
+                        EndNativeAttempt();
+                    }
+                    return;
+                case NativeMoveOutcome.Completed:
+                    GatherBuddy.Log.Debug($"[VendorNavigator] Native approach #{_nativeOperation} completed but {_target?.NpcName ?? "the vendor"} is not loaded or targetable");
+                    EndNativeAttempt();
+                    return;
+                default:
+                    GatherBuddy.Log.Debug($"[VendorNavigator] Native approach #{_nativeOperation} to {_target?.NpcName ?? "vendor"} ended: {VNavmesh.Path.LastFailure() ?? "stopped"}");
+                    EndNativeAttempt();
+                    return;
+            }
+        }
+
+        if (liveNpc == null || liveNpc.GameObjectId != _nativeNpcObjectId)
+        {
+            // The intended instance despawned or was replaced; never accept a different vendor object for this approach.
+            GatherBuddy.Log.Debug($"[VendorNavigator] Native approach #{_nativeOperation}: vendor instance {_nativeNpcObjectId:X} lost or replaced");
+            AbortNativeApproach();
+            return;
+        }
+
+        if (_nativeArrivalPending)
+        {
+            if (!VNavmesh.Path.IsOperationSettled(_nativeOperation))
+            {
+                if ((DateTime.UtcNow - _nativeStartedTime).TotalSeconds > NativeApproachTimeoutSeconds)
+                    FailNativeApproach("MappingTheRealm did not release the finished approach");
+                return;
+            }
+
+            _nativeOperation      = 0;
+            _nativeArrivalPending = false;
+            GatherBuddy.Log.Information($"[VendorNavigator] Arrived at {GetDisplayName(liveNpc)} ({GetTargetDistance(playerPos, liveNpc):F1}m, game interaction range)");
+            _state = State.ReadyToPurchase;
+            return;
+        }
+
+        switch (VNavmesh.Path.OutcomeOf(_nativeOperation))
+        {
+            case NativeMoveOutcome.Running:
+                if ((DateTime.UtcNow - _nativeStartedTime).TotalSeconds > NativeApproachTimeoutSeconds)
+                {
+                    GatherBuddy.Log.Warning($"[VendorNavigator] Native approach to {GetDisplayName(liveNpc)} timed out at {GetTargetDistance(playerPos, liveNpc):F1}m");
+                    EndNativeAttempt();
+                }
+                return;
+            case NativeMoveOutcome.Completed:
+                var nativeResult = NativeInteractionRange.NativeResult(liveNpc.GameObjectId);
+                var ready        = NativeInteractionRange.IsReady(liveNpc, _nativeNpcObjectId);
+                GatherBuddy.Log.Debug($"[VendorNavigator] Native approach #{_nativeOperation} completed: "
+                  + $"horizontal={GetHorizontalDistance(playerPos, liveNpc.Position):F2}m, vertical={GetVerticalDistance(playerPos, liveNpc.Position):F2}m, "
+                  + $"native range={nativeResult}, grounded={NativeInteractionRange.IsGrounded()}, ready={ready}");
+                if (ready)
+                {
+                    _nativeArrivalPending = true; // Hand off only after MTR released the route.
+                    return;
+                }
+
+                EndNativeAttempt();
+                return;
+            default:
+                GatherBuddy.Log.Debug($"[VendorNavigator] Native approach #{_nativeOperation} to {GetDisplayName(liveNpc)} ended: {VNavmesh.Path.LastFailure() ?? "stopped"}");
+                EndNativeAttempt();
+                return;
+        }
+    }
+
+    private void StartNativeIndexedApproach(Vector3 playerPos)
+    {
+        if (VNavmesh.IsForeignRouteActive())
+        {
+            if ((DateTime.UtcNow - _lastForeignRouteLog).TotalSeconds >= 10)
+            {
+                _lastForeignRouteLog = DateTime.UtcNow;
+                GatherBuddy.Log.Information("[VendorNavigator] Waiting for another MappingTheRealm route to finish before moving to the vendor.");
+            }
+
+            return;
+        }
+
+        StopPathing();
+        ++_nativeAttempts;
+        _nativeNpcObjectId    = 0;
+        _nativeArrivalPending = false;
+        _nativeStartedTime    = DateTime.UtcNow;
+        _hasNavigationDestination = true;
+        _navigationDestination    = _target!.Position;
+        _usingLiveNpcDestination  = true;
+        _nativeOperation = VNavmesh.Path.ApproachInteractableById(_target.NpcId);
+        GatherBuddy.Log.Debug($"[VendorNavigator] Native interaction approach #{_nativeOperation} to {_target.NpcName} at MappingTheRealm's indexed placement "
+          + $"(base {_target.NpcId}, not loaded yet, attempt {_nativeAttempts}/{NativeApproachMaxAttempts}, cached {_target.Position} {Vector3.Distance(playerPos, _target.Position):F1}m)");
+    }
+
+    /// <summary>One native attempt failed; retry once, then report the vendor unreachable rather than buying elsewhere.</summary>
+    private void EndNativeAttempt()
+    {
+        AbortNativeApproach();
+        if (_nativeAttempts >= NativeApproachMaxAttempts)
+            FailNativeApproach(VNavmesh.Path.LastFailure() ?? "no interaction-range route");
+    }
+
+    private void FailNativeApproach(string reason)
+    {
+        GatherBuddy.Log.Warning($"[VendorNavigator] MappingTheRealm could not reach {_target?.NpcName ?? "the vendor"} in interaction range: {reason}");
+        StopPathing();
+        _state = State.Failed;
+    }
+
+    /// <summary>Stops only GBE's own native approach; a finished one is left to settle on its own.</summary>
+    private void AbortNativeApproach()
+    {
+        if (_nativeOperation == 0)
+            return;
+        VNavmesh.Path.StopOperation(_nativeOperation);
+        _nativeOperation      = 0;
+        _nativeArrivalPending = false;
+        _nativeNpcObjectId    = 0;
     }
 
     private IGameObject? FindLiveNpcObject()
@@ -1871,7 +2130,7 @@ public class VendorNavigator
         ClearPathTask();
         if (path.Count == 0)
         {
-            GatherBuddy.Log.Error($"[VendorNavigator] VNavmesh failed to find a path to {_navigationDestination}");
+            GatherBuddy.Log.Error($"[VendorNavigator] {VNavmesh.ActivePluginName} failed to find a path to {_navigationDestination}");
             StopPathing();
             _state = State.Failed;
             return;
@@ -2042,6 +2301,7 @@ public class VendorNavigator
     private void StopPathing()
     {
         CancelSourcePath();
+        AbortNativeApproach();
         if (VNavmesh.Enabled && VNavmesh.Path.IsRunning())
         {
             VNavmesh.Path.Stop();
@@ -2355,6 +2615,8 @@ public class VendorNavigator
     private void ResetSourceApproach()
     {
         CancelSourcePath();
+        _sourceNativeAttempts = 0;
+        _sourceNativeObjectId = 0;
         _sourceApproach.Reset();
         _sourceCandidateObjectId = 0;
         _sourceApproachCandidates.Clear();
@@ -2422,6 +2684,9 @@ public class VendorNavigator
             FailAethernetSource("Invalid source geometry or timed out approaching/recognizing aethernet source (60s approach / 10s after arrival)");
             return false;
         }
+        if (!housing && !firmament && source != null
+         && (_sourceNativeOperation != 0 || _sourceNativeArrived || VNavmesh.Path.CanApproachInteractable()))
+            return UpdateNativeSourceApproach(source, action, recognized, range);
         if (action == AethernetSourceAction.Stop)
         {
             StopPathing();
@@ -2507,7 +2772,7 @@ public class VendorNavigator
         if (!VNavmesh.Enabled || !VNavmesh.Nav.IsReady())
         {
             if (_navigationDiagnostics.TryLog((sourceId, "AethernetNavmeshNotReady"), "waiting", out var suppressed))
-                GatherBuddy.Log.Debug($"[VendorNavigator] Waiting for vnavmesh before projecting aethernet approach; source={sourceId}; ready={VNavmesh.Enabled && VNavmesh.Nav.IsReady()}{DiagnosticThrottle.Suffix(suppressed)}");
+                GatherBuddy.Log.Debug($"[VendorNavigator] Waiting for {VNavmesh.ActivePluginName} before projecting aethernet approach; source={sourceId}; ready={VNavmesh.Enabled && VNavmesh.Nav.IsReady()}{DiagnosticThrottle.Suffix(suppressed)}");
             return false;
         }
         _navigationDiagnostics.Forget((sourceId, "AethernetNavmeshNotReady"));
@@ -2783,8 +3048,109 @@ public class VendorNavigator
         FailAethernetSource(reason);
     }
 
+    /// <summary>
+    /// MappingTheRealm walks into the game's interaction range of the aethernet source and finishes on its own; GBE does not stop it at
+    /// the 11-yalm Lifestream threshold. Handoff to Lifestream needs the same source, a settled route, the native range check and
+    /// Lifestream recognition.
+    /// </summary>
+    private bool UpdateNativeSourceApproach(IGameObject source, AethernetSourceAction action, bool recognized, AethernetSourceRange range)
+    {
+        if (_sourceNativeOperation != 0)
+        {
+            if (source.GameObjectId != _sourceNativeObjectId)
+            {
+                GatherBuddy.Log.Debug($"[VendorNavigator] Aethernet native approach #{_sourceNativeOperation}: source {_sourceNativeObjectId} replaced by {source.GameObjectId}");
+                AbortSourceNativeApproach();
+                return false;
+            }
+
+            var outcome = VNavmesh.Path.OutcomeOf(_sourceNativeOperation);
+            if (outcome == NativeMoveOutcome.Running)
+                return false;
+            if (outcome == NativeMoveOutcome.Completed && !VNavmesh.Path.IsOperationSettled(_sourceNativeOperation))
+                return false;
+
+            var nativeResult = NativeInteractionRange.NativeResult(source.GameObjectId);
+            GatherBuddy.Log.Debug($"[VendorNavigator] Aethernet native approach #{_sourceNativeOperation} {outcome}: source={source.GameObjectId}; "
+              + $"horizontal={range.Horizontal:F2}m; vertical={range.Vertical:F2}m; native range={nativeResult}; grounded={NativeInteractionRange.IsGrounded()}; recognized={recognized}"
+              + (outcome == NativeMoveOutcome.Completed ? string.Empty : $"; failure={VNavmesh.Path.LastFailure() ?? "stopped"}"));
+            _sourceNativeOperation = 0;
+            _sourceNativeArrived   = outcome == NativeMoveOutcome.Completed && NativeInteractionRange.IsReady(source, _sourceNativeObjectId);
+            if (!_sourceNativeArrived && _sourceNativeAttempts >= NativeApproachMaxAttempts)
+            {
+                FailAethernetSource($"MappingTheRealm could not reach the aethernet source in interaction range after {_sourceNativeAttempts} attempts");
+                return false;
+            }
+        }
+
+        if (_sourceNativeArrived)
+        {
+            if (source.GameObjectId != _sourceNativeObjectId || !NativeInteractionRange.IsReady(source, _sourceNativeObjectId))
+            {
+                _sourceNativeArrived = false; // Moved away or replaced: approach again (bounded by attempts).
+                return false;
+            }
+
+            if (recognized)
+            {
+                CancelSourcePath();
+                _lastSourceActionTime = DateTime.UtcNow;
+                return true;
+            }
+
+            // In range, waiting for Lifestream to recognize the source; the 10 s recognition timeout still applies.
+            if (action == AethernetSourceAction.Stop)
+                _sourceApproach.MarkStopped();
+            return false;
+        }
+
+        if (action == AethernetSourceAction.Ready && NativeInteractionRange.IsReady(source, source.GameObjectId))
+        {
+            // Already at the source before any movement.
+            CancelSourcePath();
+            _lastSourceActionTime = DateTime.UtcNow;
+            return true;
+        }
+
+        if (!CanIssueTeleportRequest() || VNavmesh.SimpleMove.PathfindInProgress())
+            return false;
+        if (VNavmesh.IsForeignRouteActive())
+        {
+            if ((DateTime.UtcNow - _lastForeignRouteLog).TotalSeconds >= 10)
+            {
+                _lastForeignRouteLog = DateTime.UtcNow;
+                GatherBuddy.Log.Information("[VendorNavigator] Waiting for another MappingTheRealm route to finish before walking to the aethernet.");
+            }
+
+            return false;
+        }
+
+        if (_sourceNativeAttempts >= NativeApproachMaxAttempts)
+        {
+            FailAethernetSource($"MappingTheRealm could not reach the aethernet source in interaction range after {_sourceNativeAttempts} attempts");
+            return false;
+        }
+
+        StopPathing(); // No legacy query or waypoint route may survive into the native approach.
+        ++_sourceNativeAttempts;
+        _sourceNativeObjectId  = source.GameObjectId;
+        _sourceNativeOperation = VNavmesh.Path.ApproachInteractable(source.Position, source.BaseId);
+        GatherBuddy.Log.Debug($"[VendorNavigator] Aethernet native approach #{_sourceNativeOperation} to '{source.Name.TextValue}' "
+          + $"(base {source.BaseId}, source={source.GameObjectId}, attempt {_sourceNativeAttempts}/{NativeApproachMaxAttempts}, {range.Horizontal:F1}m)");
+        return false;
+    }
+
+    private void AbortSourceNativeApproach()
+    {
+        if (_sourceNativeOperation != 0)
+            VNavmesh.Path.StopOperation(_sourceNativeOperation);
+        _sourceNativeOperation = 0;
+        _sourceNativeArrived   = false;
+    }
+
     private void CancelSourcePath()
     {
+        AbortSourceNativeApproach();
         _sourcePathCancellation?.Cancel();
         _sourcePathCancellation?.Dispose();
         _sourcePathCancellation = null;

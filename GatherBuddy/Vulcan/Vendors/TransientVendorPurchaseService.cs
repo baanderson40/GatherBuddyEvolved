@@ -114,12 +114,12 @@ public sealed class TransientVendorPurchaseService : ITransientVendorPort, IDisp
         }
         if (!VNavmesh.Enabled)
         {
-            reason = "Vendor automation dependencies unavailable (vnavmesh required).";
+            reason = $"Vendor automation needs navigation: {VNavmesh.UnavailableReason ?? "no navigation plugin available."}";
             return false;
         }
         try
         {
-            if (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress()
+            if (VNavmesh.IsNavigationBusy()
                 || Lifestream.Enabled && Lifestream.IsBusy())
             {
                 reason = "Other movement/travel is active.";

@@ -1,0 +1,179 @@
+using System.Reflection.Emit;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
+using GatherBuddy.Config;
+using GatherBuddy.Crafting;
+using GatherBuddy.Plugin.Navigation;
+using Newtonsoft.Json;
+using Xunit;
+
+namespace GatherBuddy.Compatibility.Tests;
+
+public sealed class NavigationBackendCompatibilityTests
+{
+    [Fact]
+    public void LegacyConfigWithoutBackendKeepsAuto()
+    {
+        var config = JsonConvert.DeserializeObject<Configuration>("""{ "Version": 19, "AutoGatherConfig": { "UseNavigation": true } }""")!;
+        Assert.Equal(NavigationBackendPreference.Auto, config.NavigationBackend);
+        Assert.True(config.AutoGatherConfig.UseNavigation);
+    }
+
+    [Fact]
+    public void ExplicitBackendRoundTrips()
+    {
+        var config = JsonConvert.DeserializeObject<Configuration>("""{ "NavigationBackend": 3 }""")!;
+        Assert.Equal(NavigationBackendPreference.MappingTheRealm, config.NavigationBackend);
+        var again = JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(config))!;
+        Assert.Equal(NavigationBackendPreference.MappingTheRealm, again.NavigationBackend);
+    }
+
+    [Fact]
+    public void UnknownSavedBackendResolvesToAuto()
+    {
+        var config = JsonConvert.DeserializeObject<Configuration>("""{ "NavigationBackend": 99 }""")!;
+        Assert.Equal(NavigationBackendPreference.Auto, NavigationBackendSelector.Normalize(config.NavigationBackend));
+    }
+
+    private static (PEReader Pe, MetadataReader Metadata, FileStream File) Open()
+    {
+        var file = File.OpenRead(typeof(CraftingQueueProgress).Assembly.Location);
+        var pe = new PEReader(file);
+        return (pe, pe.GetMetadataReader(), file);
+    }
+
+    private static TypeDefinitionHandle Type(MetadataReader metadata, string name)
+        => Assert.Single(metadata.TypeDefinitions, h => metadata.GetString(metadata.GetTypeDefinition(h).Name) == name);
+
+    private static string[] Calls(string typeName, string methodName)
+    {
+        var (pe, metadata, file) = Open();
+        using (file)
+        using (pe)
+        {
+            var method = Assert.Single(metadata.GetTypeDefinition(Type(metadata, typeName)).GetMethods(),
+                h => metadata.GetString(metadata.GetMethodDefinition(h).Name) == methodName);
+            return TeleportNativeBoundaryTests.Calls(pe, metadata, method).ToArray();
+        }
+    }
+
+    [Fact]
+    public void RetainerBellSettlementUsesOperationIdentity()
+    {
+        Assert.Contains("StopOperation", Calls("RetainerBellNavigator", "Settle"));
+        Assert.Contains("IsOperationSettled", Calls("RetainerBellNavigator", "Settle"));
+        Assert.Contains("CurrentOperationId", Calls("RetainerBellNavigator", "Update"));
+    }
+
+    [Fact]
+    public void RepairNavigationNeverRestartsDuringSearchOrForeignRoute()
+    {
+        Assert.Contains("IsForeignRouteActive", Calls("RepairNPCNavigator", "UpdateNavigating"));
+        Assert.Contains("IsForeignRouteActive", Calls("RepairNPCNavigator", "StartVNavmeshNavigation"));
+    }
+
+    [Fact]
+    public void NativeApproachesHandOffOnlyAfterSettlement()
+    {
+        var vendor = Calls("VendorNavigator", "UpdateNativeApproach");
+        Assert.Contains("ApproachInteractable", vendor);
+        Assert.Contains("OutcomeOf", vendor);
+        Assert.Contains("IsOperationSettled", vendor);
+        Assert.Contains("IsForeignRouteActive", vendor);
+        Assert.Contains("IsOperationSettled", Calls("RepairNPCNavigator", "UpdateNativeApproach"));
+        Assert.Contains("ApproachInteractable", Calls("RepairNPCNavigator", "StartMovement"));
+        Assert.Contains("ApproachInteractable", Calls("RetainerBellNavigator", "StartNavigation"));
+        Assert.Contains("OutcomeOf", Calls("RetainerBellNavigator", "Update"));
+    }
+
+    [Fact]
+    public void NodeNativeApproachIsGatedAndSettlesBeforeInteraction()
+    {
+        Assert.Contains("TryNativeNodeApproach", Calls("AutoGather", "MoveToCloseNode"));
+        var native = Calls("AutoGather", "TryNativeNodeApproach");
+
+        Assert.Contains("ApproachInteractable", native);
+        Assert.Contains("OutcomeOf", native);
+        Assert.Contains("IsOperationSettled", native);
+        Assert.Contains("IsReady", native);
+        Assert.Contains("ShouldSkipNativeRetry", native);
+        Assert.Contains("FindPinnedNativeNode", native);
+        Assert.DoesNotContain("Stop", native); // Only StopOperation of its own operation.
+        Assert.Contains("ApproachInteractable", Calls("NodeApproachProbe", "Start"));
+    }
+
+    [Fact]
+    public void AethernetSourceApproachLetsTheNativeRouteFinish()
+    {
+        Assert.Contains("UpdateNativeSourceApproach", Calls("VendorNavigator", "PrepareAethernetSource"));
+        var source = Calls("VendorNavigator", "UpdateNativeSourceApproach");
+        Assert.Contains("ApproachInteractable", source);
+        Assert.Contains("IsOperationSettled", source);
+        Assert.Contains("IsReady", source);
+        Assert.DoesNotContain("Stop", source); // Only StopOperation of its own operation, via AbortSourceNativeApproach.
+        Assert.Contains("ApproachInteractableById", Calls("VendorNavigator", "StartNativeIndexedApproach"));
+    }
+
+    [Fact]
+    public void MovementOptionsMirrorMatchesMappingTheRealmContract()
+    {
+        // Dalamud converts the IPC payload by member name; these are MTR's IPC/MovementOptions.cs properties.
+        string[] expected =
+        [
+            "ReplaceOwnRoute", "QueueIfBusy", "EnterHouse", "StayInZone", "Profile", "PreferCheapest", "PreferFastest",
+            "MinimumPaidTravelSavingsSeconds", "UseMount", "UseMountRoulette", "MountId", "LandAndDismount", "UseFlight", "UseSprint",
+            "MinMountDistance", "MinRunDistance", "UseAetherytes", "UseAethernet", "UseWarps", "UseChocoboPorter", "UseConnectionCheck",
+            "MinimumGilReserve", "ExcludedAetheryteIds",
+        ];
+        var actual = typeof(MtrMovementOptions).GetProperties().Select(p => p.Name).ToArray();
+        Assert.Equal(expected.Order(), actual.Order());
+    }
+
+    [Fact]
+    public void NativeClientNeverBindsLegacyVnavmeshChannels()
+    {
+        var (pe, metadata, file) = Open();
+        using (file)
+        using (pe)
+        {
+            var strings = new List<string>();
+            foreach (var handle in metadata.GetTypeDefinition(Type(metadata, "MappingTheRealmNative")).GetMethods())
+            {
+                var method = metadata.GetMethodDefinition(handle);
+                if (method.RelativeVirtualAddress == 0)
+                    continue;
+                var il = pe.GetMethodBody(method.RelativeVirtualAddress).GetILReader();
+                while (il.RemainingBytes > 0)
+                {
+                    var first = il.ReadByte();
+                    var opcode = OpCodesByValue[first == 0xfe ? (ushort)(0xfe00 | il.ReadByte()) : first];
+                    if (opcode.OperandType == OperandType.InlineString)
+                    {
+                        strings.Add(metadata.GetUserString((UserStringHandle)MetadataTokens.Handle(il.ReadInt32())));
+                        continue;
+                    }
+
+                    il.Offset += opcode.OperandType switch
+                    {
+                        OperandType.InlineNone => 0,
+                        OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+                        OperandType.InlineVar => 2,
+                        OperandType.InlineI8 or OperandType.InlineR => 8,
+                        OperandType.InlineSwitch => il.ReadInt32() * 4,
+                        _ => 4,
+                    };
+                }
+            }
+
+            var channels = strings.Where(s => s.Contains('.') && !s.Contains(' ')).ToArray();
+            Assert.Contains("MappingTheRealm.MoveAlongPath", channels);
+            Assert.Contains("MappingTheRealm.IsPathingForCaller", channels);
+            Assert.Contains("MappingTheRealm.PathToInteractable", channels);
+            Assert.DoesNotContain(strings, s => s.StartsWith("vnavmesh.", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static readonly Dictionary<ushort, OpCode> OpCodesByValue = typeof(OpCodes).GetFields()
+        .Select(f => f.GetValue(null)).OfType<OpCode>().ToDictionary(o => (ushort)o.Value);
+}

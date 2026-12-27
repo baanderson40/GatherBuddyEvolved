@@ -151,8 +151,7 @@ internal sealed class MobHuntService : IDisposable
             && !Dalamud.Conditions[ConditionFlag.InCombat] && !Dalamud.Conditions[ConditionFlag.Casting]
             && !Dalamud.Conditions[ConditionFlag.Gathering] && !Dalamud.Conditions[ConditionFlag.Crafting]
             && (!Lifestream.Enabled || !Lifestream.IsBusy())
-            && (!VNavmesh.Enabled || !VNavmesh.Path.IsRunning() && !VNavmesh.Nav.PathfindInProgress()
-                && !VNavmesh.SimpleMove.PathfindInProgress());
+            && !VNavmesh.IsNavigationBusy();
 
     public void Tick()
     {

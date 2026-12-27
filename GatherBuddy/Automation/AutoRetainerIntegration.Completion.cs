@@ -31,7 +31,7 @@ public sealed partial class AutoRetainerIntegration : IAutoRetainerCompletionPor
                 || MarketboardBlocksHandoff
                 || !Vulcan.Vendors.VendorInteractionHelper.IsReadyToLeaveVendor()) return false;
             if (Lifestream.Enabled && Lifestream.IsBusy()) return false;
-            if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress())) return false;
+            if (VNavmesh.IsNavigationBusy()) return false;
             if (CraftingGameInterop.CurrentState == CraftingGameInterop.CraftState.IdleBetween)
             {
                 if (_clock.Elapsed >= _nextCompletionClose)

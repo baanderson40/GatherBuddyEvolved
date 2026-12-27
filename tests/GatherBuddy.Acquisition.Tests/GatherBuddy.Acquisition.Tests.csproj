@@ -96,5 +96,9 @@
     <Compile Include="../../GatherBuddy/Vulcan/Vendors/AutomaticVendorCurrencyCatalog.cs" Link="Production/AutomaticVendorCurrencyCatalog.cs" />
     <Compile Include="../../GatherBuddy/Vulcan/Vendors/AutomaticVendorAcquisitionEntryFactory.cs" Link="Production/AutomaticVendorAcquisitionEntryFactory.cs" />
     <Compile Include="../../GatherBuddy/Vulcan/Vendors/SpecialShopCostMetadata.cs" Link="Production/SpecialShopCostMetadata.cs" />
+    <Compile Include="../../GatherBuddy/Plugin/Navigation/NavigationBackendSelection.cs" Link="Production/NavigationBackendSelection.cs" />
+    <Compile Include="../../GatherBuddy/Plugin/Navigation/RouteProgressTracker.cs" Link="Production/RouteProgressTracker.cs" />
+    <Compile Include="../../GatherBuddy/Plugin/Navigation/NativeMoveController.cs" Link="Production/NativeMoveController.cs" />
+    <Compile Include="../../GatherBuddy/Plugin/Navigation/NativeApproachRules.cs" Link="Production/NativeApproachRules.cs" />
   </ItemGroup>
 </Project>

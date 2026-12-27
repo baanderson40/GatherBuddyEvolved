@@ -1,3 +1,4 @@
+using GatherBuddy.Plugin.Navigation;
 using GatherBuddy.Utility;
 using System;
 using System.Collections.Generic;
@@ -200,18 +201,25 @@ namespace GatherBuddy.Plugin
         }
     }
 
+    /// <summary>
+    /// GBE-wide navigation facade. Every call site uses this class; the provider is picked from the saved
+    /// <see cref="NavigationBackendPreference"/>: Auto keeps NavReborn then vnavmesh, explicit choices are strict.
+    /// MappingTheRealm is reached through its native IPC only (<see cref="MappingTheRealmNative"/>).
+    /// </summary>
     internal static class VNavmesh
     {
-        internal enum NavBackend
-        {
-            None,
-            NavReborn,
-            VNavmesh,
-        }
-
         private const long BackendCacheTtlMs = 1000;
         private static int _cachedBackend;
         private static long _backendCacheTicks;
+        private static NavigationBackendDecision _decision;
+        private static NavBackend _lastLoggedBackend = (NavBackend)(-1);
+
+        internal static NavigationBackendPreference Preference
+            => NavigationBackendSelector.Normalize(global::GatherBuddy.GatherBuddy.Config?.NavigationBackend ?? NavigationBackendPreference.Auto);
+
+        /// <summary>MappingTheRealm is the active backend (native IPC).</summary>
+        internal static bool IsMappingTheRealm
+            => ActiveBackend == NavBackend.MappingTheRealm;
 
         internal static NavBackend ActiveBackend
         {
@@ -224,12 +232,40 @@ namespace GatherBuddy.Plugin
                     return (NavBackend)Volatile.Read(ref _cachedBackend);
                 }
 
-                var backend = NavReborn.Enabled ? NavBackend.NavReborn
-                    : Raw.Enabled ? NavBackend.VNavmesh
-                    : NavBackend.None;
-                Volatile.Write(ref _cachedBackend, (int)backend);
+                var current = (NavBackend)Volatile.Read(ref _cachedBackend);
+                var availability = new NavigationProviderAvailability(NavReborn.Enabled, Raw.Enabled,
+                    MappingTheRealmNative.Available, MappingTheRealmNative.Problem);
+                var decision = NavigationBackendSelector.Decide(Preference, availability, current, IsBackendBusy(current));
+                _decision = decision;
+                Volatile.Write(ref _cachedBackend, (int)decision.Backend);
                 Volatile.Write(ref _backendCacheTicks, now);
-                return backend;
+                if (decision.Backend != _lastLoggedBackend)
+                {
+                    _lastLoggedBackend = decision.Backend;
+                    global::GatherBuddy.GatherBuddy.Log.Debug($"[Navigation] Active backend: {NavigationBackendSelector.DisplayName(decision.Backend)} "
+                      + $"(preference {NavigationBackendSelector.DisplayName(Preference)}){(decision.UnavailableReason is { } r ? $"; {r}" : string.Empty)}");
+                }
+
+                return decision.Backend;
+            }
+        }
+
+        /// <summary>Owned work on <paramref name="backend"/> that must settle before switching providers.</summary>
+        private static bool IsBackendBusy(NavBackend backend)
+        {
+            try
+            {
+                return backend switch
+                {
+                    NavBackend.NavReborn => NavReborn.Move.IsFollowing() || NavReborn.Move.IsPathfinding() || NavReborn.Pathfind.IsInProgress(),
+                    NavBackend.VNavmesh => Raw.Path.IsRunning() || Raw.SimpleMove.PathfindInProgress() || Raw.Nav.PathfindInProgress(),
+                    NavBackend.MappingTheRealm => MappingTheRealmNative.Movement.IsBusy || MappingTheRealmNative.HasOutstandingQueries,
+                    _ => false,
+                };
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -237,13 +273,67 @@ namespace GatherBuddy.Plugin
             => ActiveBackend != NavBackend.None;
 
         internal static string ActivePluginName
-            => ActiveBackend switch
-            {
-                NavBackend.NavReborn => "NavReborn",
-                NavBackend.VNavmesh => "vnavmesh",
-                _ => "None",
-            };
+            => NavigationBackendSelector.DisplayName(ActiveBackend);
 
+        /// <summary>Why no provider is active, or null.</summary>
+        internal static string? UnavailableReason
+        {
+            get
+            {
+                _ = ActiveBackend;
+                return _decision.UnavailableReason;
+            }
+        }
+
+        /// <summary>A preference change waits for owned movement on the current provider to settle.</summary>
+        internal static bool SwitchPending
+        {
+            get
+            {
+                _ = ActiveBackend;
+                return _decision.SwitchPending;
+            }
+        }
+
+        internal static string DesiredPluginName
+        {
+            get
+            {
+                _ = ActiveBackend;
+                return NavigationBackendSelector.DisplayName(_decision.Desired);
+            }
+        }
+
+        internal static string StatusText()
+        {
+            var active = ActiveBackend;
+            var text = active == NavBackend.None
+                ? UnavailableReason ?? "No navigation plugin available."
+                : $"Active: {ActivePluginName}. {Nav.ReadinessText()}";
+            if (SwitchPending)
+                text += $" Switching to {DesiredPluginName} after the current move settles.";
+            if (active == NavBackend.MappingTheRealm)
+                text += $" Move: {MappingTheRealmNative.Movement.Status}.";
+            return text;
+        }
+
+        /// <summary>
+        /// "Don't start or hand off while anything navigates": the active provider's own busy flags, plus any MappingTheRealm
+        /// route (user /mtr routes and teleports included) even when a legacy provider is selected.
+        /// </summary>
+        internal static bool IsNavigationBusy()
+        {
+            if (Enabled && (Path.IsRunning() || SimpleMove.PathfindInProgress() || Nav.PathfindInProgress()))
+                return true;
+            return MappingTheRealmNative.Available && MappingTheRealmNative.IsPathing();
+        }
+
+        /// <summary>A MappingTheRealm route GBE does not own (user /mtr route, another plugin). Never stopped by GBE.</summary>
+        internal static bool IsForeignRouteActive()
+            => MappingTheRealmNative.Available && MappingTheRealmNative.IsForeignRouteActive();
+
+        private static uint Territory
+            => global::GatherBuddy.Dalamud.ClientState.TerritoryType;
         private static class Raw
         {
         internal static bool Enabled
@@ -435,6 +525,7 @@ namespace GatherBuddy.Plugin
             {
                 NavBackend.NavReborn => NavReborn.Mesh.IsReady(),
                 NavBackend.VNavmesh => Raw.Nav.IsReady(),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.IsGroundReady(),
                 _ => false,
             };
 
@@ -442,9 +533,32 @@ namespace GatherBuddy.Plugin
             {
                 NavBackend.NavReborn => NavReborn.Mesh.BuildProgress(),
                 NavBackend.VNavmesh => Raw.Nav.BuildProgress(),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.BuildProgress(),
                 _ => -1f,
             };
 
+            /// <summary>Whether a flight path can be requested now. Legacy providers have always been asked directly.</summary>
+            internal static bool CanPathInFlight()
+                => ActiveBackend != NavBackend.MappingTheRealm || MappingTheRealmNative.IsFlightReady();
+
+            /// <summary>User-facing readiness, including mesh build progress where the provider reports it.</summary>
+            internal static string ReadinessText()
+            {
+                switch (ActiveBackend)
+                {
+                    case NavBackend.None:
+                        return UnavailableReason ?? "No navigation plugin available.";
+                    case NavBackend.MappingTheRealm:
+                        return MappingTheRealmNative.ReadinessText();
+                    default:
+                        if (IsReady())
+                            return $"{ActivePluginName} mesh ready.";
+                        var progress = BuildProgress();
+                        return progress >= 0 ? $"Waiting for {ActivePluginName} mesh ({progress:P0})..." : $"Waiting for {ActivePluginName} mesh...";
+                }
+            }
+
+            /// <summary>MTR caches builds per zone and exposes no rebuild.</summary>
             internal static readonly Func<bool> Reload = () => ActiveBackend switch
             {
                 NavBackend.NavReborn => NavReborn.Mesh.Reload(),
@@ -463,13 +577,16 @@ namespace GatherBuddy.Plugin
             {
                 NavBackend.NavReborn => NavReborn.Pathfind.Compute(from, to, fly),
                 NavBackend.VNavmesh => Raw.Nav.Pathfind(from, to, fly),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.CalculatePath(from, to, fly, CancellationToken.None),
                 _ => Task.FromResult(new List<Vector3>()),
             };
 
+            /// <summary>MTR has no tolerance query; the full path is returned and callers check range themselves.</summary>
             internal static readonly Func<Vector3, Vector3, bool, float, Task<List<Vector3>>> PathfindWithTolerance = (from, to, fly, range) => ActiveBackend switch
             {
                 NavBackend.NavReborn => NavReborn.Pathfind.ComputeInRange(from, to, fly, range),
                 NavBackend.VNavmesh => Raw.Nav.PathfindWithTolerance(from, to, fly, range),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.CalculatePath(from, to, fly, CancellationToken.None),
                 _ => Task.FromResult(new List<Vector3>()),
             };
 
@@ -477,9 +594,11 @@ namespace GatherBuddy.Plugin
             {
                 NavBackend.NavReborn => NavReborn.Pathfind.ComputeCancelable(from, to, fly, cancel),
                 NavBackend.VNavmesh => Raw.Nav.PathfindCancelable(from, to, fly, cancel),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.CalculatePath(from, to, fly, cancel),
                 _ => Task.FromResult(new List<Vector3>()),
             };
 
+            /// <summary>MTR queries are cancelled through their own tokens; there is no global query cancel.</summary>
             internal static readonly Action PathfindCancelAll = () =>
             {
                 switch (ActiveBackend)
@@ -497,6 +616,7 @@ namespace GatherBuddy.Plugin
             {
                 NavBackend.NavReborn => NavReborn.Pathfind.IsInProgress(),
                 NavBackend.VNavmesh => Raw.Nav.PathfindInProgress(),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.HasOutstandingQueries || MappingTheRealmNative.IsPathfinding(),
                 _ => false,
             };
 
@@ -535,22 +655,27 @@ namespace GatherBuddy.Plugin
                 /// <summary>
                 /// Returns the nearest point on the ground to the given position,
                 /// within the specified horizontal and vertical range (box-shaped).
+                /// Not reachability-aware on any provider.
                 /// </summary>
                 internal static readonly Func<Vector3, float, float, Vector3?> NearestPoint = (point, halfExtentXZ, halfExtentY) => ActiveBackend switch
                 {
                     NavBackend.NavReborn => NavReborn.Query.Mesh.FindNearestPoint(point, halfExtentXZ, halfExtentY, true),
                     NavBackend.VNavmesh => Raw.Query.Mesh.NearestPoint(point, halfExtentXZ, halfExtentY),
+                    NavBackend.MappingTheRealm => MappingTheRealmNative.NearestPoint(point, halfExtentXZ, halfExtentY),
                     _ => null,
                 };
 
                 /// <summary>
                 /// Returns the highest point on the mesh within the specified horizontal
                 /// range (box-shaped) that is not above the given position.
+                /// vnavmesh names the flag allowUnlandable but treats it as allowUnreachable, matching MTR's GetFloor.
+                /// MTR can return null for unlandable floor in flyable zones where vnavmesh returned a point.
                 /// </summary>
                 internal static readonly Func<Vector3, bool, float, Vector3?> PointOnFloor = (point, allowUnreachable, halfExtentXZ) => ActiveBackend switch
                 {
                     NavBackend.NavReborn => NavReborn.Query.Mesh.FindPointOnFloor(point, halfExtentXZ, allowUnreachable),
                     NavBackend.VNavmesh => Raw.Query.Mesh.PointOnFloor(point, allowUnreachable, halfExtentXZ),
+                    NavBackend.MappingTheRealm => MappingTheRealmNative.PointOnFloor(point, allowUnreachable, halfExtentXZ),
                     _ => null,
                 };
             }
@@ -558,6 +683,10 @@ namespace GatherBuddy.Plugin
 
         internal static class Path
         {
+            /// <summary>
+            /// Follow waypoints. On MappingTheRealm this replaces the current GBE move only after it settles;
+            /// <see cref="IsRunning"/> is true from this call on.
+            /// </summary>
             internal static readonly Action<List<Vector3>, bool> MoveTo = (waypoints, fly) =>
             {
                 switch (ActiveBackend)
@@ -568,9 +697,13 @@ namespace GatherBuddy.Plugin
                     case NavBackend.VNavmesh:
                     Raw.Path.MoveTo(waypoints, fly);
                     break;
+                    case NavBackend.MappingTheRealm:
+                    MappingTheRealmNative.Movement.Follow(waypoints, fly, Territory);
+                    break;
                 }
             };
 
+            /// <summary>Stops GBE's own movement. On MappingTheRealm only GBE's current operation is stopped, never a foreign route.</summary>
             internal static readonly Action Stop = () =>
             {
                 switch (ActiveBackend)
@@ -581,6 +714,9 @@ namespace GatherBuddy.Plugin
                     case NavBackend.VNavmesh:
                     Raw.Path.Stop();
                     break;
+                    case NavBackend.MappingTheRealm:
+                    MappingTheRealmNative.Movement.Stop();
+                    break;
                 }
             };
 
@@ -588,6 +724,7 @@ namespace GatherBuddy.Plugin
             {
                 NavBackend.NavReborn => NavReborn.Move.IsFollowing(),
                 NavBackend.VNavmesh => Raw.Path.IsRunning(),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.Movement.IsRunning,
                 _ => false,
             };
 
@@ -595,20 +732,67 @@ namespace GatherBuddy.Plugin
             {
                 NavBackend.NavReborn => NavReborn.Move.WaypointCount(),
                 NavBackend.VNavmesh => Raw.Path.NumWaypoints(),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.Movement.RemainingWaypoints().Count,
                 _ => 0,
             };
 
+            /// <summary>Remaining waypoints. On MappingTheRealm GBE tracks progress from the player's real position.</summary>
             internal static readonly Func<List<Vector3>> ListWaypoints = () => ActiveBackend switch
             {
                 NavBackend.NavReborn => NavReborn.Move.GetWaypoints(),
                 NavBackend.VNavmesh => Raw.Path.ListWaypoints(),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.Movement.RemainingWaypoints(),
                 _ => [],
             };
+
+            /// <summary>Identity of GBE's current native move (MappingTheRealm), 0 on legacy providers which expose none.</summary>
+            internal static long CurrentOperationId()
+                => ActiveBackend == NavBackend.MappingTheRealm ? MappingTheRealmNative.Movement.CurrentOperationId : 0;
+
+            /// <summary>Stops the move only if <paramref name="operationId"/> is still current. False for a stale identity.</summary>
+            internal static bool StopOperation(long operationId)
+                => operationId != 0 && MappingTheRealmNative.Movement.StopOperation(operationId);
+
+            /// <summary>The native operation is no longer current and no GBE route is waiting for release. Always true for 0.</summary>
+            internal static bool IsOperationSettled(long operationId)
+                => operationId == 0
+                || MappingTheRealmNative.Movement.CurrentOperationId != operationId && !MappingTheRealmNative.Movement.IsSettling;
+
+            /// <summary>Last native movement failure for diagnostics and status, or null.</summary>
+            internal static string? LastFailure()
+                => ActiveBackend == NavBackend.MappingTheRealm ? MappingTheRealmNative.Movement.LastFailure : null;
+
+            /// <summary>
+            /// MappingTheRealm is the active backend and supports native interaction approaches in this territory
+            /// (outdoor housing districts excluded: MTR may change ward there).
+            /// </summary>
+            internal static bool CanApproachInteractable()
+                => ActiveBackend == NavBackend.MappingTheRealm
+                && MappingTheRealmNative.CanApproachInteractables
+                && !NativeInteractionRange.IsHousingDistrict(Territory);
+
+            /// <summary>Native same-zone walk into the game's interaction range of a live object; returns the operation ID, 0 when unsupported.</summary>
+            internal static long ApproachInteractable(Vector3 position, uint baseId, bool allowFlight = false)
+                => CanApproachInteractable() ? MappingTheRealmNative.Movement.ApproachInteractable(position, baseId, 0, Territory, allowFlight) : 0;
+
+            /// <summary>Like <see cref="ApproachInteractable"/>, for an object that is not loaded yet: MTR resolves its placement
+            /// from its own index. Returns 0 when unsupported.</summary>
+            internal static long ApproachInteractableById(uint baseId)
+                => CanApproachInteractable() && MappingTheRealmNative.CanApproachInteractablesById
+                    ? MappingTheRealmNative.Movement.ApproachInteractableById(baseId, 0, Territory)
+                    : 0;
+
+            internal static bool CanApproachInteractableById()
+                => CanApproachInteractable() && MappingTheRealmNative.CanApproachInteractablesById;
+
+            internal static NativeMoveOutcome OutcomeOf(long operationId)
+                => operationId == 0 ? NativeMoveOutcome.Unknown : MappingTheRealmNative.Movement.OutcomeOf(operationId);
 
             internal static readonly Func<bool> GetMovementAllowed = () => ActiveBackend switch
             {
                 NavBackend.NavReborn => NavReborn.Move.GetMovementAllowed(),
                 NavBackend.VNavmesh => Raw.Path.GetMovementAllowed(),
+                NavBackend.MappingTheRealm => true,
                 _ => false,
             };
 
@@ -668,24 +852,45 @@ namespace GatherBuddy.Plugin
 
         internal static class SimpleMove
         {
-            internal static readonly Func<Vector3, bool, bool> PathfindAndMoveTo = (destination, fly) => ActiveBackend switch
+            /// <summary>On MappingTheRealm: native path search from the player, then a GBE-owned follow. Always accepted; failures surface via <see cref="Path.LastFailure"/>.</summary>
+            internal static readonly Func<Vector3, bool, bool> PathfindAndMoveTo = (destination, fly) =>
             {
-                NavBackend.NavReborn => NavReborn.Move.To(destination, fly),
-                NavBackend.VNavmesh => Raw.SimpleMove.PathfindAndMoveTo(destination, fly),
-                _ => false,
+                switch (ActiveBackend)
+                {
+                    case NavBackend.NavReborn:
+                    return NavReborn.Move.To(destination, fly);
+                    case NavBackend.VNavmesh:
+                    return Raw.SimpleMove.PathfindAndMoveTo(destination, fly);
+                    case NavBackend.MappingTheRealm:
+                    MappingTheRealmNative.Movement.PlanAndMove(destination, fly, Territory);
+                    return true;
+                    default:
+                    return false;
+                }
             };
 
-            internal static readonly Func<Vector3, bool, float, bool> PathfindAndMoveCloseTo = (destination, fly, range) => ActiveBackend switch
+            internal static readonly Func<Vector3, bool, float, bool> PathfindAndMoveCloseTo = (destination, fly, range) =>
             {
-                NavBackend.NavReborn => NavReborn.Move.ToInRange(destination, fly, range),
-                NavBackend.VNavmesh => Raw.SimpleMove.PathfindAndMoveCloseTo(destination, fly, range),
-                _ => false,
+                switch (ActiveBackend)
+                {
+                    case NavBackend.NavReborn:
+                    return NavReborn.Move.ToInRange(destination, fly, range);
+                    case NavBackend.VNavmesh:
+                    return Raw.SimpleMove.PathfindAndMoveCloseTo(destination, fly, range);
+                    case NavBackend.MappingTheRealm:
+                    MappingTheRealmNative.Movement.PlanAndMove(destination, fly, Territory);
+                    return true;
+                    default:
+                    return false;
+                }
             };
 
+            /// <summary>On MappingTheRealm also true while a stopped move is settling, so handoffs wait for release.</summary>
             internal static readonly Func<bool> PathfindInProgress = () => ActiveBackend switch
             {
                 NavBackend.NavReborn => NavReborn.Move.IsPathfinding(),
                 NavBackend.VNavmesh => Raw.SimpleMove.PathfindInProgress(),
+                NavBackend.MappingTheRealm => MappingTheRealmNative.Movement.IsPlanning || MappingTheRealmNative.Movement.IsSettling,
                 _ => false,
             };
         }

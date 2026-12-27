@@ -80,6 +80,10 @@ public partial class Configuration : IPluginConfiguration
         return miner == botanist ? GatheringType.Multiple : miner < botanist ? GatheringType.Miner : GatheringType.Botanist;
     }
 
+    // Navigation
+    /// <summary>GBE-wide navigation provider for AutoGather, vendors, repair and retainer bells. Unknown saved values resolve to Auto.</summary>
+    public global::GatherBuddy.Plugin.Navigation.NavigationBackendPreference NavigationBackend { get; set; } = global::GatherBuddy.Plugin.Navigation.NavigationBackendPreference.Auto;
+
     // AutoGather Config
     public AutoGatherConfig AutoGatherConfig { get; set; } = new();
     public float AutoGatherListSelectorWidth { get; set; } = 225f;

@@ -1211,7 +1211,17 @@ public partial class Interface
         ImGui.Text($"IsGathering: {AutoGather.AutoGather.IsGathering}");
         ImGui.Text($"IsPathing: {AutoGather.AutoGather.IsPathing}");
         ImGui.Text($"IsPathGenerating: {GatherBuddy.AutoGather.IsPathGenerating}");
-        ImGui.Text($"NavPlugin: {VNavmesh.ActivePluginName}");
+        ImGui.Text($"NavPlugin: {VNavmesh.ActivePluginName} (preference {GatherBuddy.Config.NavigationBackend}, desired {VNavmesh.DesiredPluginName}, switch pending {VNavmesh.SwitchPending})");
+        ImGui.TextWrapped($"NavStatus: {VNavmesh.StatusText()}");
+        ImGui.Text($"MappingTheRealm: available {Plugin.Navigation.MappingTheRealmNative.Available}, API {Plugin.Navigation.MappingTheRealmNative.ApiVersion}, problem {Plugin.Navigation.MappingTheRealmNative.Problem ?? "none"}");
+        ImGui.Text($"NativeMove: {Plugin.Navigation.MappingTheRealmNative.Movement.Status}; last failure {Plugin.Navigation.MappingTheRealmNative.Movement.LastFailure ?? "none"}; foreign route {VNavmesh.IsForeignRouteActive()}; busy {VNavmesh.IsNavigationBusy()}");
+        if (ImGui.Button("Probe MTR approach to target node"))
+            Plugin.Navigation.NodeApproachProbe.Start();
+        ImGui.SameLine();
+        if (ImGui.Button("Stop probe"))
+            Plugin.Navigation.NodeApproachProbe.Stop();
+        ImGui.SameLine();
+        ImGui.Text($"Probe: {Plugin.Navigation.NodeApproachProbe.Status}");
         ImGui.Text($"NavReady: {AutoGather.AutoGather.NavReady}");
         ImGui.Text($"CanAct: {AutoGather.AutoGather.CanAct}");
         ImGui.Text($"BlacklistedNodes: {GatherBuddy.Config.AutoGatherConfig.BlacklistedNodesByTerritoryId.Count}");

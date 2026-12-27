@@ -198,8 +198,9 @@ internal sealed partial class GatherBuddySettings
                     () => AutoCfg.DoGathering, v => AutoCfg.DoGathering = v, "nav only mode"),
                 Toggle("Disable map marker navigation", "Whether or not to navigate using map markers (timed nodes only).",
                     () => AutoCfg.DisableFlagPathing, v => AutoCfg.DisableFlagPathing = v, "flag"),
-                Toggle("Use navmesh navigation", "Use NavReborn or vnavmesh navigation to move your character automatically. NavReborn is preferred when both are loaded.",
+                Toggle("Use navmesh navigation", "Let Auto-Gather move your character with the navigation plugin chosen below.",
                     () => AutoCfg.UseNavigation, v => AutoCfg.UseNavigation = v),
+                Custom("Navigation plugin backend NavReborn vnavmesh MappingTheRealm MTR auto", DrawNavigationBackend),
                 Toggle("Force walking", "Force walking to nodes instead of using mounts.",
                     () => AutoCfg.ForceWalking, v => AutoCfg.ForceWalking = v),
                 Toggle("Disable random landing positions",
@@ -242,6 +243,15 @@ internal sealed partial class GatherBuddySettings
         mounts.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCulture));
         mounts.Insert(0, (0, "Mount Roulette"));
         _mounts = mounts;
+    }
+
+    private static void DrawNavigationBackend()
+    {
+        var supporting = "Which plugin moves your character for Auto-Gather, vendors, repair and retainer bells. "
+          + "Auto uses NavReborn, then vnavmesh. A specific choice is used on its own; GBE never falls back to another plugin. "
+          + "A change applies once current movement settles. " + Plugin.VNavmesh.StatusText();
+        SettingRows.Combo("Navigation plugin", supporting, Config.NavigationBackend, v => Config.NavigationBackend = v,
+            Plugin.Navigation.NavigationBackendSelector.DisplayName);
     }
 
     private static void DrawAutoHookPresetMode()

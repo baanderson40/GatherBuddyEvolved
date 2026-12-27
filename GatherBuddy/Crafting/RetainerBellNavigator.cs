@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using Dalamud.Game.ClientState.Objects.Types;
 using GatherBuddy.Plugin;
+using GatherBuddy.Plugin.Navigation;
 
 namespace GatherBuddy.Crafting;
 
@@ -15,6 +16,8 @@ public class RetainerBellNavigator
     public static bool CleanupPending => Outstanding.Any(n => n._stopping);
     private RetainerPathQuery? _query;
     private List<Vector3>? _submitted;
+    private long _operation; // Native provider operation identity; 0 on legacy providers.
+    private bool _native;    // MappingTheRealm interaction approach: MTR picks the stop, the game's range check decides arrival.
     private bool _stopping, _terminal, _failed;
     private ulong _bellId, _character;
     private uint _territory;
@@ -35,7 +38,7 @@ public class RetainerBellNavigator
         foreach (var navigator in Outstanding.ToArray()) navigator.Stop();
         TickCleanup();
         if (Outstanding.Count != 0)
-            GatherBuddy.Log.Warning("[RetainerBellNavigator] Navigation unresolved on unload; inspect vnavmesh movement manually. No foreign paths cancelled.");
+            GatherBuddy.Log.Warning("[RetainerBellNavigator] Navigation unresolved on unload; inspect navigation plugin movement manually. No foreign paths cancelled.");
     }
 
     public bool StartNavigation(IGameObject bell)
@@ -51,10 +54,18 @@ public class RetainerBellNavigator
             var player = Dalamud.Objects.LocalPlayer;
             if (player == null) throw new InvalidOperationException("Player unavailable");
             var hitboxRadius = bell.HitboxRadius;
-            if (RetainerBellGeometry.InRange(player.Position, bell.Position, hitboxRadius))
+            if (InRange(player, bell))
             { Finish(false); return true; }
             if (!VNavmesh.Enabled || !VNavmesh.Nav.IsReady() || !Idle())
-                throw new InvalidOperationException("vnavmesh unavailable or movement already in use");
+                throw new InvalidOperationException($"Navigation unavailable or movement already in use ({VNavmesh.Nav.ReadinessText()})");
+            if (VNavmesh.Path.CanApproachInteractable())
+            {
+                _native    = true;
+                _submitted = []; // Intent recorded before the IPC call; settlement uses the operation identity.
+                _operation = VNavmesh.Path.ApproachInteractable(bell.Position, bell.BaseId);
+                GatherBuddy.Log.Debug($"[RetainerBellNavigator] bell={_bellId}; native interaction approach #{_operation}; base={bell.BaseId}");
+                return true;
+            }
             Vector3? destination = null;
             for (var candidate = 0; candidate < 8; ++candidate)
             {
@@ -89,6 +100,26 @@ public class RetainerBellNavigator
                 || CraftingQueueProcessor.GetPlayerInventoryAvailability() != PlayerInventoryAvailability.Ready)
             { Finish(true); return; }
             if (Lifestream.Enabled && Lifestream.IsBusy()) { Finish(true); return; }
+            if (_native)
+            {
+                // Let MTR finish its own approach; never stop it at a geometric threshold.
+                switch (VNavmesh.Path.OutcomeOf(_operation))
+                {
+                    case NativeMoveOutcome.Running:
+                        if (DateTime.UtcNow - _started > TimeSpan.FromSeconds(60)) Finish(true);
+                        return;
+                    case NativeMoveOutcome.Completed:
+                        var ready = InRange(player, bell);
+                        GatherBuddy.Log.Debug($"[RetainerBellNavigator] bell={_bellId}; native approach #{_operation} completed; "
+                          + $"distance={Vector3.Distance(player.Position, bell.Position):F2}; native range={NativeInteractionRange.NativeResult(_bellId)}; ready={ready}");
+                        Finish(!ready);
+                        return;
+                    default:
+                        GatherBuddy.Log.Debug($"[RetainerBellNavigator] bell={_bellId}; native approach #{_operation} ended: {VNavmesh.Path.LastFailure() ?? "stopped"}");
+                        Finish(true);
+                        return;
+                }
+            }
             if (RetainerBellGeometry.InRange(player.Position, bell.Position, bell.HitboxRadius))
             { Finish(false); return; }
             if (DateTime.UtcNow - _started > TimeSpan.FromSeconds(60)) { Finish(true); return; }
@@ -103,8 +134,11 @@ public class RetainerBellNavigator
                 { Finish(true); return; }
                 _submitted = path.ToList(); // Record intent before potentially ambiguous IPC failure.
                 VNavmesh.Path.MoveTo(path, false); // Framework thread only; never a continuation.
+                _operation = VNavmesh.Path.CurrentOperationId();
             }
-            else if (!VNavmesh.Path.IsRunning()) Finish(true); // Never race vnavmesh's stuck retry.
+            // Native providers identify our move; a replaced, failed or finished operation ends this navigation.
+            else if (_operation != 0 ? VNavmesh.Path.CurrentOperationId() != _operation : !VNavmesh.Path.IsRunning())
+                Finish(true); // Never race vnavmesh's stuck retry.
         }
         catch (Exception ex)
         {
@@ -113,7 +147,12 @@ public class RetainerBellNavigator
         }
     }
 
-    private static bool Idle() => !VNavmesh.Path.IsRunning() && !VNavmesh.SimpleMove.PathfindInProgress();
+    /// <summary>GBE's bell geometry, or on MappingTheRealm also the game's own interaction check for this exact bell.</summary>
+    internal static bool InRange(IGameObject player, IGameObject bell)
+        => RetainerBellGeometry.InRange(player.Position, bell.Position, bell.HitboxRadius)
+        || VNavmesh.Path.CanApproachInteractable() && NativeInteractionRange.IsReady(bell, bell.GameObjectId);
+
+    private static bool Idle() => !VNavmesh.Path.IsRunning() && !VNavmesh.SimpleMove.PathfindInProgress() && !VNavmesh.IsForeignRouteActive();
 
     private void Finish(bool failed)
     {
@@ -143,6 +182,18 @@ public class RetainerBellNavigator
                 }
                 _query = null;
             }
+            if (_submitted != null && _operation != 0)
+            {
+                // Operation identity replaces waypoint-suffix inference: only our own move is ever stopped.
+                VNavmesh.Path.StopOperation(_operation);
+                if (!VNavmesh.Path.IsOperationSettled(_operation))
+                {
+                    LogSettlementWait("owned native move still settling; handoff blocked, no foreign movement stopped");
+                    return;
+                }
+                _submitted = null;
+                _operation = 0;
+            }
             if (_submitted != null)
             {
                 if (!VNavmesh.Enabled) return; // Cannot establish settlement through absent IPC.
@@ -171,6 +222,6 @@ public class RetainerBellNavigator
     {
         if (DateTime.UtcNow < _nextSettlementLog) return;
         _nextSettlementLog = DateTime.UtcNow.AddSeconds(5);
-        GatherBuddy.Log.Warning($"[RetainerBellNavigator] bell={_bellId}; settlement blocked; inspect vnavmesh manually: {reason}");
+        GatherBuddy.Log.Warning($"[RetainerBellNavigator] bell={_bellId}; settlement blocked; inspect navigation plugin manually: {reason}");
     }
 }

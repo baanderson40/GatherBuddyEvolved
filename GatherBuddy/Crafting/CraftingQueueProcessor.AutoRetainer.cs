@@ -26,7 +26,7 @@ public partial class CraftingQueueProcessor
         {
             SuspendRetainerStageForAutoRetainer();
             if (RetainerBellNavigator.CleanupPending)
-            { reason = "Settling owned bell path / possible vnavmesh retry before handoff"; return false; }
+            { reason = "Settling owned bell path / possible navigation retry before handoff"; return false; }
             if (GatherBuddy.AutoRetainerIntegration?.Withdrawal.Owner.HasValue == true)
             { reason = "Closing owned Vulcan bell before AutoRetainer handoff"; return false; }
         }

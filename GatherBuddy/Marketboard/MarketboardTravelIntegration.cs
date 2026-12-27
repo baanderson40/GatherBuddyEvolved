@@ -209,7 +209,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
                 ConditionFlag.OccupiedInQuestEvent }.Any(flag => Dalamud.Conditions[flag])) ready = false;
         foreach (var name in new[] { "SelectYesno", "SelectString", "SelectIconString", "Talk", "Shop", "RecipeNote", "WorldTravelSelect" })
             if (GenericHelpers.TryGetAddonByName<AtkUnitBase>(name, out var dialog) && dialog->IsVisible) ready = false;
-        if (VNavmesh.Enabled && (VNavmesh.Path.IsRunning() || VNavmesh.SimpleMove.PathfindInProgress() || VNavmesh.Nav.PathfindInProgress())) ready = false;
+        if (VNavmesh.IsNavigationBusy()) ready = false;
         return new(loggedIn ? Dalamud.PlayerState.ContentId : 0, loggedIn ? player!.HomeWorld.RowId : 0,
             loggedIn ? player!.CurrentWorld.RowId : 0, ready,
             Dalamud.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc(), marketOpen);

@@ -1,0 +1,79 @@
+# MappingTheRealm navigation backend
+
+Branch `mtr-migration`. GBE can move the character through MappingTheRealm (MTR) using MTR's **native** `MappingTheRealm.*` IPC (API version 1). The legacy `vnavmesh.*` bridge MTR can publish is not used and not required.
+
+## Choosing the backend
+
+Settings > Auto-Gather > **Navigation plugin**. It applies to everything GBE moves: Auto-Gather, vendors, repair and retainer bells.
+
+| Choice | Behavior |
+|---|---|
+| Auto (default) | Same as before the migration: NavReborn, then vnavmesh. Never picks MTR. |
+| NavReborn / vnavmesh / MappingTheRealm | Uses only that plugin. If it is missing, still loading, too old or lacks a channel, GBE says why (settings row, Auto-Gather status, vendor errors) and does not move. No silent fallback. |
+
+Old configs and unknown saved values resolve to Auto. A change while GBE is moving (or a path search is running) is deferred until that work settles; the settings row shows "Switching to … after the current move settles".
+
+The Debug tab (AutoGather section) shows the requested, desired and active backend, readiness, the native move state, the last native failure, and whether a foreign MTR route is active.
+
+## What GBE keeps and what MTR does
+
+GBE still chooses targets, departure timing, teleports, aethernet/housing/Diadem/Lifestream travel, mount/fly/land decisions and landing points. MTR computes same-zone paths (`CalculatePath`), follows waypoint lists (`MoveAlongPath`), and performs the final approach to vendors, repair NPCs and summoning bells (`PathToInteractable`, see below). Mesh queries use `GetNearestPointOnMesh` and `GetFloor`; readiness uses `IsReady` and `GetMeshStatus`.
+
+All GBE moves go through one owner, `NativeMoveController` (`GatherBuddy/Plugin/Navigation/`):
+
+- **Serialized starts.** A new move waits until the previous route task has completed *and* MTR no longer attributes a route to GBE (`IsPathingForCaller` false, follower idle). This avoids MTR's `Busy` rejection that a back-to-back `Stop(); MoveTo()` would hit.
+- **Operation identity.** Each move has an id. Only the current operation is stopped; a stale id cannot stop a newer move. The retainer bell uses this instead of comparing waypoint suffixes.
+- **Startup gap.** "My move is running" is true from the request until the route task ends, so the ~0.5 s before MTR's follower starts is not mistaken for a stopped path.
+- **Remaining waypoints.** MTR does not expose its live waypoints. GBE tracks progress against the submitted list from the player's real position (`RouteProgressTracker`): waypoints are consumed when reached or passed, the list only shrinks, and the final point must be reached. Auto-Gather's flight-to-ground handoff and vendor staging read this list.
+- **Failures.** Synchronous IPC errors and faulted route tasks are recorded with MTR's code (e.g. `Busy`) and logged (throttled). A completed task is never treated as arrival; callers still check interaction range.
+- **Foreign routes.** A route GBE does not own (a user `/mtr` route, another plugin) is never stopped or taken over. Auto-Gather shows "Waiting for another MappingTheRealm route to finish…", vendors and repair wait, and GBE's busy checks (crafting preparation, AutoRetainer, Market Board, mob hunts, gather IPC, fishing) treat it as navigation in progress — also while a legacy backend is selected.
+- **Settlement.** If MTR keeps reporting a GBE route after the task ended, GBE retries `Stop` every second and keeps handoffs blocked, logging the reason.
+- **Lifecycle.** Territory change stops the move; a queued move for another territory is dropped; logout stops; MTR unloading drops state; GBE unloading stops GBE's own routes.
+
+## Final approach to NPCs and summoning bells
+
+An exact NPC position is often behind a counter and has no route (Unsynrael in Limsa: zero waypoints from both GBE and `/mtr movetarget`). On MappingTheRealm, GBE therefore lets MTR pick the stopping point with `PathToInteractable(territory, position, baseId, range 0, options)`:
+
+- **When.** Vendors: the grounded final leg to the vendor, after teleport, aethernet, staging and landing. If the vendor is not loaded yet and the route is on foot, GBE uses `PathToInteractableById` so MTR resolves the placement from its own index (GBE's cached point can be on the wrong floor: Soemrwyb Y 0 vs 42.5); the first loaded instance is pinned. Aethernet: the walk to a city crystal or shard before a Lifestream transfer (housing and Firmament keep the old approach); GBE no longer stops it at the 11-yalm Lifestream threshold, and hands off only after the route settled, the game's range check passes for the same source, and Lifestream recognizes it. Repair: the walk after zone load. Bells: the whole approach. Legacy backends keep the old waypoint approach. Outdoor housing districts (339, 340, 341, 641, 979) keep the old approach because MTR may change ward there.
+- **Options.** Stay in zone; no aetherytes, aethernet, warps, porter, house entry, mount or flight; never queue behind or replace another route.
+- **Range 0** means the game's own interaction check. A positive range would be a custom 3D distance and reject valid stops (Unsynrael's was 6.31 yalms, outside GBE's legacy 5-yalm window).
+- **Arrival.** The route task must complete; then GBE requires the *same* live object (GameObjectId), targetable, a grounded player, and `EventFramework.CheckInteractRange` > 0 — the check MTR itself uses. Geometric distance alone never counts. Purchase, repair or retainer handoff waits until MTR has released the route.
+- **No early stop.** GBE does not stop the approach at its old distance thresholds. It stops only its own operation on abort, timeout (60 s), territory change, or a lost/replaced vendor instance.
+- **Failures.** A failed or out-of-range vendor approach is retried once, then the vendor navigation fails; a failed repair or bell approach fails that step. GBE never opens another NPC's shop instead.
+- **MTR without `PathToInteractable`.** Coordinate navigation still works; the old approach is used.
+- **Gathering nodes (loaded).** On MappingTheRealm, the final approach to a loaded mining or botany node (≤ 150 y horizontally, not diving) uses flight-enabled `PathToInteractable` (range 0, same zone): MTR mounts, flies and lands itself. GBE does not stop the route at its 3.5-yalm threshold, waits for settlement, and opens the node when the game's range check passes for that exact node; two failed attempts on a node fall back to the regular approach, and a `No complete flight path` failure from the same start (< 5 y moved) falls back at once without a second identical attempt. A running native route stays pinned to its node while that node is loaded and targetable and the target item is unchanged, so a newly loaded or closer node does not cancel it. Unloaded spawns use coordinate routing (below). Spearfishing and legacy backends are unchanged. Debug tab: **Probe MTR approach to target node** runs the same approach on the targeted node and only logs `[NodeApproachProbe]`.
+- **Mount transition guard.** When mounting completes, the switch to a flying route waits for a pending path search and never stops a route to submit an empty waypoint list (`Refused an empty path`).
+- **Gathering nodes (unloaded)** do not use `PathToInteractable` (`PathToInteractableById` cannot locate unloaded spawns). Instead, on MTR, GBE routes to the nearest ground mesh point that still allows interaction (within 3 y horizontally and 2.5 y vertically of the node) because MTR rejects flight landings more than 0.5 m from ground mesh. If that point has no route, GBE tries up to two other ground points beside the node (same interaction window, player side first); when all fail the spawn is skipped for 60 s. Without alternates, three consecutive no-route results skip it. On MTR, an empty search for a node is treated as "no route" and never triggers Advanced Unstuck. When AutoGather switches to another node while a route is moving, the current route keeps going until the replacement has a path; if the replacement has none, the current route continues.
+
+## Mesh readiness
+
+A first visit to a zone can take minutes to build in MTR, and progress can reset between stages. GBE waits visibly instead of timing out early:
+
+- Auto-Gather shows "Waiting for MappingTheRealm mesh build (NN%)…".
+- Flight is only requested once MTR's flight volume is ready; until then Auto-Gather and vendors walk (unless already flying or diving).
+- Vendors log the readiness every 10 s while waiting.
+- Repair waits up to 5 minutes after zone load, then fails with the readiness text.
+
+## Known differences and unverified cases
+
+These follow from MTR's API and were not checked in game:
+
+- `GetFloor(…, allowUnreachable: true, …)` can return null for unlandable floor in flyable zones where vnavmesh returned a point. The GBE callers (Advanced Unstuck, vendor approach candidates) treat null as "try another candidate".
+- `GetNearestPointOnMesh` is not reachability-aware (same as vnavmesh `NearestPoint`).
+- No rebuild/reload, tolerance, camera-align, movement-allowed, window or DTR control on MTR; those facade calls are no-ops. GBE does not call them.
+- Diving, spearfishing approach, the Diadem windmire jump, single-point drops to a lower floor, and `MoveWhileMounting` use the same facade path as legacy providers but have not been exercised on MTR.
+- Mesh queries made after an `await` in path planning may run off the framework thread, as they already did with vnavmesh.
+
+## In-game acceptance checklist
+
+Run each with the same start point and options, once on vnavmesh and once on MappingTheRealm (bridge off: `/mtr vnavipc off`), and record time to interaction range, retries and whether movement settled:
+
+1. Cold zone (mesh building) and warm zone: status text, no failed paths while building.
+2. Auto-Gather ground node; flying node with fixed and random landing; elevated node recovery; timed node with map marker; Diadem; fishing and spearfishing approach.
+3. Stop Auto-Gather during path search, mid-flight, and during the landing switch.
+4. Vendor: Unsynrael from Hawkers' Alley, Alaric, Nanabe (counter vendors); ground approach, staged flight landing, aethernet and housing entry, moving NPC; the log shows `Native interaction approach #N` and `native range=1`; purchase only starts in range.
+5. Repair NPC: normal and counter mender, already in range, stop mid-move; the repair menu opens.
+6. Retainer bell: already in range, normal (MTR finishes without a GBE stop), stop mid-move, bell despawn, territory change.
+7. Start a `/mtr flag` route, then start Auto-Gather or a vendor run: GBE must wait and not stop it.
+8. Switch the backend while moving: the switch waits; afterwards the Debug tab shows the new backend.
+9. Reload GBE and MTR while moving.

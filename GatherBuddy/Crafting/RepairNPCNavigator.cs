@@ -1,5 +1,8 @@
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.ClientState.Objects.Types;
 using GatherBuddy.Plugin;
+using GatherBuddy.Plugin.Navigation;
 using GatherBuddy.SeFunctions;
 using System;
 using System.Numerics;
@@ -24,8 +27,15 @@ public class RepairNPCNavigator
     private DateTime _stateStartTime;
     private bool _teleportAttempted;
     private const double TeleportCooldown = 3.0;
+    private DateTime _lastMeshWaitLog = DateTime.MinValue;
     private const double ZoneLoadWait = 5.0;
     private const double NavigationTimeout = 60.0;
+    private const double MeshWaitTimeout = 300.0;
+    private const float  LiveNpcSearchRadius = 15f;
+
+    // MappingTheRealm interaction approach: operation identity, and whether a verified arrival waits for settlement.
+    private long _operation;
+    private bool _arrivalPending;
 
     public bool IsComplete => _state == NavigationState.Arrived || _state == NavigationState.Failed;
     public bool IsFailed => _state == NavigationState.Failed;
@@ -37,6 +47,8 @@ public class RepairNPCNavigator
         _state = NavigationState.Idle;
         _teleportAttempted = false;
         _stateStartTime = DateTime.UtcNow;
+        _operation = 0;
+        _arrivalPending = false;
 
         GatherBuddy.Log.Information($"[RepairNPCNavigator] Starting navigation to {targetNPC.Name} in territory {targetNPC.TerritoryType}");
 
@@ -180,6 +192,23 @@ public class RepairNPCNavigator
             return;
         }
 
+        // Cold meshes can take minutes to build; wait on readiness rather than starting a doomed path.
+        if (!VNavmesh.Nav.IsReady())
+        {
+            if ((DateTime.UtcNow - _stateStartTime).TotalSeconds > MeshWaitTimeout)
+            {
+                GatherBuddy.Log.Error($"[RepairNPCNavigator] Navigation mesh not ready after {MeshWaitTimeout:F0}s: {VNavmesh.Nav.ReadinessText()}");
+                _state = NavigationState.Failed;
+                return;
+            }
+            if ((DateTime.UtcNow - _lastMeshWaitLog).TotalSeconds >= 10)
+            {
+                _lastMeshWaitLog = DateTime.UtcNow;
+                GatherBuddy.Log.Debug($"[RepairNPCNavigator] {VNavmesh.Nav.ReadinessText()}");
+            }
+            return;
+        }
+
         GatherBuddy.Log.Information($"[RepairNPCNavigator] Zone loaded, starting navigation");
         StartVNavmeshNavigation();
     }
@@ -194,14 +223,16 @@ public class RepairNPCNavigator
         }
         try
         {
-            GatherBuddy.Log.Information($"[RepairNPCNavigator] Starting VNavmesh navigation to {target.Position}");
-            VNavmesh.SimpleMove.PathfindAndMoveTo(target.Position, false);
+            GatherBuddy.Log.Information($"[RepairNPCNavigator] Starting {VNavmesh.ActivePluginName} navigation to {target.Position}");
+            // Never take over another MappingTheRealm route; the navigating state restarts once it finishes.
+            if (!VNavmesh.IsForeignRouteActive())
+                StartMovement(target);
             _state = NavigationState.Navigating;
             _stateStartTime = DateTime.UtcNow;
         }
         catch (Exception ex)
         {
-            GatherBuddy.Log.Error($"[RepairNPCNavigator] Failed to start VNavmesh: {ex.Message}");
+            GatherBuddy.Log.Error($"[RepairNPCNavigator] Failed to start navigation: {ex.Message}");
             _state = NavigationState.Failed;
         }
     }
@@ -217,8 +248,18 @@ public class RepairNPCNavigator
         if (Dalamud.ClientState.TerritoryType != _targetNPC!.TerritoryType)
         {
             GatherBuddy.Log.Warning($"[RepairNPCNavigator] Territory changed during navigation, restarting");
+            if (_operation != 0)
+                VNavmesh.Path.StopOperation(_operation);
+            _operation      = 0;
+            _arrivalPending = false;
             _state = NavigationState.Teleporting;
             _teleportAttempted = false;
+            return;
+        }
+
+        if (_operation != 0)
+        {
+            UpdateNativeApproach(playerPos);
             return;
         }
 
@@ -240,12 +281,14 @@ public class RepairNPCNavigator
             return;
         }
 
-        if (!VNavmesh.Path.IsRunning())
+        // A path search in progress is not a stopped path; restarting it would churn the request.
+        if (!VNavmesh.Path.IsRunning() && !VNavmesh.SimpleMove.PathfindInProgress() && !VNavmesh.IsForeignRouteActive())
         {
-            GatherBuddy.Log.Debug($"[RepairNPCNavigator] Path stopped, restarting navigation ({distance:F1}m remaining)");
+            GatherBuddy.Log.Debug($"[RepairNPCNavigator] Path stopped, restarting navigation ({distance:F1}m remaining)"
+              + (VNavmesh.Path.LastFailure() is { } failure ? $"; last failure: {failure}" : string.Empty));
             try
             {
-                VNavmesh.SimpleMove.PathfindAndMoveTo(_targetNPC.Position, false);
+                StartMovement(_targetNPC);
             }
             catch (Exception ex)
             {
@@ -253,6 +296,90 @@ public class RepairNPCNavigator
                 _state = NavigationState.Failed;
             }
         }
+    }
+
+    private void StartMovement(RepairNPCData target)
+    {
+        if (VNavmesh.Path.CanApproachInteractable() && target.DataId != 0)
+        {
+            // MTR picks reachable ground in the game's interaction range; the exact NPC point may be behind a counter.
+            _operation      = VNavmesh.Path.ApproachInteractable(target.Position, target.DataId);
+            _arrivalPending = false;
+            _stateStartTime = DateTime.UtcNow;
+            GatherBuddy.Log.Debug($"[RepairNPCNavigator] Native interaction approach #{_operation} to {target.Name} (base {target.DataId})");
+            return;
+        }
+
+        VNavmesh.SimpleMove.PathfindAndMoveTo(target.Position, false);
+    }
+
+    private void UpdateNativeApproach(Vector3 playerPos)
+    {
+        var target = _targetNPC!;
+        if (_arrivalPending)
+        {
+            // Hand off to the repair menu only after MTR released the route.
+            if (VNavmesh.Path.IsOperationSettled(_operation))
+            {
+                _operation = 0;
+                _state     = NavigationState.Arrived;
+            }
+            else if ((DateTime.UtcNow - _stateStartTime).TotalSeconds > NavigationTimeout)
+            {
+                GatherBuddy.Log.Error("[RepairNPCNavigator] MappingTheRealm did not release the finished approach");
+                _state = NavigationState.Failed;
+            }
+            return;
+        }
+
+        switch (VNavmesh.Path.OutcomeOf(_operation))
+        {
+            case NativeMoveOutcome.Running:
+                if ((DateTime.UtcNow - _stateStartTime).TotalSeconds > NavigationTimeout)
+                {
+                    GatherBuddy.Log.Error($"[RepairNPCNavigator] Native approach timeout - still {Vector3.Distance(playerPos, target.Position):F1}m away");
+                    VNavmesh.Path.StopOperation(_operation);
+                    _state = NavigationState.Failed;
+                }
+                return;
+            case NativeMoveOutcome.Completed:
+                var npc   = FindLiveNpc(target);
+                var ready = npc != null && NativeInteractionRange.IsReady(npc, npc.GameObjectId);
+                GatherBuddy.Log.Information($"[RepairNPCNavigator] Native approach #{_operation} completed: "
+                  + $"{(npc == null ? "NPC not loaded" : $"{Vector3.Distance(playerPos, npc.Position):F1}m, native range {NativeInteractionRange.NativeResult(npc.GameObjectId)}")}; ready={ready}");
+                if (!ready)
+                {
+                    _state = NavigationState.Failed;
+                    return;
+                }
+                _arrivalPending = true;
+                _stateStartTime = DateTime.UtcNow;
+                return;
+            default:
+                GatherBuddy.Log.Error($"[RepairNPCNavigator] Native approach #{_operation} failed: {VNavmesh.Path.LastFailure() ?? "stopped"}");
+                _state = NavigationState.Failed;
+                return;
+        }
+    }
+
+    /// <summary>Closest live, targetable instance of the repair NPC near its known placement.</summary>
+    private static IGameObject? FindLiveNpc(RepairNPCData target)
+    {
+        IGameObject? best     = null;
+        var          bestDist = LiveNpcSearchRadius;
+        foreach (var obj in Dalamud.Objects)
+        {
+            if (obj.ObjectKind != ObjectKind.EventNpc || obj.BaseId != target.DataId || !obj.IsTargetable)
+                continue;
+            var dist = Vector3.Distance(obj.Position, target.Position);
+            if (dist <= bestDist)
+            {
+                best     = obj;
+                bestDist = dist;
+            }
+        }
+
+        return best;
     }
 
     private static uint FindNearestAetheryteForTerritory(uint territoryId)
@@ -284,8 +411,13 @@ public class RepairNPCNavigator
     {
         if (_state == NavigationState.Navigating)
         {
-            VNavmesh.Path.Stop();
+            if (_operation != 0)
+                VNavmesh.Path.StopOperation(_operation); // Only our own native approach; never a foreign route.
+            else
+                VNavmesh.Path.Stop();
         }
+        _operation      = 0;
+        _arrivalPending = false;
         _state = NavigationState.Idle;
         _targetNPC = null;
     }

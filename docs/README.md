@@ -4,6 +4,7 @@
 
 - [Commands and IPC](commands-and-ipc.md) — slash commands, IPC signatures, and request examples.
 - [Market Board](marketboard.md) — browsing, travel, and purchase workflows.
+- [MappingTheRealm navigation](mappingtherealm-navigation.md) — navigation backend choice, native MTR movement, and in-game checks.
 - [Vulcan UI navigation](vulcan-ui-navigation.md) — where to find crafting and shopping controls.
 - [Raphael development setup](raphael-development.md) — build and stage the standalone Raphael CLI.
 - [Build warning baseline](warning-remediation.md) — known warnings and verification limits.
