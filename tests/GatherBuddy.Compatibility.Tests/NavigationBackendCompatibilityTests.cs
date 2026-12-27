@@ -91,6 +91,9 @@ public sealed class NavigationBackendCompatibilityTests
     public void NodeNativeApproachIsGatedAndSettlesBeforeInteraction()
     {
         Assert.Contains("TryNativeNodeApproach", Calls("AutoGather", "MoveToCloseNode"));
+        Assert.Contains("HandleLandingAfterNativeStall", Calls("AutoGather", "MoveToCloseNode"));
+        Assert.Contains("ForceLandAndDismount", Calls("AutoGather", "HandleLandingAfterNativeStall"));
+        Assert.Contains("NativeResult", Calls("AutoGather", "HandleLandingAfterNativeStall"));
         var native = Calls("AutoGather", "TryNativeNodeApproach");
 
         Assert.Contains("ApproachInteractable", native);
@@ -99,6 +102,8 @@ public sealed class NavigationBackendCompatibilityTests
         Assert.Contains("IsReady", native);
         Assert.Contains("ShouldSkipNativeRetry", native);
         Assert.Contains("FindPinnedNativeNode", native);
+        Assert.Contains("IsOperationExecuting", native);
+        Assert.Contains("Update", native); // Stall tracker sample.
         Assert.DoesNotContain("Stop", native); // Only StopOperation of its own operation.
         Assert.Contains("ApproachInteractable", Calls("NodeApproachProbe", "Start"));
     }

@@ -173,6 +173,13 @@ public sealed class NativeMoveController
     public bool IsBusy
         => IsRunning || IsSettling;
 
+    /// <summary>The operation has been handed to the provider and is executing (not queued, planning or stopping).</summary>
+    public bool IsExecuting(long operationId)
+    {
+        lock (_lock)
+            return operationId != 0 && _active is { StopRequested: false } active && active.Id == operationId;
+    }
+
     /// <summary>Identity of the current (not stopping) operation, 0 when none.</summary>
     public long CurrentOperationId
     {

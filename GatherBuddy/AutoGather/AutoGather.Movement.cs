@@ -92,6 +92,8 @@ namespace GatherBuddy.AutoGather
             var vSeparation = Math.Abs(gameObject.Position.Y - Player.Position.Y);
             if (TryNativeNodeApproach(gameObject, hSeparation, targetItem.ItemId))
                 return;
+            if (HandleLandingAfterNativeStall(gameObject))
+                return;
 
             // After a native approach, the game's own interaction check for this exact node decides range.
             var nativeReady = _nodeNativeArrivedObjectId == gameObject.GameObjectId
@@ -241,16 +243,29 @@ namespace GatherBuddy.AutoGather
                     if (!VNavmesh.Path.IsOperationSettled(_nodeNativeOperation))
                         return true;
                     _nodeNativeOperation = 0;
+                    _nodeNativeStopReason = null;
+                    _nodeNativeStall.Reset();
                     return true;
                 }
 
                 var outcome = VNavmesh.Path.OutcomeOf(_nodeNativeOperation);
                 if (outcome == NativeMoveOutcome.Running)
                 {
-                    if ((DateTime.UtcNow - _nodeNativeStarted).TotalSeconds > 60)
+                    var now = DateTime.UtcNow;
+                    if (_nodeNativeStopReason == null)
                     {
-                        GatherBuddy.Log.Warning($"[AutoGather] Native node approach #{_nodeNativeOperation} timed out; stopping it.");
-                        VNavmesh.Path.StopOperation(_nodeNativeOperation);
+                        // Stall clock runs only while MTR executes our route (not while queued behind an earlier one).
+                        var stalled = VNavmesh.Path.IsOperationExecuting(_nodeNativeOperation)
+                            && _nodeNativeStall.Update(now, Player.Position, IsMovementTransition());
+                        if (stalled || (now - _nodeNativeStarted).TotalSeconds > 60)
+                        {
+                            _nodeNativeStopReason = stalled ? "stalled" : "timed out";
+                            GatherBuddy.Log.Warning($"[AutoGather] Native node approach #{_nodeNativeOperation} {_nodeNativeStopReason}: node={node.BaseId}; "
+                              + $"object={id:X}; no progress for {_nodeNativeStall.SinceProgress(now).TotalSeconds:F1}s; "
+                              + $"last progress at {_nodeNativeStall.LastProgressPosition}; player={Player.Position}; "
+                              + $"running {(now - _nodeNativeStarted).TotalSeconds:F1}s. Stopping it for the coordinate approach.");
+                            VNavmesh.Path.StopOperation(_nodeNativeOperation);
+                        }
                     }
 
                     AutoStatus = "Approaching node (MappingTheRealm)...";
@@ -261,12 +276,18 @@ namespace GatherBuddy.AutoGather
                     return true;
 
                 var ready  = outcome == NativeMoveOutcome.Completed && NativeInteractionRange.IsReady(node, id);
+                var stopReason = _nodeNativeStopReason;
+                // A GBE stop reports its own reason; LastFailure() can still hold an earlier route's failure.
+                var failureText = outcome == NativeMoveOutcome.Completed ? string.Empty
+                    : stopReason != null && outcome == NativeMoveOutcome.Stopped ? $"; stopped by GBE ({stopReason})"
+                    : $"; failure={VNavmesh.Path.LastFailure() ?? "stopped"}";
                 GatherBuddy.Log.Debug($"[AutoGather] Native node approach #{_nodeNativeOperation} {outcome}: node={node.BaseId}; "
                   + $"horizontal={hSeparation:F2}; vertical={Player.Position.Y - node.Position.Y:F2}; native range={NativeInteractionRange.NativeResult(id)}; "
-                  + $"grounded={NativeInteractionRange.IsGrounded()}; ready={ready}"
-                  + (outcome == NativeMoveOutcome.Completed ? string.Empty : $"; failure={VNavmesh.Path.LastFailure() ?? "stopped"}"));
-                _nodeNativeOperation = 0;
-                _nodeNativePinLogged = 0;
+                  + $"grounded={NativeInteractionRange.IsGrounded()}; ready={ready}{failureText}");
+                _nodeNativeOperation  = 0;
+                _nodeNativePinLogged  = 0;
+                _nodeNativeStopReason = null;
+                _nodeNativeStall.Reset();
                 if (ready)
                 {
                     _nodeNativeArrivedObjectId = id;
@@ -275,7 +296,21 @@ namespace GatherBuddy.AutoGather
                 }
 
                 var failure = VNavmesh.Path.LastFailure();
-                if (outcome == NativeMoveOutcome.Failed && GatherNodeApproachRules.ShouldSkipNativeRetry(failure, _nodeNativeStart, Player.Position))
+                if (stopReason != null)
+                {
+                    _nodeNativeFallbackObjectId = id;
+                    if (Dalamud.Conditions[ConditionFlag.InFlight] || IsMovementTransition())
+                    {
+                        // Opening the node now would fail in the air or mid-jump; land first.
+                        _nodeStallLandObjectId = id;
+                        _nodeStallLandStarted  = _nodeStallLandStall = DateTime.UtcNow;
+                        _nodeStallLandStage    = PostStallLandingStage.Pending;
+                        _nodeStallLandHow      = "transition";
+                    }
+                    GatherBuddy.Log.Debug($"[AutoGather] Native node approach to node {node.BaseId} {stopReason}; "
+                      + "using the coordinate approach without a second native attempt.");
+                }
+                else if (outcome == NativeMoveOutcome.Failed && GatherNodeApproachRules.ShouldSkipNativeRetry(failure, _nodeNativeStart, Player.Position))
                 {
                     _nodeNativeFallbackObjectId = id;
                     GatherBuddy.Log.Debug($"[AutoGather] No complete flight path to node {node.BaseId} from the same start; "
@@ -318,8 +353,10 @@ namespace GatherBuddy.AutoGather
             ++_nodeNativeAttempts;
             _nodeNativeObjectId  = id;
             _nodeNativeItemId    = itemId;
-            _nodeNativeStart     = Player.Position;
-            _nodeNativePinLogged = 0;
+            _nodeNativeStart      = Player.Position;
+            _nodeNativePinLogged  = 0;
+            _nodeNativeStopReason = null;
+            _nodeNativeStall.Reset();
             _nodeNativeStarted   = DateTime.UtcNow;
             _nodeNativeOperation = VNavmesh.Path.ApproachInteractable(node.Position, node.BaseId, allowFlight: true);
             GatherBuddy.Log.Debug($"[AutoGather] Native node approach #{_nodeNativeOperation} to node {node.BaseId} at {node.Position} "
@@ -327,6 +364,64 @@ namespace GatherBuddy.AutoGather
             AutoStatus = "Approaching node (MappingTheRealm)...";
             return true;
         }
+
+        /// <summary>
+        /// After a stalled native approach was stopped while airborne: hovering in the game's interaction range lands in place; out of
+        /// range routes to a landable point beside the same node first. A jump or mount transition is waited out, and the node is
+        /// opened only once grounded. A landing route that ends or times out still airborne forces a landing (Advanced Unstuck as the
+        /// last resort). True while this owns the tick.
+        /// </summary>
+        private bool HandleLandingAfterNativeStall(IGameObject node)
+        {
+            if (_nodeStallLandObjectId == 0)
+                return false;
+
+            var now     = DateTime.UtcNow;
+            var elapsed = now - _nodeStallLandStarted;
+            var inRange = NativeInteractionRange.NativeResult(node.GameObjectId) == 1;
+            var step = PostStallLandingRules.Next(_nodeStallLandObjectId == node.GameObjectId, Dalamud.Conditions[ConditionFlag.InFlight],
+                IsMovementTransition(), inRange, _nodeStallLandStage, IsPathing || IsPathGenerating, elapsed);
+            switch (step)
+            {
+                case PostStallLandingStep.StartLanding:
+                    _nodeStallLandStage   = PostStallLandingStage.Routing;
+                    _nodeStallLandStarted = now;
+                    _nodeStallLandHow     = "coordinate route";
+                    GatherBuddy.Log.Debug($"[AutoGather] Stall recovery for node {node.BaseId}: flying out of interaction range; "
+                      + "routing to a landable point beside it before opening.");
+                    Navigate(node.Position, true, nodeId: node.BaseId);
+                    AutoStatus = "Landing near node...";
+                    return true;
+                case PostStallLandingStep.Wait:
+                    AutoStatus = "Landing near node...";
+                    return true;
+                case PostStallLandingStep.ForceLand:
+                    GatherBuddy.Log.Debug(_nodeStallLandStage == PostStallLandingStage.Pending
+                        ? $"[AutoGather] Stall recovery for node {node.BaseId}: hovering in interaction range; landing in place."
+                        : $"[AutoGather] Stall recovery for node {node.BaseId}: still airborne {elapsed.TotalSeconds:F1}s after the landing route; forcing a landing.");
+                    _nodeStallLandHow     = _nodeStallLandStage == PostStallLandingStage.Pending ? "landed in place" : "forced after route";
+                    _nodeStallLandStage   = PostStallLandingStage.Forced;
+                    _nodeStallLandStarted = now;
+                    StopNavigation();
+                    ForceLandAndDismount();
+                    AutoStatus = "Landing near node...";
+                    return true;
+                default:
+                    if (_nodeStallLandObjectId == node.GameObjectId && NativeInteractionRange.IsGrounded())
+                        GatherBuddy.Log.Debug($"[AutoGather] Stall recovery for node {node.BaseId}: grounded {(now - _nodeStallLandStall).TotalSeconds:F1}s "
+                          + $"after the stall ({_nodeStallLandHow}); in range={inRange}; opening it.");
+                    _nodeStallLandObjectId = 0;
+                    return false;
+            }
+        }
+
+        /// <summary>Mid-jump or mounting: positions are not stall-progress samples.</summary>
+        private static bool IsMovementTransition()
+            => Dalamud.Conditions[ConditionFlag.Jumping]
+            || Dalamud.Conditions[ConditionFlag.Jumping61]
+            || Dalamud.Conditions[ConditionFlag.Mounting]
+            || Dalamud.Conditions[ConditionFlag.Mounting71]
+            || Dalamud.Conditions[ConditionFlag.MountOrOrnamentTransition];
 
         /// <summary>The node the running native approach targets, while it is still loaded and targetable.</summary>
         private IGameObject? FindPinnedNativeNode()

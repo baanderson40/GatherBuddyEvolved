@@ -31,6 +31,16 @@ namespace GatherBuddy.AutoGather
             // Delay interaction by one frame after stopping movement to avoid the "Unable to execute command while in flight" error.
             TaskManager.Enqueue(() =>
             {
+                // Final guard on the frame that sends the command: InFlight can clear before Jumping does (node 31317).
+                _nodeInteractionSkipped = !NodeInteractionGuard.CanOpen(gameObject.IsTargetable,
+                    Dalamud.Conditions[ConditionFlag.Jumping] || Dalamud.Conditions[ConditionFlag.Jumping61]);
+                if (_nodeInteractionSkipped)
+                {
+                    GatherBuddy.Log.Debug($"Deferring node interaction: targetable={gameObject.IsTargetable}, "
+                        + $"Conditions: {string.Join(' ', Dalamud.Conditions.AsReadOnlySet())}.");
+                    return;
+                }
+
                 _lastNodeInteractionTime = Environment.TickCount64;
                 targetSystem->OpenObjectInteraction((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)gameObject.Address);
                 GatherBuddy.Log.Debug($"Interacting with node, "
@@ -43,6 +53,8 @@ namespace GatherBuddy.AutoGather
 
             TaskManager.Enqueue(() =>
             {
+                if (_nodeInteractionSkipped)
+                    return true; // Deferred: the next gathering tick retries.
                 if (Dalamud.Conditions[ConditionFlag.Gathering])
                 {
                     GatherBuddy.Log.Debug($"Opening node took {Environment.TickCount64 - _lastNodeInteractionTime} ms.");
@@ -54,6 +66,8 @@ namespace GatherBuddy.AutoGather
             TaskManager.Enqueue(() =>
             {
                 Dalamud.ToastGui.ErrorToast -= HandleNodeInteractionErrorToast;
+                if (_nodeInteractionSkipped)
+                    return;
                 if (!Dalamud.Conditions[ConditionFlag.Gathering] && Dalamud.Conditions[ConditionFlag.Mounted] && Dalamud.Conditions[ConditionFlag.InFlight] && !Dalamud.Conditions[ConditionFlag.Diving])
                 {
                     ForceLandAndDismount();

@@ -68,6 +68,15 @@ namespace GatherBuddy.AutoGather
         private Vector3  _nodeNativeStart;      // Player position when the current attempt started.
         private uint     _nodeNativeItemId;     // Item the pinned route gathers; a different item releases the pin.
         private ulong    _nodeNativePinLogged;  // Last other node logged as ignored while pinned.
+        private string?  _nodeNativeStopReason; // GBE stopped the approach for this reason (stalled / timed out); falls back without retry.
+        private readonly NativeApproachStallTracker _nodeNativeStall = new();
+        // Stalled native approach stopped in flight: land beside this node before opening it.
+        private ulong    _nodeStallLandObjectId;
+        private DateTime _nodeStallLandStarted;
+        private PostStallLandingStage _nodeStallLandStage;
+        private DateTime _nodeStallLandStall;   // When the stall was stopped, for stall -> grounded timing.
+        private string   _nodeStallLandHow = string.Empty;
+        private bool     _nodeInteractionSkipped; // Final guard refused the queued interaction; skip waiting for the gathering window.
         public Vector3 CurrentDestination { get { return _navState.destination; } }
 
         public bool LureSuccess { get; private set; } = false;

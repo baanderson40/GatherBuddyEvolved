@@ -359,6 +359,18 @@ public class NativeMoveControllerTests
     }
 
     [Fact]
+    public void ExecutingOnlyWhileHandedToTheProviderAndNotStopping()
+    {
+        var id = _controller.ApproachInteractable(Vendor, VendorBaseId, 0, Zone);
+        Assert.False(_controller.IsExecuting(id)); // Queued until the next update.
+        Tick();
+        Assert.True(_controller.IsExecuting(id));
+        Assert.False(_controller.IsExecuting(id + 1));
+        Assert.True(_controller.StopOperation(id));
+        Assert.False(_controller.IsExecuting(id));
+    }
+
+    [Fact]
     public void IndexedApproachSendsNoCachedPosition()
     {
         // Soemrwyb: GBE's cached point was on the wrong floor (Y 0); MTR resolves the placement from its own index.

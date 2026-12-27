@@ -758,6 +758,10 @@ namespace GatherBuddy.Plugin
                 => operationId == 0
                 || MappingTheRealmNative.Movement.CurrentOperationId != operationId && !MappingTheRealmNative.Movement.IsSettling;
 
+            /// <summary>The native operation was handed to MappingTheRealm and is executing (not queued or stopping).</summary>
+            internal static bool IsOperationExecuting(long operationId)
+                => ActiveBackend == NavBackend.MappingTheRealm && MappingTheRealmNative.Movement.IsExecuting(operationId);
+
             /// <summary>Last native movement failure for diagnostics and status, or null.</summary>
             internal static string? LastFailure()
                 => ActiveBackend == NavBackend.MappingTheRealm ? MappingTheRealmNative.Movement.LastFailure : null;

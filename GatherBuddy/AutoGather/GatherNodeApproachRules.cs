@@ -128,3 +128,124 @@ internal sealed class RepeatedPathFailureTracker
     }
 }
 
+
+/// <summary>
+/// Detects a MappingTheRealm interaction approach that keeps moving without getting anywhere. Progress means reaching a position at
+/// least <see cref="ProgressDistance"/> (3D) from every area this operation already visited, so walking back and forth between the
+/// same spots or repeated standing jumps that land where they started do not reset the clock (Coerthas Western Highlands node
+/// 31317: four jumps in 20 s, all landing within 0.2 y). Samples taken mid-jump or during a mount transition are ignored.
+/// </summary>
+internal sealed class NativeApproachStallTracker
+{
+    public const float ProgressDistance = 1f;
+    public const int MaxAnchors = 256;
+    public static readonly System.TimeSpan StallTime = System.TimeSpan.FromSeconds(10);
+
+    private readonly List<Vector3> _anchors = [];
+    private System.DateTime _lastProgress;
+
+    public bool Started => _anchors.Count > 0;
+
+    /// <summary>The most recent position that counted as progress.</summary>
+    public Vector3 LastProgressPosition => _anchors.Count > 0 ? _anchors[^1] : default;
+
+    public System.TimeSpan SinceProgress(System.DateTime now)
+        => Started ? now - _lastProgress : System.TimeSpan.Zero;
+
+    public void Reset()
+        => _anchors.Clear();
+
+    /// <summary>Samples the player; true once no progress was made for <see cref="StallTime"/>. The first sample starts the clock.</summary>
+    /// <param name="transitioning">Mid-jump or mounting: the position is not sampled, but the clock keeps running.</param>
+    public bool Update(System.DateTime now, Vector3 position, bool transitioning)
+    {
+        if (!Started)
+        {
+            if (transitioning)
+                return false;
+            _anchors.Add(position);
+            _lastProgress = now;
+            return false;
+        }
+
+        if (!transitioning && IsNewArea(position))
+        {
+            if (_anchors.Count >= MaxAnchors)
+                _anchors.RemoveAt(0);
+            _anchors.Add(position);
+            _lastProgress = now;
+        }
+
+        return now - _lastProgress >= StallTime;
+    }
+
+    private bool IsNewArea(Vector3 position)
+    {
+        foreach (var anchor in _anchors)
+            if (Vector3.DistanceSquared(anchor, position) < ProgressDistance * ProgressDistance)
+                return false;
+        return true;
+    }
+}
+
+internal enum PostStallLandingStep
+{
+    /// <summary>Grounded at this node (or the recovery no longer applies): the regular flow opens the node.</summary>
+    Done,
+    /// <summary>Flying out of interaction range: route to a landable ground point beside the node (coordinate approach).</summary>
+    StartLanding,
+    /// <summary>A landing route, a forced landing or a jump/mount transition is still in progress: do not open the node yet.</summary>
+    Wait,
+    /// <summary>Flying in interaction range, or the landing route ended / timed out still airborne: land where the player is
+    /// (falls back to Advanced Unstuck).</summary>
+    ForceLand,
+}
+
+internal enum PostStallLandingStage
+{
+    /// <summary>Stall recovery chosen but nothing issued yet.</summary>
+    Pending,
+    /// <summary>Coordinate landing route issued.</summary>
+    Routing,
+    /// <summary>Forced landing issued.</summary>
+    Forced,
+}
+
+/// <summary>
+/// After GBE stops a stalled MappingTheRealm node approach while airborne, the node must not be opened in the air or mid-jump
+/// ("Unable to execute command while in flight" at node 31319, "... while jumping" at node 31317, Coerthas Western Highlands).
+/// Hovering in interaction range lands in place; out of range keeps the coordinate approach so it can get around the obstacle.
+/// </summary>
+internal static class PostStallLandingRules
+{
+    /// <summary>A landing route or forced landing that has not grounded the player by then moves on.</summary>
+    public static readonly System.TimeSpan LandingTimeout = System.TimeSpan.FromSeconds(15);
+    /// <summary>A pending recovery older than this is stale (AutoGather stopped or moved on) and is dropped.</summary>
+    public static readonly System.TimeSpan StaleAfter = System.TimeSpan.FromSeconds(60);
+
+    /// <param name="stageElapsed">Time since the current stage started (stall for <see cref="PostStallLandingStage.Pending"/>).</param>
+    public static PostStallLandingStep Next(bool sameNode, bool inFlight, bool transitioning, bool inInteractionRange,
+        PostStallLandingStage stage, bool pathing, System.TimeSpan stageElapsed)
+    {
+        if (!sameNode || stageElapsed >= StaleAfter)
+            return PostStallLandingStep.Done;
+        if (transitioning)
+            return PostStallLandingStep.Wait; // InFlight can clear before Jumping does.
+        if (!inFlight)
+            return PostStallLandingStep.Done;
+        return stage switch
+        {
+            PostStallLandingStage.Pending => inInteractionRange ? PostStallLandingStep.ForceLand : PostStallLandingStep.StartLanding,
+            PostStallLandingStage.Routing => pathing && stageElapsed < LandingTimeout ? PostStallLandingStep.Wait : PostStallLandingStep.ForceLand,
+            _                             => stageElapsed < LandingTimeout ? PostStallLandingStep.Wait : PostStallLandingStep.Done,
+        };
+    }
+}
+
+/// <summary>Last check on the frame that sends the node interaction.</summary>
+internal static class NodeInteractionGuard
+{
+    /// <summary>The game rejects interaction mid-jump ("Unable to execute command while jumping") and with a vanished node.</summary>
+    public static bool CanOpen(bool targetable, bool jumping)
+        => targetable && !jumping;
+}
