@@ -144,7 +144,22 @@ namespace GatherBuddy.AutoGather
         public static bool ShouldUseFlag
             => !GatherBuddy.Config.AutoGatherConfig.DisableFlagPathing;
 
-        public unsafe bool ShouldFly(Vector3 destination)
+        public bool ShouldFly(Vector3 destination)
+        {
+            if (Dalamud.Conditions[ConditionFlag.InFlight] || Dalamud.Conditions[ConditionFlag.Diving])
+            {
+                return true;
+            }
+
+            return CanFlyHere() && Dalamud.Objects.LocalPlayer is { } player
+                && Vector3.Distance(player.Position, destination) >= GatherBuddy.Config.AutoGatherConfig.MountUpDistance;
+        }
+
+        /// <summary>
+        /// The character may fly in this zone (Force Walking off, MappingTheRealm flight volume ready, Diadem or the zone's aether
+        /// currents complete), regardless of distance. Already flying or diving also counts.
+        /// </summary>
+        public static unsafe bool CanFlyHere()
         {
             if (Dalamud.Conditions[ConditionFlag.InFlight] || Dalamud.Conditions[ConditionFlag.Diving])
             {
@@ -164,8 +179,7 @@ namespace GatherBuddy.AutoGather
 
             if (Diadem.IsInside)
             {
-                return Vector3.Distance(Dalamud.Objects.LocalPlayer.Position, destination)
-                 >= GatherBuddy.Config.AutoGatherConfig.MountUpDistance;
+                return true;
             }
 
             var territory = Dalamud.ClientState.TerritoryType;
@@ -187,8 +201,7 @@ namespace GatherBuddy.AutoGather
                 return false;
             }
 
-            return playerState->IsAetherCurrentZoneComplete(aetherCurrentComp) && Vector3.Distance(Dalamud.Objects.LocalPlayer.Position, destination)
-             >= GatherBuddy.Config.AutoGatherConfig.MountUpDistance;
+            return playerState->IsAetherCurrentZoneComplete(aetherCurrentComp);
         }
 
         public unsafe Vector2? TimedNodePosition

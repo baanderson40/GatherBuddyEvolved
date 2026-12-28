@@ -25,8 +25,8 @@ public interface INativeMovementProvider
 
     /// <summary>Starts a caller-owned, same-zone route into interaction range of a live object (base ID) near
     /// <paramref name="position"/>. Range 0 uses the game's own interaction check. Completes on arrival, fault or cancellation.</summary>
-    /// <param name="allowFlight">Let the provider mount and fly (debug probe); otherwise same-zone walking only.</param>
-    Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range, bool allowFlight = false);
+    /// <param name="movement">Walk only, ride a ground mount, or mount and fly.</param>
+    Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range, NativeApproachMovement movement = NativeApproachMovement.Walk);
 
     /// <summary>Like <see cref="PathToInteractable"/>, but the provider resolves the object's placement from its own index
     /// (for objects that are not loaded yet and whose cached position is unreliable).</summary>
@@ -44,6 +44,17 @@ public interface INativeMovementProvider
 /// <param name="Player">Player position, or null while unavailable (logout, loading).</param>
 /// <param name="ProviderAvailable">The provider is still registered.</param>
 public readonly record struct NativeMoveContext(long NowMs, uint Territory, Vector3? Player, bool ProviderAvailable);
+
+/// <summary>How the provider may travel during an interaction approach (always same zone, no teleport/aethernet/warp).</summary>
+public enum NativeApproachMovement
+{
+    /// <summary>On foot; a mounted player is dismounted first.</summary>
+    Walk,
+    /// <summary>Ground mount allowed (stays mounted, mounts for long legs), no flight.</summary>
+    Mount,
+    /// <summary>Mount and flight allowed; the provider picks the landing.</summary>
+    Fly,
+}
 
 /// <summary>Terminal or current state of one GBE movement operation.</summary>
 public enum NativeMoveOutcome
@@ -81,7 +92,7 @@ public sealed class NativeMoveController
     }
 
     private sealed record Request(long Id, RequestKind Kind, Vector3[] Points, Vector3 Destination, bool Fly, uint Territory, long CreatedMs,
-        uint BaseId = 0, float Range = 0, bool ById = false, bool AllowFlight = false);
+        uint BaseId = 0, float Range = 0, bool ById = false, NativeApproachMovement Movement = NativeApproachMovement.Walk);
 
     private const int OutcomeHistory = 32;
 
@@ -268,14 +279,15 @@ public sealed class NativeMoveController
     /// current zone. The provider chooses the stopping point; <paramref name="range"/> 0 uses the game's interaction check.
     /// Replaces the current GBE move after it settles. No waypoints are reported for this operation.
     /// </summary>
-    public long ApproachInteractable(Vector3 position, uint baseId, float range, uint territory, bool allowFlight = false)
-        => QueueApproach(position, baseId, range, territory, byId: false, allowFlight);
+    public long ApproachInteractable(Vector3 position, uint baseId, float range, uint territory,
+        NativeApproachMovement movement = NativeApproachMovement.Walk)
+        => QueueApproach(position, baseId, range, territory, byId: false, movement);
 
     /// <summary>Same as <see cref="ApproachInteractable"/>, but the provider resolves the placement of <paramref name="baseId"/> itself.</summary>
     public long ApproachInteractableById(uint baseId, float range, uint territory)
         => QueueApproach(Vector3.Zero, baseId, range, territory, byId: true);
 
-    private long QueueApproach(Vector3 position, uint baseId, float range, uint territory, bool byId, bool allowFlight = false)
+    private long QueueApproach(Vector3 position, uint baseId, float range, uint territory, bool byId, NativeApproachMovement movement = NativeApproachMovement.Walk)
     {
         lock (_lock)
         {
@@ -287,7 +299,7 @@ public sealed class NativeMoveController
             }
 
             SupersedeLocked("replaced by a new move");
-            _pending = new Request(id, RequestKind.Interact, [], position, false, territory, _clock(), baseId, System.Math.Max(0, range), byId, allowFlight);
+            _pending = new Request(id, RequestKind.Interact, [], position, false, territory, _clock(), baseId, System.Math.Max(0, range), byId, movement);
             _outcomes[id] = NativeMoveOutcome.Running;
             TrimOutcomes();
             return id;
@@ -629,12 +641,12 @@ public sealed class NativeMoveController
             {
                 var task = request.ById
                     ? _provider.PathToInteractableById(request.Territory, request.BaseId, request.Range)
-                    : _provider.PathToInteractable(request.Territory, request.Destination, request.BaseId, request.Range, request.AllowFlight);
+                    : _provider.PathToInteractable(request.Territory, request.Destination, request.BaseId, request.Range, request.Movement);
                 _pending = null;
                 _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 _active = new Active(request.Id, task, null, false, request.Territory, now, request.BaseId);
                 _debug?.Invoke($"[Navigation] Native interaction approach #{request.Id} started: base ID {request.BaseId} "
-                  + $"{(request.ById ? "at its indexed placement" : $"near {request.Destination}")}, range {(request.Range > 0 ? $"{request.Range:F2}y" : "game interaction")}{(request.AllowFlight ? ", flight allowed" : string.Empty)}.");
+                  + $"{(request.ById ? "at its indexed placement" : $"near {request.Destination}")}, range {(request.Range > 0 ? $"{request.Range:F2}y" : "game interaction")}{request.Movement switch { NativeApproachMovement.Fly => ", flight allowed", NativeApproachMovement.Mount => ", ground mount allowed", _ => string.Empty }}.");
             }
             catch (Exception ex)
             {

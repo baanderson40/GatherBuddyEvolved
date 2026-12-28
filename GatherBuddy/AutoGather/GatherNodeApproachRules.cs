@@ -25,6 +25,12 @@ internal static class GatherNodeApproachRules
             && failure.Contains("No complete flight path", System.StringComparison.Ordinal)
             && Vector3.Distance(attemptStart, player) < NativeRetrySameStartDistance;
 
+    /// <summary>Flight when GBE would fly; a ground mount when already mounted or GBE would mount for the distance; else walking.</summary>
+    public static global::GatherBuddy.Plugin.Navigation.NativeApproachMovement ChooseNativeMovement(bool shouldFly, bool mounted, bool wouldMount)
+        => shouldFly ? global::GatherBuddy.Plugin.Navigation.NativeApproachMovement.Fly
+         : mounted || wouldMount ? global::GatherBuddy.Plugin.Navigation.NativeApproachMovement.Mount
+         : global::GatherBuddy.Plugin.Navigation.NativeApproachMovement.Walk;
+
     public static bool IsPathEndpointReachable(Vector3 node, Vector3 endpoint)
         => IsWithinInteractionRange(node, endpoint);
 

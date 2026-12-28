@@ -776,8 +776,8 @@ namespace GatherBuddy.Plugin
                 && !NativeInteractionRange.IsHousingDistrict(Territory);
 
             /// <summary>Native same-zone walk into the game's interaction range of a live object; returns the operation ID, 0 when unsupported.</summary>
-            internal static long ApproachInteractable(Vector3 position, uint baseId, bool allowFlight = false)
-                => CanApproachInteractable() ? MappingTheRealmNative.Movement.ApproachInteractable(position, baseId, 0, Territory, allowFlight) : 0;
+            internal static long ApproachInteractable(Vector3 position, uint baseId, NativeApproachMovement movement = NativeApproachMovement.Walk)
+                => CanApproachInteractable() ? MappingTheRealmNative.Movement.ApproachInteractable(position, baseId, 0, Territory, movement) : 0;
 
             /// <summary>Like <see cref="ApproachInteractable"/>, for an object that is not loaded yet: MTR resolves its placement
             /// from its own index. Returns 0 when unsupported.</summary>

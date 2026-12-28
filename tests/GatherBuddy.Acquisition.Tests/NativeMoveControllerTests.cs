@@ -42,11 +42,12 @@ public class NativeMoveControllerTests
             return route.Task;
         }
 
-        public readonly List<bool> FlightFlags = [];
+        public readonly List<NativeApproachMovement> Movements = [];
 
-        public Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range, bool allowFlight = false)
+        public Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range,
+            NativeApproachMovement movement = NativeApproachMovement.Walk)
         {
-            FlightFlags.Add(allowFlight);
+            Movements.Add(movement);
             if (ThrowOnMove != null)
                 throw ThrowOnMove;
             Approaches.Add((territory, position, baseId, range));
@@ -347,15 +348,19 @@ public class NativeMoveControllerTests
     }
 
     [Fact]
-    public void FlightIsOnlyAllowedWhenRequested()
+    public void MovementModeIsPassedThroughAndDefaultsToWalking()
     {
         _controller.ApproachInteractable(Vendor, VendorBaseId, 0, Zone);
         Tick();
         _provider.Finish(0);
         Tick();
-        _controller.ApproachInteractable(Vendor, VendorBaseId, 0, Zone, allowFlight: true);
+        _controller.ApproachInteractable(Vendor, VendorBaseId, 0, Zone, NativeApproachMovement.Mount);
         Tick();
-        Assert.Equal([false, true], _provider.FlightFlags);
+        _provider.Finish(1);
+        Tick();
+        _controller.ApproachInteractable(Vendor, VendorBaseId, 0, Zone, NativeApproachMovement.Fly);
+        Tick();
+        Assert.Equal([NativeApproachMovement.Walk, NativeApproachMovement.Mount, NativeApproachMovement.Fly], _provider.Movements);
     }
 
     [Fact]

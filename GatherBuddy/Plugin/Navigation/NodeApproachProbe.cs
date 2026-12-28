@@ -56,12 +56,14 @@ internal static class NodeApproachProbe
         _baseId    = target.BaseId;
         _start     = Dalamud.Objects.LocalPlayer?.Position ?? Vector3.Zero;
         _started   = DateTime.UtcNow;
-        // Probe only: MTR may mount and fly, so an airborne start tests MTR's own landing. AutoGather and other callers stay walking-only.
-        _operation = VNavmesh.Path.ApproachInteractable(target.Position, target.BaseId, allowFlight: true);
+        // Flight only where the character can fly here (no distance threshold, so short flight approaches can still be probed).
+        var movement = global::GatherBuddy.AutoGather.AutoGather.CanFlyHere() ? NativeApproachMovement.Fly
+            : Dalamud.Conditions[ConditionFlag.Mounted] ? NativeApproachMovement.Mount : NativeApproachMovement.Walk;
+        _operation = VNavmesh.Path.ApproachInteractable(target.Position, target.BaseId, movement);
         Status     = $"Approaching node {_baseId} (#{_operation}).";
         GatherBuddy.Log.Information($"[NodeApproachProbe] #{_operation}: node base {_baseId}, object {_objectId:X}, kind {target.ObjectKind}, "
           + $"position {target.Position}, player {_start} ({Vector3.Distance(_start, target.Position):F1}y), mounted {Dalamud.Conditions[ConditionFlag.Mounted]}, "
-          + $"flying {Dalamud.Conditions[ConditionFlag.InFlight]}.");
+          + $"flying {Dalamud.Conditions[ConditionFlag.InFlight]}, movement {movement}.");
     }
 
     public static void Stop()

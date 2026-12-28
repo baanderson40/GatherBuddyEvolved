@@ -25,3 +25,17 @@ public class GatherNodeNativeRetryTests
     public void OtherFailuresKeepTheSecondAttempt(string? failure)
         => Assert.False(GatherNodeApproachRules.ShouldSkipNativeRetry(failure, Start, Start));
 }
+
+public class GatherNodeNativeMovementTests
+{
+    // XIVLauncher1, Dec 27: a character without flight was mounted 96.6 y from node 31033 (Middle La Noscea); walking-only options
+    // made MTR dismount before the ground route.
+    [Theory]
+    [InlineData(true, false, false, GatherBuddy.Plugin.Navigation.NativeApproachMovement.Fly)]
+    [InlineData(false, true, false, GatherBuddy.Plugin.Navigation.NativeApproachMovement.Mount)]
+    [InlineData(false, false, true, GatherBuddy.Plugin.Navigation.NativeApproachMovement.Mount)]
+    [InlineData(false, false, false, GatherBuddy.Plugin.Navigation.NativeApproachMovement.Walk)]
+    public void ChoosesFlightGroundMountOrWalking(bool shouldFly, bool mounted, bool wouldMount,
+        GatherBuddy.Plugin.Navigation.NativeApproachMovement expected)
+        => Assert.Equal(expected, GatherNodeApproachRules.ChooseNativeMovement(shouldFly, mounted, wouldMount));
+}

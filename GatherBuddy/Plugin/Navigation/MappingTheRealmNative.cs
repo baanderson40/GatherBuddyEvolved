@@ -120,7 +120,14 @@ internal static class MappingTheRealmNative
         UseFlight        = false,
     };
 
-    /// <summary>Same as <see cref="LocalApproachOptions"/> but MTR may mount and fly (debug node probe only).</summary>
+    /// <summary>Same as <see cref="LocalApproachOptions"/> but MTR may ride a ground mount (no flight), so a mounted player is not
+    /// dismounted before a long ground approach.</summary>
+    internal static readonly MtrMovementOptions GroundMountApproachOptions = LocalApproachOptions with
+    {
+        UseMount = true,
+    };
+
+    /// <summary>Same as <see cref="LocalApproachOptions"/> but MTR may mount and fly.</summary>
     internal static readonly MtrMovementOptions FlightApproachOptions = LocalApproachOptions with
     {
         UseMount  = true,
@@ -312,8 +319,14 @@ internal static class MappingTheRealmNative
         public Task MoveAlongPath(Vector3[] points, bool fly)
             => MoveAlongPathGate.InvokeFunc(points, fly);
 
-        public Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range, bool allowFlight = false)
-            => InteractableGate.InvokeFunc(territory, position, baseId, range, allowFlight ? FlightApproachOptions : LocalApproachOptions);
+        public Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range,
+            NativeApproachMovement movement = NativeApproachMovement.Walk)
+            => InteractableGate.InvokeFunc(territory, position, baseId, range, movement switch
+            {
+                NativeApproachMovement.Fly   => FlightApproachOptions,
+                NativeApproachMovement.Mount => GroundMountApproachOptions,
+                _                            => LocalApproachOptions,
+            });
 
         public Task PathToInteractableById(uint territory, uint baseId, float range)
             => InteractableByIdGate.InvokeFunc(territory, baseId, range, LocalApproachOptions);

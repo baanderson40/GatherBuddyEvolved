@@ -358,9 +358,13 @@ namespace GatherBuddy.AutoGather
             _nodeNativeStopReason = null;
             _nodeNativeStall.Reset();
             _nodeNativeStarted   = DateTime.UtcNow;
-            _nodeNativeOperation = VNavmesh.Path.ApproachInteractable(node.Position, node.BaseId, allowFlight: true);
+            // Flight only where GBE itself would fly (aether currents, Force Walking, MTR flight volume, mount-up distance);
+            // otherwise MTR walks. Already airborne: MTR may keep flying and lands itself.
+            var movement = NativeNodeApproachMovement(node.Position);
+            _nodeNativeOperation = VNavmesh.Path.ApproachInteractable(node.Position, node.BaseId, movement);
             GatherBuddy.Log.Debug($"[AutoGather] Native node approach #{_nodeNativeOperation} to node {node.BaseId} at {node.Position} "
-              + $"({hSeparation:F1}y, attempt {_nodeNativeAttempts}/2, mounted {Dalamud.Conditions[ConditionFlag.Mounted]}, flying {Dalamud.Conditions[ConditionFlag.InFlight]}).");
+              + $"({hSeparation:F1}y, attempt {_nodeNativeAttempts}/2, mounted {Dalamud.Conditions[ConditionFlag.Mounted]}, flying {Dalamud.Conditions[ConditionFlag.InFlight]}, "
+              + $"movement {movement}).");
             AutoStatus = "Approaching node (MappingTheRealm)...";
             return true;
         }
@@ -422,6 +426,21 @@ namespace GatherBuddy.AutoGather
             || Dalamud.Conditions[ConditionFlag.Mounting]
             || Dalamud.Conditions[ConditionFlag.Mounting71]
             || Dalamud.Conditions[ConditionFlag.MountOrOrnamentTransition];
+
+        /// <summary>
+        /// Fly where GBE itself would fly. Otherwise ride a ground mount when already mounted (so MTR does not dismount before a long
+        /// ground leg; Mor Dhona/Middle La Noscea without flight) or when GBE would mount for this distance; else walk.
+        /// </summary>
+        private NativeApproachMovement NativeNodeApproachMovement(Vector3 destination)
+        {
+            if (ShouldFly(destination))
+                return NativeApproachMovement.Fly;
+            var mounted = Dalamud.Conditions[ConditionFlag.Mounted];
+            var wouldMount = !GatherBuddy.Config.AutoGatherConfig.ForceWalking
+                && Vector2.Distance(destination.ToVector2(), Player.Position.ToVector2()) >= GatherBuddy.Config.AutoGatherConfig.MountUpDistance
+                && CanMount();
+            return GatherNodeApproachRules.ChooseNativeMovement(false, mounted, wouldMount);
+        }
 
         /// <summary>The node the running native approach targets, while it is still loaded and targetable.</summary>
         private IGameObject? FindPinnedNativeNode()

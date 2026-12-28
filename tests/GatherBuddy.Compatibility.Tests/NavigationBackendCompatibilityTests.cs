@@ -103,6 +103,9 @@ public sealed class NavigationBackendCompatibilityTests
         Assert.Contains("ShouldSkipNativeRetry", native);
         Assert.Contains("FindPinnedNativeNode", native);
         Assert.Contains("IsOperationExecuting", native);
+        Assert.Contains("NativeNodeApproachMovement", native); // Fly / ground mount / walk.
+        Assert.Contains("ShouldFly", Calls("AutoGather", "NativeNodeApproachMovement"));
+        Assert.Contains("CanFlyHere", Calls("NodeApproachProbe", "Start"));
         Assert.Contains("Update", native); // Stall tracker sample.
         Assert.DoesNotContain("Stop", native); // Only StopOperation of its own operation.
         Assert.Contains("ApproachInteractable", Calls("NodeApproachProbe", "Start"));
