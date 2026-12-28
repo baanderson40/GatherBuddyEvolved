@@ -25,7 +25,8 @@ public unsafe partial class FishingParser : IDisposable
 
     public FishingParser(IGameInteropProvider provider)
     {
-        FishingSpotNames = SetupFishingSpotNames();
+        FishingSpotNames      = SetupFishingSpotNames(false);
+        OceanFishingSpotNames = SetupFishingSpotNames(true);
 
         (_catchHook, _hookHook) = HookInitialization.CreatePair(
             () => CreateFishingHook(provider, "AgentCatch.UpdateCatch",

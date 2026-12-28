@@ -17,6 +17,8 @@ public class AHConditionSet
 
 public class AHConditionGroup
 {
+    public const int CombineAny = 1;
+
     [JsonProperty("m")]
     public int CombineMode { get; set; }
 
@@ -43,4 +45,17 @@ public class AHCondition
         Type = type;
         Parameters = parameters;
     }
+
+    /// <summary>AutoHook <c>IntuitionActiveCD</c>: true while Fisher's Intuition is up, or while it is down when <paramref name="active"/> is false.</summary>
+    public static AHCondition IntuitionActive(bool active)
+        => new("IntuitionActiveCD", active ? [] : new Dictionary<string, object> { ["inv"] = true });
+
+    /// <summary>AutoHook <c>FishCountCD</c>: fish-caught counter for <paramref name="fishId"/> compared with <paramref name="count"/>.</summary>
+    public static AHCondition FishCount(uint fishId, int count, string op)
+        => new("FishCountCD", new Dictionary<string, object>
+        {
+            ["id"]  = fishId,
+            ["val"] = count,
+            ["op"]  = op,
+        });
 }

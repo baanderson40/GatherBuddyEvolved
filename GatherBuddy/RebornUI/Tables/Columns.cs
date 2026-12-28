@@ -13,7 +13,8 @@ namespace GatherBuddy.RebornUI.Tables;
 public class Column<TItem>
 {
     public string Label = string.Empty;
-    public ImGuiTableColumnFlags Flags = ImGuiTableColumnFlags.NoResize;
+    // Resizing is decided by the table (ImGuiTableFlags.Resizable); columns opt out individually.
+    public ImGuiTableColumnFlags Flags = ImGuiTableColumnFlags.None;
 
     public virtual float Width
         => -1f;
@@ -48,9 +49,6 @@ public class Column<TItem>
 
 public class ColumnString<TItem> : Column<TItem>
 {
-    public ColumnString()
-        => Flags &= ~ImGuiTableColumnFlags.NoResize;
-
     public string FilterValue = string.Empty;
     protected Regex? FilterRegex;
 

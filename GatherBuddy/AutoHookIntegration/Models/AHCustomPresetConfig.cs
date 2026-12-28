@@ -32,19 +32,23 @@ public class AHCustomPresetConfig
         PresetName = name;
     }
 
-    public void SetIntuitionSwap(bool onGain, string presetName)
+    /// <summary>
+    /// Adds an Extra trigger that swaps to <paramref name="presetName"/> (and <paramref name="baitId"/> when non-zero) once
+    /// Fisher's Intuition is gained (<paramref name="onGain"/>) or lost, resetting AutoHook's fish-caught counters.
+    /// Any existing Extra configuration (such as Force Bait Swap) is kept.
+    /// </summary>
+    public void SetIntuitionSwap(bool onGain, string presetName, uint baitId = 0)
     {
         ExtraCfg ??= new AHExtraCfg();
         ExtraCfg.Enabled = true;
-        if (onGain)
+        ExtraCfg.Triggers.Add(new AHExtraTrigger
         {
-            ExtraCfg.SwapPresetIntuitionGain = true;
-            ExtraCfg.PresetToSwapIntuitionGain = presetName;
-        }
-        else
-        {
-            ExtraCfg.SwapPresetIntuitionLost = true;
-            ExtraCfg.PresetToSwapIntuitionLost = presetName;
-        }
+            ConditionSet           = new AHConditionSet { Groups = [new AHConditionGroup { Conditions = [AHCondition.IntuitionActive(onGain)] }] },
+            SwapPreset             = true,
+            PresetToSwap           = presetName,
+            SwapBait               = baitId != 0,
+            BaitToSwap             = baitId != 0 ? new AHBaitFishClass(baitId) : new AHBaitFishClass(),
+            ResetFishCaughtCounter = true,
+        });
     }
 }

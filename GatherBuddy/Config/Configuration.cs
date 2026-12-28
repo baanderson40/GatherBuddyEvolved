@@ -44,7 +44,6 @@ public partial class Configuration : IPluginConfiguration
     // General Config
     public bool OpenOnStart { get; set; } = false;
     public bool MainWindowLockResize { get; set; } = false;
-    public bool CloseOnEscape { get; set; } = true;
     public bool UseGearChange { get; set; } = true;
     public bool UseTeleport { get; set; } = true;
     public bool UseCoordinates { get; set; } = true;

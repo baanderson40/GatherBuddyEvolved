@@ -48,6 +48,14 @@ public sealed class ConfigurationSettingsCompatibilityTests
     }
 
     [Fact]
+    public void ConfigWithRemovedCloseOnEscapeKeyStillLoads()
+    {
+        var config = JsonConvert.DeserializeObject<Configuration>("{ \"CloseOnEscape\": false, \"OpenOnStart\": true }")!;
+        Assert.True(config.OpenOnStart);
+        Assert.DoesNotContain("CloseOnEscape", JsonConvert.SerializeObject(config));
+    }
+
+    [Fact]
     public void NewConfigurationKeepsAdaptiveCollectabilityDefaultAtTierThree()
         => Assert.Equal(3, new Configuration().RaphaelSolverConfig.AdaptiveCollectabilityTier);
 }
