@@ -70,6 +70,12 @@ namespace GatherBuddy.AutoGather
         private ulong    _nodeNativePinLogged;  // Last other node logged as ignored while pinned.
         private string?  _nodeNativeStopReason; // GBE stopped the approach for this reason (stalled / timed out); falls back without retry.
         private readonly NativeApproachStallTracker _nodeNativeStall = new();
+        // MappingTheRealm walking approach to the Diadem entrance NPC in the Firmament.
+        private long     _diademNpcOperation;
+        private ulong    _diademNpcObjectId;
+        private int      _diademNpcAttempts;
+        private DateTime _diademNpcStarted;
+        private bool     _diademNpcTimedOut;
         // Stalled native approach stopped in flight: land beside this node before opening it.
         private ulong    _nodeStallLandObjectId;
         private DateTime _nodeStallLandStarted;

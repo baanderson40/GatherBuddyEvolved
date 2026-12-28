@@ -112,6 +112,18 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void DiademNpcUsesTheNativeInteractionApproachOnMappingTheRealm()
+    {
+        var native = Calls("AutoGather", "TryNativeDiademNpcApproach");
+        Assert.Contains("ApproachInteractable", native);
+        Assert.Contains("OutcomeOf", native);
+        Assert.Contains("IsOperationSettled", native);
+        Assert.Contains("IsReady", native);
+        Assert.DoesNotContain("Stop", native); // Only StopOperation of its own operation.
+        Assert.DoesNotContain("Force", native); // No Advanced Unstuck loop.
+    }
+
+    [Fact]
     public void AethernetSourceApproachLetsTheNativeRouteFinish()
     {
         Assert.Contains("UpdateNativeSourceApproach", Calls("VendorNavigator", "PrepareAethernetSource"));

@@ -17,4 +17,11 @@ public static class NativeApproachRules
         && liveObjectId == expectedObjectId
         && grounded
         && nativeResult > 0;
+
+    /// <summary>
+    /// Whether a settled approach spends a retry. A stop GBE did not request for this approach (an AutoRetainer handoff or another
+    /// caller stopping navigation) is an interruption, not a pathing failure; GBE's own stall or timeout stop still counts.
+    /// </summary>
+    public static bool CountsAsAttempt(NativeMoveOutcome outcome, bool stoppedByApproach)
+        => outcome != NativeMoveOutcome.Stopped || stoppedByApproach;
 }

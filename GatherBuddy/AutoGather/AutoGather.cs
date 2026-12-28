@@ -1369,7 +1369,14 @@ namespace GatherBuddy.AutoGather
                 var selectYesNoAddon = Dalamud.GameGui.GetAddonByName("SelectYesno");
                 var contentsFinderConfirmAddon = Dalamud.GameGui.GetAddonByName("ContentsFinderConfirm");
                 GatherBuddy.Log.Verbose($"Addons: {selectStringAddon}, {talkAddon}, {selectYesNoAddon}, {contentsFinderConfirmAddon}");
-                if (dutyNpc != null && dutyNpc.Position.DistanceToPlayer() > 3)
+                // MappingTheRealm: walking PathToInteractable lets MTR pick an interaction-valid stop; the game's range check
+                // for this NPC replaces the 3-yalm distance. Legacy backends keep the coordinate approach below.
+                if (dutyNpc != null && TryNativeDiademNpcApproach(dutyNpc))
+                {
+                    return;
+                }
+
+                if (dutyNpc != null && !VNavmesh.Path.CanApproachInteractable() && dutyNpc.Position.DistanceToPlayer() > 3)
                 {
                     AutoStatus = "Moving to Diadem NPC...";
                     var point = VNavmesh.Query.Mesh.NearestPoint(dutyNpc.Position, 10, 10000).GetValueOrDefault(dutyNpc.Position);

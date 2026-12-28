@@ -510,3 +510,15 @@ public class NativeApproachRulesTests
         Assert.False(NativeApproachRules.IsReady(true, 0, 0, grounded: true, nativeResult: 1));
     }
 }
+
+public class NativeApproachAttemptTests
+{
+    // Dec 27 20:33: an AutoRetainer handoff stopped the Diadem NPC approach after 2 s, and that stop spent one of two attempts.
+    [Theory]
+    [InlineData(NativeMoveOutcome.Stopped, false, false)]
+    [InlineData(NativeMoveOutcome.Stopped, true, true)]
+    [InlineData(NativeMoveOutcome.Failed, false, true)]
+    [InlineData(NativeMoveOutcome.Completed, false, true)]
+    public void OnlyGbeOwnStopsAndRealOutcomesSpendAnAttempt(NativeMoveOutcome outcome, bool stoppedByApproach, bool expected)
+        => Assert.Equal(expected, NativeApproachRules.CountsAsAttempt(outcome, stoppedByApproach));
+}

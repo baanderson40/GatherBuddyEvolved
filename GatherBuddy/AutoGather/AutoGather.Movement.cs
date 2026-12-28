@@ -295,6 +295,14 @@ namespace GatherBuddy.AutoGather
                     return pinnedOther;
                 }
 
+                if (!NativeApproachRules.CountsAsAttempt(outcome, stopReason != null))
+                {
+                    // Interrupted (AutoRetainer handoff, another stop): retry later without spending an attempt.
+                    --_nodeNativeAttempts;
+                    GatherBuddy.Log.Debug($"[AutoGather] Native node approach to node {node.BaseId} was interrupted; not counted as an attempt.");
+                    return pinnedOther;
+                }
+
                 var failure = VNavmesh.Path.LastFailure();
                 if (stopReason != null)
                 {
@@ -417,6 +425,109 @@ namespace GatherBuddy.AutoGather
                     _nodeStallLandObjectId = 0;
                     return false;
             }
+        }
+
+        /// <summary>
+        /// On MappingTheRealm, walk to the Diadem entrance NPC with <c>PathToInteractable</c> (walking only) instead of a projected
+        /// coordinate: in the Firmament the coordinate near the NPC returned no route and looped Advanced Unstuck. Waits for the
+        /// ground mesh, lets the route settle, and hands over to the duty dialog once the game allows interaction with this exact
+        /// NPC. Two failed approaches stop AutoGather with an error. True while the approach owns the tick.
+        /// </summary>
+        private bool TryNativeDiademNpcApproach(IGameObject npc)
+        {
+            if (!VNavmesh.Path.CanApproachInteractable())
+                return false;
+            // Talking to the NPC or waiting on the duty queue: never start a route over the dialog.
+            if (_diademNpcOperation == 0 && (Dalamud.Conditions[ConditionFlag.OccupiedInQuestEvent] || _diademQueuingInProgress))
+                return false;
+
+            var id = npc.GameObjectId;
+            if (_diademNpcObjectId != id)
+            {
+                if (_diademNpcOperation != 0)
+                {
+                    VNavmesh.Path.StopOperation(_diademNpcOperation);
+                    if (!VNavmesh.Path.IsOperationSettled(_diademNpcOperation))
+                        return true;
+                }
+
+                _diademNpcOperation = 0;
+                _diademNpcObjectId  = id;
+                _diademNpcAttempts  = 0;
+            }
+
+            if (_diademNpcOperation != 0)
+            {
+                var outcome = VNavmesh.Path.OutcomeOf(_diademNpcOperation);
+                if (outcome == NativeMoveOutcome.Running)
+                {
+                    if ((DateTime.UtcNow - _diademNpcStarted).TotalSeconds > 60)
+                    {
+                        GatherBuddy.Log.Warning($"[AutoGather] Diadem NPC approach #{_diademNpcOperation} timed out; stopping it.");
+                        _diademNpcTimedOut = true;
+                        VNavmesh.Path.StopOperation(_diademNpcOperation);
+                    }
+
+                    AutoStatus = "Moving to Diadem NPC (MappingTheRealm)...";
+                    return true;
+                }
+
+                if (!VNavmesh.Path.IsOperationSettled(_diademNpcOperation))
+                    return true;
+
+                var ready = outcome == NativeMoveOutcome.Completed && NativeInteractionRange.IsReady(npc, id);
+                GatherBuddy.Log.Debug($"[AutoGather] Diadem NPC approach #{_diademNpcOperation} {outcome}: distance={npc.Position.DistanceToPlayer():F2}; "
+                  + $"native range={NativeInteractionRange.NativeResult(id)}; grounded={NativeInteractionRange.IsGrounded()}; ready={ready}"
+                  + (outcome == NativeMoveOutcome.Completed ? string.Empty : $"; failure={VNavmesh.Path.LastFailure() ?? "stopped"}"));
+                _diademNpcOperation = 0;
+                if (ready)
+                    return false;
+                if (!NativeApproachRules.CountsAsAttempt(outcome, _diademNpcTimedOut))
+                {
+                    --_diademNpcAttempts;
+                    GatherBuddy.Log.Debug("[AutoGather] Diadem NPC approach was interrupted (not by GBE's timeout); not counted as an attempt.");
+                    return true;
+                }
+
+                if (_diademNpcAttempts >= 2)
+                {
+                    Communicator.PrintError($"[{GatherBuddy.DisplayName}] Could not reach the Diadem entrance NPC with MappingTheRealm: "
+                        + $"{VNavmesh.Path.LastFailure() ?? "not in interaction range after the route"}.");
+                    _diademNpcObjectId = 0;
+                    AbortAutoGather();
+                    return true;
+                }
+
+                return true; // Retry on the next tick.
+            }
+
+            if (NativeInteractionRange.IsReady(npc, id))
+                return false; // In range: the duty dialog flow takes over.
+
+            if (!VNavmesh.Nav.IsReady())
+            {
+                AutoStatus = VNavmesh.Nav.ReadinessText();
+                return true;
+            }
+
+            if (VNavmesh.IsForeignRouteActive())
+            {
+                AutoStatus = "Waiting for another MappingTheRealm route to finish...";
+                return true;
+            }
+
+            if (_diademNpcAttempts >= 2)
+                return true;
+
+            StopNavigation();
+            ++_diademNpcAttempts;
+            _diademNpcTimedOut  = false;
+            _diademNpcStarted   = DateTime.UtcNow;
+            _diademNpcOperation = VNavmesh.Path.ApproachInteractable(npc.Position, npc.BaseId);
+            GatherBuddy.Log.Debug($"[AutoGather] Diadem NPC approach #{_diademNpcOperation} to {npc.BaseId} at {npc.Position} "
+              + $"({npc.Position.DistanceToPlayer():F1}y, attempt {_diademNpcAttempts}/2).");
+            AutoStatus = "Moving to Diadem NPC (MappingTheRealm)...";
+            return true;
         }
 
         /// <summary>Mid-jump or mounting: positions are not stall-progress samples.</summary>
