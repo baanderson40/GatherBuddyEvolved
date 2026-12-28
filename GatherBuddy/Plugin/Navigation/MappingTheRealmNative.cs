@@ -282,6 +282,22 @@ internal static class MappingTheRealmNative
     public static bool IsForeignRouteActive()
         => IsPathing() && !Query(() => PathingForCallerGate.InvokeFunc(), true, "IsPathingForCaller");
 
+    /// <summary>MTR's local follower is moving the character (any owner, with or without a route).</summary>
+    public static bool IsMoving()
+        => Query(() => MovingGate.InvokeFunc(), false, "IsMoving");
+
+    /// <summary>
+    /// <see cref="IsForeignRouteActive"/>, or MTR moving the character without any route (standalone <c>/mtr moveto</c> and
+    /// similar) while GBE owns no movement (<paramref name="ownMovementActive"/>).
+    /// </summary>
+    public static bool IsForeignMovementActive(bool ownMovementActive)
+    {
+        var pathing = IsPathing();
+        var mine    = Query(() => PathingForCallerGate.InvokeFunc(), true, "IsPathingForCaller");
+        var moving  = !pathing && IsMoving();
+        return NativeApproachRules.IsForeignMovement(pathing, mine, moving, ownMovementActive);
+    }
+
     public static bool IsPathfinding()
         => Query(() => PathfindingGate.InvokeFunc(), false, "IsPathfinding");
 

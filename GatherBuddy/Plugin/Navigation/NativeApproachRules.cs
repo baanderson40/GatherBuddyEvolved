@@ -32,4 +32,12 @@ public static class NativeApproachRules
     /// </summary>
     public static bool UseNativeGroundMoveTo(bool mappingTheRealm, bool moveToRegistered, bool jumpsReady, bool fly, int waypointCount)
         => mappingTheRealm && moveToRegistered && jumpsReady && !fly && waypointCount > 0;
+
+    /// <summary>
+    /// MappingTheRealm is moving the character for someone else: a route owned by another caller (a /mtr travel route, another
+    /// plugin), or local movement with no route at all (<c>/mtr moveto</c>, <c>movetarget</c>, <c>flyflag</c>...) while GBE owns
+    /// no movement of its own (<paramref name="ownMovementActive"/>: running, planning or still settling).
+    /// </summary>
+    public static bool IsForeignMovement(bool pathing, bool pathingForCaller, bool moving, bool ownMovementActive)
+        => pathing ? !pathingForCaller : moving && !pathingForCaller && !ownMovementActive;
 }

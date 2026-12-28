@@ -578,4 +578,15 @@ public class NativeGroundMoveToTests
     [InlineData(true, true, true, false, 0, false)]  // No endpoint.
     public void OnlyPlainGroundLegsWithJumpsUseNativeMoveTo(bool mtr, bool moveTo, bool jumps, bool fly, int count, bool expected)
         => Assert.Equal(expected, NativeApproachRules.UseNativeGroundMoveTo(mtr, moveTo, jumps, fly, count));
+
+    [Theory]
+    [InlineData(true, false, false, false, true)]  // Another caller's route (/mtr travel, another plugin).
+    [InlineData(true, true, true, true, false)]    // GBE's own route.
+    [InlineData(false, false, true, false, true)]  // Standalone /mtr moveto: moving with no route, GBE idle.
+    [InlineData(false, false, true, true, false)]  // GBE's own MoveAlongPath or a stopped move still settling.
+    [InlineData(false, true, true, false, false)]  // MTR still attributes the movement to GBE.
+    [InlineData(false, false, false, false, false)] // Nothing moving.
+    public void ForeignMovementIncludesStandaloneMtrMovementOnlyWhileGbeOwnsNone(bool pathing, bool mine, bool moving, bool own,
+        bool expected)
+        => Assert.Equal(expected, NativeApproachRules.IsForeignMovement(pathing, mine, moving, own));
 }

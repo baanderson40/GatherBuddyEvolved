@@ -113,6 +113,7 @@ namespace GatherBuddy.AutoGather
         private int _consecutiveAmissCount = 0;
         private DateTime _stuckAtSpotStartTime = DateTime.MinValue;
         private DateTime _lastJiggleTime = DateTime.MinValue;
+        private DateTime _lastForeignMovementLog = DateTime.MinValue;
         private readonly Dictionary<GatherTarget, int> _jiggleAttempts = [];
         private readonly Dictionary<GatherTarget, DateTime> _fishingSpotArrivalTime = [];
         private GatherTarget? _fishingApproachTarget;
@@ -689,6 +690,27 @@ namespace GatherBuddy.AutoGather
 
             if (HandleFishingCollectable())
             {
+                return;
+            }
+
+            // Never travel, teleport or start a route while MappingTheRealm moves the character for someone else. GBE's own
+            // route (if any) was replaced: forget it without a stop command, which on the vnavmesh backend could reach MTR's
+            // legacy bridge and stop the other movement. Planning resumes once that movement ends.
+            if (!IsGathering && GatherBuddy.Config.AutoGatherConfig.UseNavigation && VNavmesh.IsForeignRouteActive())
+            {
+                if (CurrentDestination != default)
+                {
+                    StopPathfinding();
+                    _navState    = default;
+                    _replacedNav = null;
+                }
+                if ((DateTime.UtcNow - _lastForeignMovementLog).TotalSeconds >= 10)
+                {
+                    _lastForeignMovementLog = DateTime.UtcNow;
+                    GatherBuddy.Log.Debug("[AutoGather] MappingTheRealm is moving the character for someone else; waiting.");
+                }
+
+                AutoStatus = "Waiting for another MappingTheRealm route to finish...";
                 return;
             }
 

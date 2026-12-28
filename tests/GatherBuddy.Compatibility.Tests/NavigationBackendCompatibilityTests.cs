@@ -67,6 +67,14 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void AutoGatherWaitsForForeignMtrMovementIncludingStandaloneMoves()
+    {
+        Assert.Contains("IsForeignRouteActive", Calls("AutoGather", "DoAutoGather"));
+        Assert.Contains("IsForeignMovementActive", Calls("VNavmesh", "IsForeignRouteActive"));
+        Assert.Contains("IsMoving", Calls("VNavmesh", "IsNavigationBusy"));
+    }
+
+    [Fact]
     public void RepairNavigationNeverRestartsDuringSearchOrForeignRoute()
     {
         Assert.Contains("IsForeignRouteActive", Calls("RepairNPCNavigator", "UpdateNavigating"));

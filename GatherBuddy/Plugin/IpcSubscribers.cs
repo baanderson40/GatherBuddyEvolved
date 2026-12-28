@@ -325,12 +325,23 @@ namespace GatherBuddy.Plugin
         {
             if (Enabled && (Path.IsRunning() || SimpleMove.PathfindInProgress() || Nav.PathfindInProgress()))
                 return true;
-            return MappingTheRealmNative.Available && MappingTheRealmNative.IsPathing();
+            return MappingTheRealmNative.Available && (MappingTheRealmNative.IsPathing() || MappingTheRealmNative.IsMoving());
         }
 
-        /// <summary>A MappingTheRealm route GBE does not own (user /mtr route, another plugin). Never stopped by GBE.</summary>
+        /// <summary>
+        /// MappingTheRealm moves the character for someone else: a route GBE does not own (user /mtr route, another plugin), or
+        /// standalone MTR movement with no route (<c>/mtr moveto</c>) while GBE has no movement of its own. Never stopped by GBE.
+        /// </summary>
         internal static bool IsForeignRouteActive()
-            => MappingTheRealmNative.Available && MappingTheRealmNative.IsForeignRouteActive();
+        {
+            if (!MappingTheRealmNative.Available)
+                return false;
+            if (MappingTheRealmNative.IsForeignRouteActive())
+                return true;
+            // GBE's own movement on any backend (vnavmesh may be MTR's legacy bridge), including an MTR move still settling.
+            var own = MappingTheRealmNative.Movement.IsBusy || Enabled && (Path.IsRunning() || SimpleMove.PathfindInProgress());
+            return MappingTheRealmNative.IsForeignMovementActive(own);
+        }
 
         private static uint Territory
             => global::GatherBuddy.Dalamud.ClientState.TerritoryType;
