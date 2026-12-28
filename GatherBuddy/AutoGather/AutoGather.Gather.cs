@@ -8,6 +8,7 @@ using GatherBuddy.AutoGather.Helpers;
 using GatherBuddy.AutoGather.Lists;
 using GatherBuddy.Classes;
 using GatherBuddy.Helpers;
+using GatherBuddy.Plugin.Navigation;
 using GatherBuddy.Utilities;
 using System;
 using System.Collections.Generic;
@@ -32,14 +33,21 @@ namespace GatherBuddy.AutoGather
             TaskManager.Enqueue(() =>
             {
                 // Final guard on the frame that sends the command: InFlight can clear before Jumping does (node 31317).
+                // After an explicit MTR landing failure, also require grounded and in the game's range on this frame.
+                var landingRequired = _nodeLandingRequiredObjectId == gameObject.GameObjectId;
                 _nodeInteractionSkipped = !NodeInteractionGuard.CanOpen(gameObject.IsTargetable,
-                    Dalamud.Conditions[ConditionFlag.Jumping] || Dalamud.Conditions[ConditionFlag.Jumping61]);
+                    Dalamud.Conditions[ConditionFlag.Jumping] || Dalamud.Conditions[ConditionFlag.Jumping61],
+                    landingRequired, NativeInteractionRange.IsGrounded(),
+                    NativeInteractionRange.NativeResult(gameObject.GameObjectId) == 1);
                 if (_nodeInteractionSkipped)
                 {
-                    GatherBuddy.Log.Debug($"Deferring node interaction: targetable={gameObject.IsTargetable}, "
+                    GatherBuddy.Log.Debug($"Deferring node interaction: targetable={gameObject.IsTargetable}, landing required={landingRequired}, "
                         + $"Conditions: {string.Join(' ', Dalamud.Conditions.AsReadOnlySet())}.");
                     return;
                 }
+
+                if (landingRequired)
+                    _nodeLandingRequiredObjectId = 0;
 
                 _lastNodeInteractionTime = Environment.TickCount64;
                 targetSystem->OpenObjectInteraction((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)gameObject.Address);

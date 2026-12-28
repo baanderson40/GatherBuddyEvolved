@@ -112,6 +112,27 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void GroundCoordinateLegsOptIntoNativeMoveToAndFlightKeepsWaypoints()
+    {
+        var handle = Calls("AutoGather", "HandlePathfinding");
+        Assert.Contains("MoveToGroundEndpoint", handle); // Plain ground legs: MTR MoveTo keeps planned jumps.
+        Assert.Contains("Invoke", handle);               // Flight legs still follow their waypoints (Path.MoveTo delegate).
+    }
+
+    [Fact]
+    public void NodeLandingFailureUsesThisOperationsFailureAndLandsBeforeOpening()
+    {
+        var native = Calls("AutoGather", "TryNativeNodeApproach");
+        Assert.Contains("FailureOf", native);
+        Assert.Contains("IsLandingFailure", native);
+        var move = Calls("AutoGather", "MoveToCloseNode");
+        Assert.Contains("HandleLandingRequirement", move);
+        var requirement = Calls("AutoGather", "HandleLandingRequirement");
+        Assert.Contains("MarkFailed", requirement); // Still airborne: skip the spawn, never open in flight.
+        Assert.DoesNotContain("EnqueueNodeInteraction", requirement);
+    }
+
+    [Fact]
     public void DiademNpcUsesTheNativeInteractionApproachOnMappingTheRealm()
     {
         var native = Calls("AutoGather", "TryNativeDiademNpcApproach");

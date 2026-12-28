@@ -31,6 +31,8 @@ internal static class MappingTheRealmNative
     private static readonly ICallGateSubscriber<Vector3, bool, float, Vector3?>                                    FloorGate;
     private static readonly ICallGateSubscriber<Vector3, Vector3, bool, CancellationToken, Task<Vector3[]>>        PathGate;
     private static readonly ICallGateSubscriber<Vector3[], bool, Task>                                             MoveAlongPathGate;
+    private static readonly ICallGateSubscriber<Vector3, bool, Task>                                               MoveToGate;
+    private static readonly ICallGateSubscriber<Vector3?>                                                          MapFlagGate;
     private static readonly ICallGateSubscriber<object>                                                            StopGate;
     private static readonly ICallGateSubscriber<(string Code, string Message, string Report)>                       LastFailureGate;
     private static readonly ICallGateSubscriber<string>                                                            NavigationStatusGate;
@@ -64,6 +66,8 @@ internal static class MappingTheRealmNative
         FloorGate            = pi.GetIpcSubscriber<Vector3, bool, float, Vector3?>("MappingTheRealm.GetFloor");
         PathGate             = pi.GetIpcSubscriber<Vector3, Vector3, bool, CancellationToken, Task<Vector3[]>>("MappingTheRealm.CalculatePath");
         MoveAlongPathGate    = pi.GetIpcSubscriber<Vector3[], bool, Task>("MappingTheRealm.MoveAlongPath");
+        MoveToGate           = pi.GetIpcSubscriber<Vector3, bool, Task>("MappingTheRealm.MoveTo");
+        MapFlagGate          = pi.GetIpcSubscriber<Vector3?>("MappingTheRealm.GetMapFlagPosition");
         StopGate             = pi.GetIpcSubscriber<object>("MappingTheRealm.Stop");
         LastFailureGate      = pi.GetIpcSubscriber<(string Code, string Message, string Report)>("MappingTheRealm.GetLastRouteFailure");
         NavigationStatusGate = pi.GetIpcSubscriber<string>("MappingTheRealm.GetNavigationStatus");
@@ -97,6 +101,18 @@ internal static class MappingTheRealmNative
     /// provides coordinate navigation.</summary>
     public static bool CanApproachInteractables
         => Available && Query(() => InteractableGate.HasFunction, false, "PathToInteractable");
+
+    /// <summary>MTR registers <c>MoveTo</c> (plans and follows its own route). Optional: only the debug ground-route probe uses it.</summary>
+    public static bool CanNativeMoveTo
+        => Available && Query(() => MoveToGate.HasFunction, false, "MoveTo");
+
+    /// <summary>MTR's ground mesh in this zone has jumps ready and MTR's jump setting allows them.</summary>
+    public static bool AreJumpsReady()
+        => MeshStatus() is { JumpsReady: true } status && status.TerritoryId == Dalamud.ClientState.TerritoryType;
+
+    /// <summary>Map flag in the current zone, resolved by MTR to a floor point; null without a flag or the IPC.</summary>
+    public static Vector3? MapFlagPosition()
+        => Available ? Query(() => MapFlagGate.HasFunction ? MapFlagGate.InvokeFunc() : null, null, "GetMapFlagPosition") : null;
 
     /// <summary>MTR also registers <c>PathToInteractableById</c> (placement from MTR's own NPC/object index).</summary>
     public static bool CanApproachInteractablesById
@@ -318,6 +334,9 @@ internal static class MappingTheRealmNative
 
         public Task MoveAlongPath(Vector3[] points, bool fly)
             => MoveAlongPathGate.InvokeFunc(points, fly);
+
+        public Task MoveTo(Vector3 destination, bool fly)
+            => MoveToGate.InvokeFunc(destination, fly);
 
         public Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range,
             NativeApproachMovement movement = NativeApproachMovement.Walk)

@@ -354,6 +354,7 @@ public partial class GatherBuddy : IAsyncDalamudPlugin
         Config.SaveIfDirty();
         global::GatherBuddy.Plugin.Navigation.MappingTheRealmNative.Update();
         global::GatherBuddy.Plugin.Navigation.NodeApproachProbe.Update();
+        global::GatherBuddy.Plugin.Navigation.GroundRouteProbe.Update();
         _craftingLogMaterialsPane?.RestoreAfterCrafting();
         Ipc?.UpdateVendorPurchases();
         CraftingGatherBridge.UpdateTrackedCraftingRun();

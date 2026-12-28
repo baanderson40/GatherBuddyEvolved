@@ -24,4 +24,12 @@ public static class NativeApproachRules
     /// </summary>
     public static bool CountsAsAttempt(NativeMoveOutcome outcome, bool stoppedByApproach)
         => outcome != NativeMoveOutcome.Stopped || stoppedByApproach;
+
+    /// <summary>
+    /// A searched ground path is handed to MappingTheRealm's own <c>MoveTo</c> (plans and follows inside MTR, so planned jumps are
+    /// kept) instead of <c>MoveAlongPath</c>, which follows plain points and drops them. Only for ground legs whose caller cares about
+    /// the endpoint, not the exact points, and only when MTR registers <c>MoveTo</c> and has jumps ready in this zone.
+    /// </summary>
+    public static bool UseNativeGroundMoveTo(bool mappingTheRealm, bool moveToRegistered, bool jumpsReady, bool fly, int waypointCount)
+        => mappingTheRealm && moveToRegistered && jumpsReady && !fly && waypointCount > 0;
 }

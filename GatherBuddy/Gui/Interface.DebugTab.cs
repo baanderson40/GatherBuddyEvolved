@@ -1222,6 +1222,22 @@ public partial class Interface
             Plugin.Navigation.NodeApproachProbe.Stop();
         ImGui.SameLine();
         ImGui.Text($"Probe: {Plugin.Navigation.NodeApproachProbe.Status}");
+        // Ground route comparison: GBE waypoint follow (CalculatePath + MoveAlongPath) vs MTR MoveTo, same flag, fly=false.
+        if (ImGui.Button("Probe ground route: set destination from target node"))
+            Plugin.Navigation.GroundRouteProbe.SetDestinationFromTarget();
+        ImGui.SameLine();
+        if (ImGui.Button("From map flag"))
+            Plugin.Navigation.GroundRouteProbe.SetDestinationFromFlag();
+        ImGui.TextWrapped($"Destination: {Plugin.Navigation.GroundRouteProbe.Destination?.ToString() ?? "none"} ({Plugin.Navigation.GroundRouteProbe.DestinationSource})");
+        if (ImGui.Button("Run waypoint follow"))
+            Plugin.Navigation.GroundRouteProbe.Start(Plugin.Navigation.GroundRouteProbe.Mode.WaypointFollow);
+        ImGui.SameLine();
+        if (ImGui.Button("Run native MoveTo"))
+            Plugin.Navigation.GroundRouteProbe.Start(Plugin.Navigation.GroundRouteProbe.Mode.NativeMoveTo);
+        ImGui.SameLine();
+        if (ImGui.Button("Stop ground probe"))
+            Plugin.Navigation.GroundRouteProbe.Stop();
+        ImGui.TextWrapped($"Ground probe: {Plugin.Navigation.GroundRouteProbe.Status} (MoveTo IPC {Plugin.Navigation.MappingTheRealmNative.CanNativeMoveTo})");
         ImGui.Text($"NavReady: {AutoGather.AutoGather.NavReady}");
         ImGui.Text($"CanAct: {AutoGather.AutoGather.CanAct}");
         ImGui.Text($"BlacklistedNodes: {GatherBuddy.Config.AutoGatherConfig.BlacklistedNodesByTerritoryId.Count}");

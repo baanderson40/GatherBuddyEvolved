@@ -94,6 +94,8 @@ namespace GatherBuddy.AutoGather
                 return;
             if (HandleLandingAfterNativeStall(gameObject))
                 return;
+            if (HandleLandingRequirement(gameObject))
+                return;
 
             // After a native approach, the game's own interaction check for this exact node decides range.
             var nativeReady = _nodeNativeArrivedObjectId == gameObject.GameObjectId
@@ -277,6 +279,7 @@ namespace GatherBuddy.AutoGather
 
                 var ready  = outcome == NativeMoveOutcome.Completed && NativeInteractionRange.IsReady(node, id);
                 var stopReason = _nodeNativeStopReason;
+                var operationFailure = outcome == NativeMoveOutcome.Failed ? VNavmesh.Path.FailureOf(_nodeNativeOperation) : null;
                 // A GBE stop reports its own reason; LastFailure() can still hold an earlier route's failure.
                 var failureText = outcome == NativeMoveOutcome.Completed ? string.Empty
                     : stopReason != null && outcome == NativeMoveOutcome.Stopped ? $"; stopped by GBE ({stopReason})"
@@ -317,6 +320,22 @@ namespace GatherBuddy.AutoGather
                     }
                     GatherBuddy.Log.Debug($"[AutoGather] Native node approach to node {node.BaseId} {stopReason}; "
                       + "using the coordinate approach without a second native attempt.");
+                }
+                else if (LandingFailureRules.IsLandingFailure(operationFailure))
+                {
+                    // MTR could not land beside the node (31359: 0.15 y away, in range, still flying). Land first, never open in flight.
+                    _nodeNativeFallbackObjectId  = id;
+                    _nodeLandingRequiredObjectId = id;
+                    if (Dalamud.Conditions[ConditionFlag.InFlight] || IsMovementTransition())
+                    {
+                        _nodeStallLandObjectId = id;
+                        _nodeStallLandStarted  = _nodeStallLandStall = DateTime.UtcNow;
+                        _nodeStallLandStage    = PostStallLandingStage.Pending;
+                        _nodeStallLandHow      = "landing failure";
+                    }
+                    GatherBuddy.Log.Debug($"[AutoGather] MappingTheRealm failed to land at node {node.BaseId} "
+                      + $"(flying={Dalamud.Conditions[ConditionFlag.InFlight]}, native range={NativeInteractionRange.NativeResult(id)}); "
+                      + "recovering the landing without a second native attempt.");
                 }
                 else if (outcome == NativeMoveOutcome.Failed && GatherNodeApproachRules.ShouldSkipNativeRetry(failure, _nodeNativeStart, Player.Position))
                 {
@@ -424,6 +443,47 @@ namespace GatherBuddy.AutoGather
                           + $"after the stall ({_nodeStallLandHow}); in range={inRange}; opening it.");
                     _nodeStallLandObjectId = 0;
                     return false;
+            }
+        }
+
+        /// <summary>
+        /// After an explicit MTR landing failure and its landing recovery: grounded and in range opens the node, grounded out of range
+        /// continues the coordinate approach, a transition is waited out, and still airborne skips the spawn instead of opening it in
+        /// flight. True while this owns the tick.
+        /// </summary>
+        private bool HandleLandingRequirement(IGameObject node)
+        {
+            if (_nodeLandingRequiredObjectId == 0)
+                return false;
+            if (_nodeLandingRequiredObjectId != node.GameObjectId)
+            {
+                _nodeLandingRequiredObjectId = 0;
+                return false;
+            }
+
+            var inRange = NativeInteractionRange.NativeResult(node.GameObjectId) == 1;
+            switch (LandingFailureRules.Next(Dalamud.Conditions[ConditionFlag.InFlight], IsMovementTransition(), inRange))
+            {
+                case LandingRequirementStep.Wait:
+                    AutoStatus = "Landing near node...";
+                    return true;
+                case LandingRequirementStep.Skip:
+                    var territoryId = Dalamud.ClientState.TerritoryType;
+                    _failedGatherSpawnCooldown.MarkFailed(territoryId, node.BaseId, node.Position, DateTime.UtcNow);
+                    GatherBuddy.Log.Warning($"[AutoGather] Still airborne after landing recovery at node {node.BaseId}; not opening it in flight. "
+                      + $"Temporarily skipping spawn: territory={territoryId}; player={Player.Position}; nodePosition={node.Position}; "
+                      + $"cooldown={FailedGatherSpawnCooldown.Duration.TotalSeconds:F0}s");
+                    _nodeLandingRequiredObjectId = 0;
+                    StopNavigation();
+                    AutoStatus = "Could not land at node; trying another spawn...";
+                    return true;
+                case LandingRequirementStep.Approach:
+                    GatherBuddy.Log.Debug($"[AutoGather] Landed after the landing failure at node {node.BaseId} but out of interaction range; "
+                      + "continuing the coordinate approach.");
+                    _nodeLandingRequiredObjectId = 0;
+                    return false;
+                default:
+                    return false; // Open; the final guard keeps the requirement until the command is sent.
             }
         }
 
@@ -1041,8 +1101,19 @@ namespace GatherBuddy.AutoGather
                 }
 
                 VNavmesh.Path.Stop();
-                VNavmesh.Path.MoveTo(path, _navState.flying && !_navState.mountingUp);
-                GatherBuddy.Log.Debug($"VNavmesh started moving via {pathtype} path, {path.Count} waypoints.");
+                if (!_navState.flying)
+                {
+                    // Plain ground leg: on MappingTheRealm with jumps ready, MTR re-plans to the same endpoint and keeps its jumps.
+                    var native = VNavmesh.Path.MoveToGroundEndpoint(path);
+                    GatherBuddy.Log.Debug(native
+                        ? $"MappingTheRealm MoveTo started to {path[^1]} via {pathtype} path endpoint ({path.Count} searched waypoints; jumps kept)."
+                        : $"VNavmesh started moving via {pathtype} path, {path.Count} waypoints.");
+                }
+                else
+                {
+                    VNavmesh.Path.MoveTo(path, !_navState.mountingUp);
+                    GatherBuddy.Log.Debug($"VNavmesh started moving via {pathtype} path, {path.Count} waypoints.");
+                }
             }
 
             static void RemovePassedWaypoints(List<Vector3> path)
@@ -1216,6 +1287,17 @@ namespace GatherBuddy.AutoGather
 
             GatherBuddy.Log.Debug($"[AutoGather] Trying landing candidate {_navState.targetIndex + 1}/{targets.Length} {_navState.pathTarget} for node at {_navState.destination}.");
             return true;
+        }
+
+        /// <summary>
+        /// Debug probe: the ground point a coordinate route to this node would target, chosen as in <see cref="Navigate"/> (auto-offset
+        /// when enabled, else the landable mesh point beside the node).
+        /// </summary>
+        internal static Vector3 DebugNodeRouteTarget(Vector3 node, uint baseId, out bool usesOffset)
+        {
+            var offsetted = GetCorrectedDestination(node, Player.Position, baseId);
+            usesOffset = offsetted != node;
+            return usesOffset ? offsetted : GetLandableNodeTarget(node, baseId);
         }
 
         private static Vector3 GetLandableNodeTarget(Vector3 destination, uint? nodeId)

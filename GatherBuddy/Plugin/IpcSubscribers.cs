@@ -703,6 +703,26 @@ namespace GatherBuddy.Plugin
                 }
             };
 
+            /// <summary>
+            /// Ground leg to the end of a searched path. On MappingTheRealm with jumps ready, MTR's own <c>MoveTo</c> re-plans to the
+            /// path's endpoint and keeps planned jumps (<c>MoveAlongPath</c> follows plain points and loses them); otherwise the
+            /// waypoints are followed as by <see cref="MoveTo"/>. True when native <c>MoveTo</c> was used. Opt-in: only for callers
+            /// that care about the endpoint, not the exact points.
+            /// </summary>
+            internal static bool MoveToGroundEndpoint(List<Vector3> waypoints)
+            {
+                var mtr = ActiveBackend == NavBackend.MappingTheRealm;
+                if (NativeApproachRules.UseNativeGroundMoveTo(mtr, mtr && MappingTheRealmNative.CanNativeMoveTo,
+                        mtr && MappingTheRealmNative.AreJumpsReady(), false, waypoints.Count))
+                {
+                    MappingTheRealmNative.Movement.NativeMoveTo(waypoints[^1], false, Territory);
+                    return true;
+                }
+
+                MoveTo(waypoints, false);
+                return false;
+            }
+
             /// <summary>Stops GBE's own movement. On MappingTheRealm only GBE's current operation is stopped, never a foreign route.</summary>
             internal static readonly Action Stop = () =>
             {
@@ -765,6 +785,10 @@ namespace GatherBuddy.Plugin
             /// <summary>Last native movement failure for diagnostics and status, or null.</summary>
             internal static string? LastFailure()
                 => ActiveBackend == NavBackend.MappingTheRealm ? MappingTheRealmNative.Movement.LastFailure : null;
+
+            /// <summary>Failure of this native operation only (never an earlier route's text), or null.</summary>
+            internal static string? FailureOf(long operationId)
+                => ActiveBackend == NavBackend.MappingTheRealm ? MappingTheRealmNative.Movement.FailureOf(operationId) : null;
 
             /// <summary>
             /// MappingTheRealm is the active backend and supports native interaction approaches in this territory

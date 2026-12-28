@@ -42,6 +42,19 @@ public class NativeMoveControllerTests
             return route.Task;
         }
 
+        public readonly List<(Vector3 Destination, bool Fly)> NativeMoves = [];
+
+        public Task MoveTo(Vector3 destination, bool fly)
+        {
+            if (ThrowOnMove != null)
+                throw ThrowOnMove;
+            NativeMoves.Add((destination, fly));
+            var route = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Routes.Add(route);
+            Pathing = PathingForCaller = true;
+            return route.Task;
+        }
+
         public readonly List<NativeApproachMovement> Movements = [];
 
         public Task PathToInteractable(uint territory, Vector3 position, uint baseId, float range,
@@ -229,6 +242,36 @@ public class NativeMoveControllerTests
         Assert.False(_controller.IsRunning);
         Assert.Equal(id, _controller.LastFailureId);
         Assert.Contains("IPC not ready", _controller.LastFailure);
+    }
+
+    [Fact]
+    public void NativeMoveToLetsTheProviderPlanWithoutASearch()
+    {
+        var destination = new Vector3(40, 2, -7);
+        var id = _controller.NativeMoveTo(destination, false, Zone);
+        Tick();
+        Assert.Empty(_provider.Searches); // No CalculatePath: MTR plans (and keeps jumps) itself.
+        Assert.Empty(_provider.Moves);
+        Assert.Equal((destination, false), Assert.Single(_provider.NativeMoves));
+        Assert.Equal(NativeMoveOutcome.Running, _controller.OutcomeOf(id));
+        _provider.Finish(0);
+        Tick();
+        Tick();
+        Assert.Equal(NativeMoveOutcome.Completed, _controller.OutcomeOf(id));
+    }
+
+    [Fact]
+    public void FailureOfReturnsOnlyThatOperationsFailure()
+    {
+        _provider.ThrowOnMove = new InvalidOperationException("IPC not ready");
+        var first = _controller.Follow(Path, false, Zone);
+        Tick();
+        Assert.Contains("IPC not ready", _controller.FailureOf(first));
+        _provider.ThrowOnMove = null;
+        var second = _controller.Follow(Path, false, Zone);
+        Tick();
+        Assert.Null(_controller.FailureOf(second)); // The earlier text is stale for this operation.
+        Assert.Null(_controller.FailureOf(0));
     }
 
     [Fact]
@@ -521,4 +564,18 @@ public class NativeApproachAttemptTests
     [InlineData(NativeMoveOutcome.Completed, false, true)]
     public void OnlyGbeOwnStopsAndRealOutcomesSpendAnAttempt(NativeMoveOutcome outcome, bool stoppedByApproach, bool expected)
         => Assert.Equal(expected, NativeApproachRules.CountsAsAttempt(outcome, stoppedByApproach));
+}
+
+public class NativeGroundMoveToTests
+{
+    // MoveAlongPath follows plain points and drops MTR's planned jumps; MoveTo plans and follows inside MTR and keeps them.
+    [Theory]
+    [InlineData(true, true, true, false, 5, true)]
+    [InlineData(false, true, true, false, 5, false)] // Other backends keep the waypoint follow.
+    [InlineData(true, false, true, false, 5, false)] // MTR build without MoveTo.
+    [InlineData(true, true, false, false, 5, false)] // Jumps off or not ready: nothing to keep.
+    [InlineData(true, true, true, true, 5, false)]   // Flight and flight-to-landing legs follow their points.
+    [InlineData(true, true, true, false, 0, false)]  // No endpoint.
+    public void OnlyPlainGroundLegsWithJumpsUseNativeMoveTo(bool mtr, bool moveTo, bool jumps, bool fly, int count, bool expected)
+        => Assert.Equal(expected, NativeApproachRules.UseNativeGroundMoveTo(mtr, moveTo, jumps, fly, count));
 }

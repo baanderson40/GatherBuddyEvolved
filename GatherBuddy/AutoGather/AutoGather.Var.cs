@@ -82,6 +82,7 @@ namespace GatherBuddy.AutoGather
         private PostStallLandingStage _nodeStallLandStage;
         private DateTime _nodeStallLandStall;   // When the stall was stopped, for stall -> grounded timing.
         private string   _nodeStallLandHow = string.Empty;
+        private ulong    _nodeLandingRequiredObjectId; // MTR explicitly failed to land: open only grounded and in range.
         private bool     _nodeInteractionSkipped; // Final guard refused the queued interaction; skip waiting for the gathering window.
         public Vector3 CurrentDestination { get { return _navState.destination; } }
 

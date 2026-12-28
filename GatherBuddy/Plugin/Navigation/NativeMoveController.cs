@@ -23,6 +23,10 @@ public interface INativeMovementProvider
     /// <summary>Starts a caller-owned route along the given waypoints. The task completes on arrival, fault or cancellation.</summary>
     Task MoveAlongPath(Vector3[] points, bool fly);
 
+    /// <summary>Starts a caller-owned route that the provider plans and follows itself (keeps planned jumps). Completes on arrival,
+    /// fault or cancellation.</summary>
+    Task MoveTo(Vector3 destination, bool fly);
+
     /// <summary>Starts a caller-owned, same-zone route into interaction range of a live object (base ID) near
     /// <paramref name="position"/>. Range 0 uses the game's own interaction check. Completes on arrival, fault or cancellation.</summary>
     /// <param name="movement">Walk only, ride a ground mount, or mount and fly.</param>
@@ -89,6 +93,8 @@ public sealed class NativeMoveController
         Follow,
         Plan,
         Interact,
+        /// <summary>Provider plans and follows the route itself (MTR <c>MoveTo</c>).</summary>
+        NativeMoveTo,
     }
 
     private sealed record Request(long Id, RequestKind Kind, Vector3[] Points, Vector3 Destination, bool Fly, uint Territory, long CreatedMs,
@@ -149,6 +155,10 @@ public sealed class NativeMoveController
 
     public string? LastFailure { get; private set; }
     public long LastFailureId { get; private set; }
+
+    /// <summary>The failure recorded for this operation, or null (no failure, or a later operation failed since).</summary>
+    public string? FailureOf(long id)
+        => id != 0 && LastFailureId == id ? LastFailure : null;
     public long LastCompletedId { get; private set; }
 
     /// <summary>"My move is active": queued, planning, or following (not stopping).</summary>
@@ -214,7 +224,8 @@ public sealed class NativeMoveController
                         ? $"Stopping #{_active.Id} ({_active.StopReason})"
                         : _active.Tracker is { } tracker
                             ? $"Moving #{_active.Id}, {tracker.RemainingCount}/{tracker.Total} waypoints left"
-                            : $"Approaching interactable {_active.BaseId} (#{_active.Id})";
+                            : _active.BaseId != 0 ? $"Approaching interactable {_active.BaseId} (#{_active.Id})"
+                            : $"Native MoveTo #{_active.Id}";
                 if (_settling != null)
                     return $"Settling #{_settling.Id}";
                 if (_pending != null)
@@ -268,6 +279,23 @@ public sealed class NativeMoveController
             var id = ++_nextId;
             SupersedeLocked("replaced by a new move");
             _pending = new Request(id, RequestKind.Plan, [], destination, fly, territory, _clock());
+            _outcomes[id] = NativeMoveOutcome.Running;
+            TrimOutcomes();
+            return id;
+        }
+    }
+
+    /// <summary>
+    /// Let the provider plan and follow a route to <paramref name="destination"/> itself (MTR <c>MoveTo</c>), so jumps it plans are
+    /// kept; no waypoints are reported. Replaces the current GBE move after it settles.
+    /// </summary>
+    public long NativeMoveTo(Vector3 destination, bool fly, uint territory)
+    {
+        lock (_lock)
+        {
+            var id = ++_nextId;
+            SupersedeLocked("replaced by a new move");
+            _pending = new Request(id, RequestKind.NativeMoveTo, [], destination, fly, territory, _clock());
             _outcomes[id] = NativeMoveOutcome.Running;
             TrimOutcomes();
             return id;
@@ -652,6 +680,25 @@ public sealed class NativeMoveController
             {
                 _pending = null;
                 Fail(request.Id, $"Interaction approach could not start: {ex.Message}");
+            }
+
+            return;
+        }
+
+        if (request.Kind == RequestKind.NativeMoveTo)
+        {
+            try
+            {
+                var task = _provider.MoveTo(request.Destination, request.Fly);
+                _pending = null;
+                _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                _active = new Active(request.Id, task, null, request.Fly, request.Territory, now);
+                _debug?.Invoke($"[Navigation] Native MoveTo #{request.Id} started: {request.Destination}, fly={request.Fly}.");
+            }
+            catch (Exception ex)
+            {
+                _pending = null;
+                Fail(request.Id, $"MoveTo could not start: {ex.Message}");
             }
 
             return;

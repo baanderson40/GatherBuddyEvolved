@@ -254,4 +254,44 @@ internal static class NodeInteractionGuard
     /// <summary>The game rejects interaction mid-jump ("Unable to execute command while jumping") and with a vanished node.</summary>
     public static bool CanOpen(bool targetable, bool jumping)
         => targetable && !jumping;
+
+    /// <summary>
+    /// After an explicit MTR landing failure, opening also needs the player grounded and in the game's interaction range: node 31359
+    /// was 0.15 yalms away and in range but still flying ("Unable to execute command while in flight"). Other approaches may still
+    /// open from flight (the <c>No complete flight path</c> fallback relies on it).
+    /// </summary>
+    public static bool CanOpen(bool targetable, bool jumping, bool landingRequired, bool grounded, bool inInteractionRange)
+        => CanOpen(targetable, jumping) && (!landingRequired || grounded && inInteractionRange);
+}
+
+internal enum LandingRequirementStep
+{
+    /// <summary>Grounded and in range: open the node (the final guard rechecks on the send frame).</summary>
+    Open,
+    /// <summary>Grounded but out of range: drop the requirement and continue the coordinate approach.</summary>
+    Approach,
+    /// <summary>Jump or mount transition: wait.</summary>
+    Wait,
+    /// <summary>Still airborne after landing recovery: never open in flight; skip the spawn for now.</summary>
+    Skip,
+}
+
+/// <summary>Recovery after MappingTheRealm explicitly failed to land beside a node.</summary>
+internal static class LandingFailureRules
+{
+    /// <summary>
+    /// MTR route failures that mean the character never reached the ground beside the interactable (node 31359, Churning Mists).
+    /// <c>No complete flight path</c> is not one: that fallback opens nodes from flight successfully.
+    /// </summary>
+    public static bool IsLandingFailure(string? failure)
+        => !string.IsNullOrEmpty(failure)
+        && (failure.Contains("interaction descent stalled and no reachable alternate landing spot", System.StringComparison.Ordinal)
+         || failure.Contains("remained airborne just below the verified landing surface", System.StringComparison.Ordinal));
+
+    /// <summary>Decision once the landing recovery has finished (or never started because the player was already grounded).</summary>
+    public static LandingRequirementStep Next(bool inFlight, bool transitioning, bool inInteractionRange)
+        => transitioning ? LandingRequirementStep.Wait
+         : inFlight      ? LandingRequirementStep.Skip
+         : inInteractionRange ? LandingRequirementStep.Open
+         : LandingRequirementStep.Approach;
 }
