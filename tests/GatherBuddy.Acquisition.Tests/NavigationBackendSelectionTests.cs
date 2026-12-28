@@ -8,14 +8,27 @@ public class NavigationBackendSelectionTests
     private static readonly NavigationProviderAvailability All = new(true, true, true);
 
     [Fact]
-    public void AutoKeepsPreMigrationOrderAndNeverPicksMappingTheRealm()
+    public void AutoPrefersMappingTheRealmThenNavRebornAndNeverPicksVnavmesh()
     {
-        Assert.Equal(NavBackend.NavReborn, NavigationBackendSelector.Desired(NavigationBackendPreference.Auto, All));
-        Assert.Equal(NavBackend.VNavmesh, NavigationBackendSelector.Desired(NavigationBackendPreference.Auto, new(false, true, true)));
-        Assert.Equal(NavBackend.None, NavigationBackendSelector.Desired(NavigationBackendPreference.Auto, new(false, false, true)));
-        Assert.Contains("MappingTheRealm explicitly",
-            NavigationBackendSelector.UnavailableReason(NavigationBackendPreference.Auto, new(false, false, true)));
+        Assert.Equal(NavBackend.MappingTheRealm, NavigationBackendSelector.Desired(NavigationBackendPreference.Auto, All));
+        Assert.Equal(NavBackend.NavReborn, NavigationBackendSelector.Desired(NavigationBackendPreference.Auto, new(true, true, false)));
+        Assert.Equal(NavBackend.None, NavigationBackendSelector.Desired(NavigationBackendPreference.Auto, new(false, true, false)));
+        Assert.Contains("select vnavmesh explicitly",
+            NavigationBackendSelector.UnavailableReason(NavigationBackendPreference.Auto, new(false, true, false)));
+        Assert.Null(NavigationBackendSelector.UnavailableReason(NavigationBackendPreference.Auto, new(true, false, false)));
     }
+
+    [Fact]
+    public void AutoReportsWhyMappingTheRealmIsUnusableWhenNothingElseIsLoaded()
+        => Assert.Contains("IPC version 0",
+            NavigationBackendSelector.UnavailableReason(NavigationBackendPreference.Auto, new(false, false, false, "IPC version 0 is unsupported.")));
+
+    [Fact]
+    public void DisplayOrderListsAutoThenItsOrderThenVnavmesh()
+        => Assert.Equal(
+            [NavigationBackendPreference.Auto, NavigationBackendPreference.MappingTheRealm, NavigationBackendPreference.NavReborn,
+             NavigationBackendPreference.VNavmesh],
+            NavigationBackendSelector.DisplayOrder);
 
     [Theory]
     [InlineData(NavigationBackendPreference.NavReborn, NavBackend.NavReborn)]
@@ -44,7 +57,7 @@ public class NavigationBackendSelectionTests
     public void UnknownSavedValueResolvesToAuto()
     {
         Assert.Equal(NavigationBackendPreference.Auto, NavigationBackendSelector.Normalize((NavigationBackendPreference)99));
-        Assert.Equal(NavBackend.NavReborn, NavigationBackendSelector.Desired((NavigationBackendPreference)99, All));
+        Assert.Equal(NavBackend.MappingTheRealm, NavigationBackendSelector.Desired((NavigationBackendPreference)99, All));
     }
 
     [Fact]

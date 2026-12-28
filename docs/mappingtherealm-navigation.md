@@ -8,10 +8,10 @@ Settings > Auto-Gather > **Navigation plugin**. It applies to everything GBE mov
 
 | Choice | Behavior |
 |---|---|
-| Auto (default) | Same as before the migration: NavReborn, then vnavmesh. Never picks MTR. |
-| NavReborn / vnavmesh / MappingTheRealm | Uses only that plugin. If it is missing, still loading, too old or lacks a channel, GBE says why (settings row, Auto-Gather status, vendor errors) and does not move. No silent fallback. |
+| Auto (default) | MappingTheRealm, then NavReborn. Never picks vnavmesh. MTR still building a mesh is not a reason to switch; GBE waits for it. |
+| MappingTheRealm / NavReborn / vnavmesh | Uses only that plugin. If it is missing, still loading, too old or lacks a channel, GBE says why (settings row, Auto-Gather status, vendor errors) and does not move. No silent fallback. |
 
-Old configs and unknown saved values resolve to Auto. A change while GBE is moving (or a path search is running) is deferred until that work settles; the settings row shows "Switching to … after the current move settles".
+While the selection cannot be used (an explicit plugin is missing or too old, or Auto finds neither MTR nor NavReborn), the settings row shows an **Unavailable** error pill with the reason as its tooltip; the dropdown stays usable. Old configs and unknown saved values resolve to Auto. A change while GBE is moving (or a path search is running) is deferred until that work settles; the settings row shows "Switching to … after the current move settles".
 
 The Debug tab (AutoGather section) shows the requested, desired and active backend, readiness, the native move state, the last native failure, and whether a foreign MTR route is active.
 

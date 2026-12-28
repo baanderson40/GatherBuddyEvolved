@@ -248,10 +248,20 @@ internal sealed partial class GatherBuddySettings
     private static void DrawNavigationBackend()
     {
         var supporting = "Which plugin moves your character for Auto-Gather, vendors, repair and retainer bells. "
-          + "Auto uses NavReborn, then vnavmesh. A specific choice is used on its own; GBE never falls back to another plugin. "
-          + "A change applies once current movement settles. " + Plugin.VNavmesh.StatusText();
-        SettingRows.Combo("Navigation plugin", supporting, Config.NavigationBackend, v => Config.NavigationBackend = v,
-            Plugin.Navigation.NavigationBackendSelector.DisplayName);
+          + "Auto uses MappingTheRealm, then NavReborn; vnavmesh is used only when selected. A specific choice is used on its own; "
+          + "GBE never falls back to another plugin. A change applies once current movement settles. " + Plugin.VNavmesh.StatusText();
+        var order   = Plugin.Navigation.NavigationBackendSelector.DisplayOrder;
+        var current = Plugin.Navigation.NavigationBackendSelector.Normalize(Config.NavigationBackend);
+        var index   = System.Math.Max(0, System.Array.IndexOf(order, current));
+        // Error pill while the selection cannot be used (missing, too old, or neither Auto provider available).
+        var issue   = Plugin.VNavmesh.Enabled ? null : Plugin.VNavmesh.UnavailableReason ?? "No navigation plugin available.";
+        if (!global::GatherBuddy.RebornUI.StandardRows.RowComboWithIssue("Navigation plugin", ref index, order.Length,
+                i => Plugin.Navigation.NavigationBackendSelector.DisplayName(order[i]), issue, supporting)
+         || index < 0 || index >= order.Length || order[index] == current)
+            return;
+
+        Config.NavigationBackend = order[index];
+        GatherBuddy.Config.Save();
     }
 
     private static void DrawAutoHookPresetMode()

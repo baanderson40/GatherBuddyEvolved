@@ -2,7 +2,8 @@ using System;
 
 namespace GatherBuddy.Plugin.Navigation;
 
-/// <summary>Saved GBE-wide navigation preference. Auto keeps the pre-migration order (NavReborn, then vnavmesh).</summary>
+/// <summary>Saved GBE-wide navigation preference (values are persisted; do not renumber). Auto uses MappingTheRealm, then NavReborn;
+/// vnavmesh is an explicit choice only.</summary>
 public enum NavigationBackendPreference
 {
     Auto = 0,
@@ -58,8 +59,8 @@ public static class NavigationBackendSelector
             NavigationBackendPreference.NavReborn       => availability.NavReborn ? NavBackend.NavReborn : NavBackend.None,
             NavigationBackendPreference.VNavmesh        => availability.VNavmesh ? NavBackend.VNavmesh : NavBackend.None,
             NavigationBackendPreference.MappingTheRealm => availability.MappingTheRealm ? NavBackend.MappingTheRealm : NavBackend.None,
-            _ => availability.NavReborn ? NavBackend.NavReborn
-                : availability.VNavmesh ? NavBackend.VNavmesh
+            _ => availability.MappingTheRealm ? NavBackend.MappingTheRealm
+                : availability.NavReborn ? NavBackend.NavReborn
                 : NavBackend.None,
         };
 
@@ -70,8 +71,10 @@ public static class NavigationBackendSelector
             NavigationBackendPreference.VNavmesh when !availability.VNavmesh => "vnavmesh is selected but not loaded.",
             NavigationBackendPreference.MappingTheRealm when !availability.MappingTheRealm
                 => availability.MappingTheRealmProblem ?? "MappingTheRealm is selected but not loaded.",
-            NavigationBackendPreference.Auto when !availability.NavReborn && !availability.VNavmesh
-                => "No navigation plugin loaded. Auto uses NavReborn or vnavmesh; select MappingTheRealm explicitly to use it.",
+            NavigationBackendPreference.Auto when !availability.MappingTheRealm && !availability.NavReborn
+                => "No navigation plugin available. Auto uses MappingTheRealm, then NavReborn"
+                 + (availability.MappingTheRealmProblem is { } problem ? $" ({problem})" : string.Empty)
+                 + "; select vnavmesh explicitly to use it.",
             _ => null,
         };
 
@@ -104,6 +107,15 @@ public static class NavigationBackendSelector
             NavigationBackendPreference.NavReborn       => "NavReborn",
             NavigationBackendPreference.VNavmesh        => "vnavmesh",
             NavigationBackendPreference.MappingTheRealm => "MappingTheRealm",
-            _                                           => "Auto (NavReborn, then vnavmesh)",
+            _                                           => "Auto (MappingTheRealm, then NavReborn)",
         };
+
+    /// <summary>Order shown in the settings combo: Auto, then the Auto order, then the explicit-only provider.</summary>
+    public static readonly NavigationBackendPreference[] DisplayOrder =
+    [
+        NavigationBackendPreference.Auto,
+        NavigationBackendPreference.MappingTheRealm,
+        NavigationBackendPreference.NavReborn,
+        NavigationBackendPreference.VNavmesh,
+    ];
 }

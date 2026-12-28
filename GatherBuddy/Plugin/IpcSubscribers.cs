@@ -203,7 +203,7 @@ namespace GatherBuddy.Plugin
 
     /// <summary>
     /// GBE-wide navigation facade. Every call site uses this class; the provider is picked from the saved
-    /// <see cref="NavigationBackendPreference"/>: Auto keeps NavReborn then vnavmesh, explicit choices are strict.
+    /// <see cref="NavigationBackendPreference"/>: Auto uses MappingTheRealm then NavReborn (vnavmesh only explicitly), explicit choices are strict.
     /// MappingTheRealm is reached through its native IPC only (<see cref="MappingTheRealmNative"/>).
     /// </summary>
     internal static class VNavmesh

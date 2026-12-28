@@ -117,6 +117,31 @@ internal static class StandardRows
         return changed;
     }
 
+    /// <summary>
+    /// Dropdown row with an error pill before the control while <paramref name="issue"/> is set (the selected item cannot be used);
+    /// the dropdown stays usable so another item can be chosen. The pill's tooltip shows the issue.
+    /// </summary>
+    public static bool RowComboWithIssue(string label, ref int index, int count, Func<int, string> itemLabel, string? issue,
+        string? supporting = null, string issueLabel = "Unavailable")
+    {
+        if (string.IsNullOrEmpty(issue))
+            return RowCombo(label, ref index, count, itemLabel, supporting);
+
+        var (display, id) = Split(label);
+        var width = Fit(ComboNeeded(count, itemLabel));
+        var pill = M3Widgets.PillSize(issueLabel, global::Dalamud.Interface.FontAwesomeIcon.ExclamationTriangle);
+        var gap = M3.Space2;
+        var height = MathF.Max(M3Widgets.ComboHeight, pill.Y);
+        var row = M3SettingRow.Begin(display, supporting, new Vector2(pill.X + gap + width, height));
+        var origin = row.ControlPosition;
+        ImGui.SetCursorScreenPos(origin + new Vector2(0f, (height - pill.Y) * 0.5f));
+        M3Widgets.Pill(id + "_issue", issueLabel, M3.Scheme.Error, global::Dalamud.Interface.FontAwesomeIcon.ExclamationTriangle, issue, false, true);
+        ImGui.SetCursorScreenPos(origin + new Vector2(pill.X + gap, (height - M3Widgets.ComboHeight) * 0.5f));
+        var changed = M3Widgets.Combo(id + "_combo", ref index, count, itemLabel, width, null, false, true);
+        M3SettingRow.End(row);
+        return changed;
+    }
+
     public static bool RowCombo(string label, ref int index, IReadOnlyList<string> items, string? supporting = null, bool search = false,
         bool enabled = true)
     {
