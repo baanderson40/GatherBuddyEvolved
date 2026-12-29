@@ -34,6 +34,9 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     private uint _marketboardActiveItemId;
     private bool _marketboardActiveQuality;
     private bool _marketboardApproved;
+    private readonly MarketTravelStartGate _marketboardStartGate = new();
+    private MarketboardPurchaseProposal? _marketboardStartGateProposal;
+    private string _marketboardStartGateBlocker = string.Empty;
     private bool _marketboardAttemptActive;
     private bool _marketboardCleanupPending;
     private bool _keepMarketboardOpenAfterCleanup;
@@ -493,6 +496,47 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                     return BeginMarketboardCleanup(input.SessionId, keepBoardOpen: true);
                 }
             }
+
+            // Hand-offs (Hunter stopping, a fight ending, a zone load) can leave travel briefly unsafe. Check now, 10 s
+            // later and 20 s after that, keeping the approval; the start below revalidates session, authorization and listings.
+            if (!ReferenceEquals(_marketboardStartGateProposal, _marketboardProposal))
+            {
+                _marketboardStartGate.Reset();
+                _marketboardStartGateProposal = _marketboardProposal;
+            }
+            var gateNow = TimeSpan.FromMilliseconds(Environment.TickCount64);
+            if (_marketboardStartGate.Waiting && !_marketboardStartGate.Due(gateNow))
+            {
+                var seconds = Math.Max(1, (int)Math.Ceiling((_marketboardStartGate.NextAttemptAt - gateNow).TotalSeconds));
+                _marketboardStatus = $"Waiting for safe travel: {_marketboardStartGateBlocker} " +
+                    $"(attempt {_marketboardStartGate.Attempts}/{MarketTravelStartGate.MaxAttempts}; next check in {seconds} s).";
+                return MarketboardAcquisitionProgress.Travelling;
+            }
+            if (_marketboardDestination?.PurchaseAuthorization is not null
+                && GatherBuddy.MarketboardTravel is { } gateTravel
+                && !gateTravel.Coordinator.CanStart(_marketboardDestination, out var blocker, out var transient)
+                && transient)
+            {
+                var decision = _marketboardStartGate.Check(true, gateNow);
+                if (decision == MarketTravelStartGateDecision.Wait)
+                {
+                    _marketboardStartGateBlocker = blocker;
+                    var delay = MarketTravelStartGate.RetryDelays[_marketboardStartGate.Attempts - 1];
+                    GatherBuddy.Log.Information($"[Vulcan Acquisition][{input.SessionId}] Market Board travel blocked " +
+                        $"(attempt {_marketboardStartGate.Attempts}/{MarketTravelStartGate.MaxAttempts}): {blocker} Retrying in {delay.TotalSeconds:0} s.");
+                    _marketboardStatus = $"Waiting for safe travel: {blocker} " +
+                        $"(attempt {_marketboardStartGate.Attempts}/{MarketTravelStartGate.MaxAttempts}; next check in {delay.TotalSeconds:0} s).";
+                    return MarketboardAcquisitionProgress.Travelling;
+                }
+                _marketboardStatus = $"Could not start authorized Market Board travel after {MarketTravelStartGate.MaxAttempts} attempts: {blocker}";
+                GatherBuddy.Log.Information($"[Vulcan Acquisition][{input.SessionId}] " + _marketboardStatus);
+                _marketboardProposal = null;
+                _marketboardDestination = null;
+                _marketboardApproved = false;
+                return MarketboardAcquisitionProgress.Failed;
+            }
+            // Clear, or a blocker that needs the player: the start below reports it.
+            _marketboardStartGate.Reset();
 
             var reason = string.Empty;
             if (_marketboardDestination?.PurchaseAuthorization is null

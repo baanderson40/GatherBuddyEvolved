@@ -36,7 +36,62 @@ public sealed record MarketboardPurchaseAttempt(Guid OperationId, bool Purchased
 }
 public sealed record MarketTravelDestination(uint WorldId, string WorldName, string DataCenter, uint ItemId, string ItemName, bool IsHq,
     MarketboardPurchaseAuthorization? PurchaseAuthorization = null);
-public sealed record MarketTravelObservation(ulong ContentId, uint HomeWorldId, uint WorldId, bool Ready, bool Busy, bool MarketboardOpen);
+/// <param name="NotReadyReason">Why <paramref name="Ready"/> is false (first blocker found), or null.</param>
+/// <param name="NotReadyTransient">The blocker clears on its own (combat, zoning, navigation settling) rather than needing the player.</param>
+public sealed record MarketTravelObservation(ulong ContentId, uint HomeWorldId, uint WorldId, bool Ready, bool Busy, bool MarketboardOpen,
+    string? NotReadyReason = null, bool NotReadyTransient = false);
+
+public enum MarketTravelStartGateDecision { Proceed, Wait, TimedOut }
+
+/// <summary>
+/// Preflight attempts for an authorized purchase blocked by transient conditions: now, 10 s later, then 20 s after that.
+/// The schedule belongs to the purchase proposal; a changing blocker doesn't refill it. A clear check or a new proposal resets it.
+/// </summary>
+public sealed class MarketTravelStartGate
+{
+    public static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20)];
+    public static int MaxAttempts => RetryDelays.Length + 1;
+    public int Attempts { get; private set; }
+    public TimeSpan NextAttemptAt { get; private set; }
+    public bool Waiting => Attempts > 0;
+
+    /// <summary>Whether the next preflight check is due (always on the first attempt).</summary>
+    public bool Due(TimeSpan now) => Attempts == 0 || now >= NextAttemptAt;
+
+    public MarketTravelStartGateDecision Check(bool transientlyBlocked, TimeSpan now)
+    {
+        if (!transientlyBlocked)
+        {
+            Reset();
+            return MarketTravelStartGateDecision.Proceed;
+        }
+        Attempts++;
+        if (Attempts >= MaxAttempts)
+        {
+            Reset();
+            return MarketTravelStartGateDecision.TimedOut;
+        }
+        NextAttemptAt = now + RetryDelays[Attempts - 1];
+        return MarketTravelStartGateDecision.Wait;
+    }
+
+    public void Reset()
+    {
+        Attempts = 0;
+        NextAttemptAt = TimeSpan.Zero;
+    }
+}
+
+/// <summary>When a guided purchase review that timed out before seller results opened may search again.</summary>
+public static class MarketboardSearchRetryPolicy
+{
+    public const int MaxRetries = 1;
+
+    /// <param name="retries">Search retries already used by this review.</param>
+    /// <param name="sellerResultsSeen">The seller-results window opened; that review needs the player, not a new search.</param>
+    public static bool CanRetry(int retries, bool sellerResultsSeen, bool onDestinationWorld, bool boardOpen)
+        => retries < MaxRetries && !sellerResultsSeen && onDestinationWorld && boardOpen;
+}
 
 public interface IMarketTravelPort
 {
@@ -64,6 +119,8 @@ public sealed class MarketboardTravelCoordinator
     private bool _sawBusy;
     private bool _submitted;
     private bool _returningHome;
+    private TimeSpan? _worldChangeRetryAt;
+    public static readonly TimeSpan WorldChangeRetryDelay = TimeSpan.FromSeconds(10);
     private bool _congestionReported;
     private bool _congestionAbortSent;
     private bool _worldVisitBecameIdle;
@@ -82,8 +139,13 @@ public sealed class MarketboardTravelCoordinator
     public MarketboardTravelCoordinator(IMarketTravelPort port) => _port = port;
 
     public bool CanStart(MarketTravelDestination destination, out string reason)
+        => CanStart(destination, out reason, out _);
+
+    /// <param name="transient">The failure is a readiness blocker expected to clear on its own (worth a short wait).</param>
+    public bool CanStart(MarketTravelDestination destination, out string reason, out bool transient)
     {
         reason = string.Empty;
+        transient = false;
         try
         {
             if (BlocksAutomation) throw new InvalidOperationException("Finish or recover the existing marketboard travel first.");
@@ -92,8 +154,17 @@ public sealed class MarketboardTravelCoordinator
             if (_port.ConflictReason is { } conflict) throw new InvalidOperationException(conflict);
             if (destination.WorldId == 0 || string.IsNullOrWhiteSpace(destination.WorldName)) throw new InvalidOperationException("Destination world is invalid.");
             if (observation.ContentId == 0 || observation.HomeWorldId == 0 || !observation.Ready)
-                throw new InvalidOperationException("Log in and close blocking interactions; wait until safe to travel.");
-            if (observation.Busy) throw new InvalidOperationException("Lifestream is busy; wait for its current operation.");
+            {
+                transient = observation.NotReadyTransient;
+                throw new InvalidOperationException(observation.NotReadyReason is { Length: > 0 } blocker
+                    ? $"{blocker}; wait until safe to travel."
+                    : "Log in and close blocking interactions; wait until safe to travel.");
+            }
+            if (observation.Busy)
+            {
+                transient = true;
+                throw new InvalidOperationException("Lifestream is busy; wait for its current operation.");
+            }
             if (observation.MarketboardOpen && observation.WorldId != destination.WorldId)
                 throw new InvalidOperationException("Close the current marketboard before changing worlds.");
             if (!_port.CanVisit(destination))
@@ -130,6 +201,7 @@ public sealed class MarketboardTravelCoordinator
         _homeWorld = observation.HomeWorldId;
         _originWorld = observation.WorldId;
         _returningHome = returningHome;
+        _worldChangeRetryAt = null;
         _submitted = _sawBusy = false;
         _congestionReported = false;
         _congestionAbortSent = false;
@@ -158,8 +230,10 @@ public sealed class MarketboardTravelCoordinator
                 _submitted = true;
                 if (!_port.ChangeWorld(destination.WorldId))
                 {
-                    _submitted = false; // Verified IPC false means no request accepted.
-                    throw new InvalidOperationException("Lifestream rejected the world-change request.");
+                    _submitted = false; // Verified IPC false means no request accepted, so one retry is safe.
+                    _worldChangeRetryAt = now + WorldChangeRetryDelay;
+                    SetState(MarketTravelState.ChangingWorld,
+                        $"Lifestream rejected the world change; retrying in {WorldChangeRetryDelay.TotalSeconds:0} s");
                 }
             }
             return true;
@@ -224,6 +298,30 @@ public sealed class MarketboardTravelCoordinator
                 return;
             }
             if (now >= _deadline) throw new TimeoutException("Travel timed out. No further commands will be submitted; inspect Lifestream and recover.");
+            if (State == MarketTravelState.ChangingWorld && _worldChangeRetryAt is { } retryAt)
+            {
+                if (now < retryAt) return;
+                var destination = Destination!;
+                _worldChangeRetryAt = null;
+                // Nothing was accepted the first time; resubmit only from the same safe starting point.
+                if (!sameCharacter || observed.WorldId != _originWorld)
+                    throw new InvalidOperationException("Character or world changed before the world-change retry; nothing was resubmitted.");
+                if (!observed.Ready || observed.Busy)
+                    throw new InvalidOperationException($"World-change retry skipped: {observed.NotReadyReason ?? (observed.Busy ? "Lifestream is busy" : "travel is not safe")}.");
+                if (!_port.CanVisit(destination))
+                    throw new InvalidOperationException("Lifestream can no longer visit this destination; nothing was resubmitted.");
+                _sawBusy = false;
+                _congestionReported = false;
+                _ackDeadline = now + TimeSpan.FromSeconds(15);
+                SetState(MarketTravelState.ChangingWorld, "Changing world (retry)");
+                _submitted = true;
+                if (!_port.ChangeWorld(destination.WorldId))
+                {
+                    _submitted = false;
+                    throw new InvalidOperationException("Lifestream rejected the world-change request twice.");
+                }
+                return;
+            }
             if (State == MarketTravelState.ChangingWorld)
             {
                 var destination = Destination!;

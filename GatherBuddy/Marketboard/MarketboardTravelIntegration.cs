@@ -28,6 +28,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     private bool _purchaseReviewPending;
     private bool _purchaseReviewActivationSent;
     private bool _purchaseSearchWaitStarted;
+    private int _purchaseSearchRetries;
     private bool _sellerResultsLifecycleSeen;
     private string _sellerResultsStableSignature = string.Empty;
     private int _sellerResultsStableSamples;
@@ -201,18 +202,48 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         var loggedIn = Dalamud.ClientState.IsLoggedIn && player != null;
         var marketOpen = GenericHelpers.TryGetAddonByName<AtkUnitBase>("ItemSearch", out var search) && search->IsVisible
             && !Dalamud.Conditions[ConditionFlag.OccupiedSummoningBell];
-        var ready = loggedIn && GenericHelpers.IsScreenReady()
-            && !new[] { ConditionFlag.InCombat, ConditionFlag.BoundByDuty, ConditionFlag.BetweenAreas, ConditionFlag.BetweenAreas51,
-                ConditionFlag.Crafting, ConditionFlag.PreparingToCraft, ConditionFlag.ExecutingCraftingAction,
-                ConditionFlag.Gathering, ConditionFlag.Fishing, ConditionFlag.OccupiedSummoningBell }.Any(flag => Dalamud.Conditions[flag]);
-        if (!marketOpen && new[] { ConditionFlag.Occupied, ConditionFlag.Occupied39, ConditionFlag.OccupiedInEvent,
-                ConditionFlag.OccupiedInQuestEvent }.Any(flag => Dalamud.Conditions[flag])) ready = false;
-        foreach (var name in new[] { "SelectYesno", "SelectString", "SelectIconString", "Talk", "Shop", "RecipeNote", "WorldTravelSelect" })
-            if (GenericHelpers.TryGetAddonByName<AtkUnitBase>(name, out var dialog) && dialog->IsVisible) ready = false;
-        if (VNavmesh.IsNavigationBusy()) ready = false;
+        var (blocker, transient) = FindTravelBlocker(loggedIn, marketOpen);
         return new(loggedIn ? Dalamud.PlayerState.ContentId : 0, loggedIn ? player!.HomeWorld.RowId : 0,
-            loggedIn ? player!.CurrentWorld.RowId : 0, ready,
-            Dalamud.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc(), marketOpen);
+            loggedIn ? player!.CurrentWorld.RowId : 0, blocker == null,
+            Dalamud.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc(), marketOpen, blocker, transient);
+    }
+
+    private static readonly (ConditionFlag Flag, string Reason, bool Transient)[] TravelBlockingConditions =
+    [
+        (ConditionFlag.BetweenAreas, "Zoning is in progress", true),
+        (ConditionFlag.BetweenAreas51, "Zoning is in progress", true),
+        (ConditionFlag.InCombat, "In combat", true),
+        (ConditionFlag.BoundByDuty, "Bound by duty", false),
+        (ConditionFlag.Crafting, "Crafting is active", true),
+        (ConditionFlag.PreparingToCraft, "Crafting is active", true),
+        (ConditionFlag.ExecutingCraftingAction, "Crafting is active", true),
+        (ConditionFlag.Gathering, "Gathering is active", true),
+        (ConditionFlag.Fishing, "Fishing is active", true),
+        (ConditionFlag.OccupiedSummoningBell, "Summoning bell is in use", false),
+    ];
+
+    private static readonly (string Addon, string Name)[] TravelBlockingDialogs =
+    [
+        ("SelectYesno", "A Yes/No dialog"), ("SelectString", "A selection dialog"), ("SelectIconString", "A selection dialog"),
+        ("Talk", "NPC dialogue"), ("Shop", "A shop window"), ("RecipeNote", "Crafting Log"), ("WorldTravelSelect", "World Visit"),
+    ];
+
+    /// <summary>First reason travel isn't safe, and whether it should clear on its own; (null, false) when ready.</summary>
+    private static unsafe (string? Reason, bool Transient) FindTravelBlocker(bool loggedIn, bool marketOpen)
+    {
+        // A logged-in client with no player object is mid-zone.
+        if (!loggedIn) return Dalamud.ClientState.IsLoggedIn ? ("Player is loading", true) : ("Not logged in", false);
+        foreach (var (flag, reason, transient) in TravelBlockingConditions)
+            if (Dalamud.Conditions[flag]) return (reason, transient);
+        if (!GenericHelpers.IsScreenReady()) return ("Screen is not ready", true);
+        if (!marketOpen && new[] { ConditionFlag.Occupied, ConditionFlag.Occupied39, ConditionFlag.OccupiedInEvent,
+                ConditionFlag.OccupiedInQuestEvent }.Any(flag => Dalamud.Conditions[flag]))
+            return ("Player is occupied by an interaction", true);
+        foreach (var (addon, name) in TravelBlockingDialogs)
+            if (GenericHelpers.TryGetAddonByName<AtkUnitBase>(addon, out var dialog) && dialog->IsVisible)
+                return ($"{name} is open; close it", false);
+        if (VNavmesh.IsNavigationBusy()) return ("Navigation is still moving", true);
+        return (null, false);
     }
 
     public bool CanVisit(MarketTravelDestination destination)
@@ -300,6 +331,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         _purchaseReviewPending = true;
         _purchaseReviewActivationSent = false;
         _purchaseSearchWaitStarted = false;
+        _purchaseSearchRetries = 0;
         _sellerResultsLifecycleSeen = false;
         ResetSellerResultsStability();
         ResetPurchaseReviewCandidate();
@@ -751,6 +783,7 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         }
         if (_clock.Elapsed >= _purchaseReviewDeadline)
         {
+            if (TryRetryPurchaseSearch(destination)) return;
             FailPurchaseReview(_purchaseReviewActivationSent
                 ? _sellerResultsLifecycleSeen
                     ? $"Seller-results review did not finish before timeout: {PurchaseReviewStatus.TrimEnd('.')}. No purchase was submitted."
@@ -776,6 +809,34 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
         StopSellerResultsObservation();
         PurchaseReviewStatus = $"Live seller listings ready for authorized {destination.ItemName} stack on {destination.WorldName}.";
         Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Verified seller listings for item {destination.ItemId}.");
+    }
+
+    /// <summary>
+    /// One fresh search after a review timed out before seller results opened. Nothing was submitted at this stage;
+    /// the retried review repeats the exact-row, seller-stability and authorization checks.
+    /// </summary>
+    private bool TryRetryPurchaseSearch(MarketTravelDestination destination)
+    {
+        var onWorld = Dalamud.Objects.LocalPlayer?.CurrentWorld.RowId == destination.WorldId;
+        if (!MarketboardSearchRetryPolicy.CanRetry(_purchaseSearchRetries, _sellerResultsLifecycleSeen || IsSellerResultsOpen(),
+                onWorld, IsAddonVisible("ItemSearch")))
+            return false;
+        _purchaseSearchRetries++;
+        _reuseSellerResults = false;
+        _purchaseReviewActivationSent = false;
+        _sellerScrollRow = -1;
+        ResetSellerResultsStability();
+        ResetPurchaseReviewCandidate();
+        if (!TrySearchItem(destination, out var reason))
+        {
+            Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] Search retry could not start: {reason}");
+            return false;
+        }
+        _purchaseReviewDeadline = _clock.Elapsed + TimeSpan.FromSeconds(45);
+        PurchaseReviewStatus = $"Item search timed out; searching for {destination.ItemName} again " +
+            $"(retry {_purchaseSearchRetries}/{MarketboardSearchRetryPolicy.MaxRetries}).";
+        Log($"[Marketboard purchase review][{_purchaseReviewRequestId}] {PurchaseReviewStatus} No purchase was submitted.");
+        return true;
     }
 
     private enum SellerListingOpenResult { Pending, Opened, Failed }

@@ -10,12 +10,38 @@ using System.Threading.Tasks;
 
 namespace GatherBuddy.Marketboard;
 
+/// <summary>Three attempts per fetch: 2 s then 4 s backoff, or the server's Retry-After when it fits the budget.</summary>
+public static class UniversalisRetryPolicy
+{
+    public const int MaxAttempts = 3;
+    public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(10);
+
+    /// <summary>Timeouts, rate limits and server-side failures; other 4xx responses are permanent.</summary>
+    public static bool IsTransient(HttpStatusCode status)
+        => status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+            or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+            or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
+    /// <summary>Delay before the next attempt after <paramref name="failedAttempt"/> (0-based) failed, or null to give up.</summary>
+    public static TimeSpan? NextDelay(int failedAttempt, TimeSpan? retryAfter)
+    {
+        if (failedAttempt >= MaxAttempts - 1) return null;
+        var backoff = TimeSpan.FromSeconds(2 * (failedAttempt + 1));
+        if (retryAfter is not { } requested) return backoff;
+        if (requested > MaxRetryAfter) return null;
+        return requested > backoff ? requested : backoff;
+    }
+}
+
 public sealed class UniversalisService : IMarketDataSource, IDisposable
 {
     private const int MaxResponseBytes = 1024 * 1024;
     private readonly HttpClient _http;
     private readonly bool _ownsClient;
     private readonly SemaphoreSlim _throttle = new(3, 3);
+
+    /// <summary>Backoff delay; tests replace it to avoid real waits.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
 
     public UniversalisService(HttpClient? client = null)
     {
@@ -47,9 +73,10 @@ public sealed class UniversalisService : IMarketDataSource, IDisposable
     {
         var quality = hq.HasValue ? $"&hq={(hq.Value ? 1 : 0)}" : string.Empty;
         var url = $"https://universalis.app/api/v2/{Uri.EscapeDataString(target.ApiScope)}/{itemId}?listings={target.ListingLimit}&entries=0{quality}";
+        var nextDelay = TimeSpan.Zero;
         for (var attempt = 0; ; attempt++)
         {
-            if (attempt > 0) await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct).ConfigureAwait(false);
+            if (attempt > 0) await Delay(nextDelay, ct).ConfigureAwait(false);
             await _throttle.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -58,7 +85,22 @@ public sealed class UniversalisService : IMarketDataSource, IDisposable
                 using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.NotFound)
                     throw new InvalidDataException("Universalis has no data for this item/scope (HTTP 404).");
-                response.EnsureSuccessStatusCode();
+                if (!response.IsSuccessStatusCode)
+                {
+                    var status = response.StatusCode;
+                    var retryAfter = response.Headers.RetryAfter is { } header
+                        ? header.Delta ?? (header.Date is { } date ? date - DateTimeOffset.UtcNow : null)
+                        : null;
+                    if (UniversalisRetryPolicy.IsTransient(status)
+                        && UniversalisRetryPolicy.NextDelay(attempt, retryAfter) is { } wait)
+                    {
+                        nextDelay = wait;
+                        continue;
+                    }
+                    throw new HttpRequestException(retryAfter is { } ra && ra > UniversalisRetryPolicy.MaxRetryAfter
+                        ? $"Universalis is rate limiting (HTTP {(int)status}); retry after {ra.TotalSeconds:0} s."
+                        : $"Universalis returned HTTP {(int)status}.", null, status);
+                }
                 if (response.Content.Headers.ContentLength > MaxResponseBytes)
                     throw new InvalidDataException("Market response exceeds size limit.");
                 await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
@@ -74,9 +116,14 @@ public sealed class UniversalisService : IMarketDataSource, IDisposable
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                if (attempt >= 2) throw new TimeoutException("Universalis request timed out.");
+                nextDelay = UniversalisRetryPolicy.NextDelay(attempt, null)
+                    ?? throw new TimeoutException("Universalis request timed out.");
             }
-            catch (HttpRequestException) when (attempt < 2) { }
+            // Network failure (no HTTP status): retry. Status failures were classified above.
+            catch (HttpRequestException ex) when (ex.StatusCode == null && UniversalisRetryPolicy.NextDelay(attempt, null) is { } wait)
+            {
+                nextDelay = wait;
+            }
             finally { _throttle.Release(); }
         }
     }

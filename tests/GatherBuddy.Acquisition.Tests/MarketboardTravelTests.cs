@@ -435,14 +435,77 @@ public class MarketboardTravelTests
     }
 
     [Fact]
-    public void RejectedWorldChangeReleasesGateWithoutMarketboardFollowup()
+    public void RejectedWorldChangeRetriesOnceThenReleasesGateWithoutMarketboardFollowup()
     {
         var port = new Port { Accepted = false };
         var coordinator = new MarketboardTravelCoordinator(port);
-        Assert.False(coordinator.Start(Target, At(0), out _));
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        Assert.Equal(1, port.Changes);
+        coordinator.Tick(At(9));
+        Assert.Equal(1, port.Changes);                       // waits the full 10 s
+        coordinator.Tick(At(10));
+        Assert.Equal(2, port.Changes);
         Assert.Equal(MarketTravelState.Failed, coordinator.State);
+        Assert.Contains("twice", coordinator.Status);
         Assert.False(coordinator.BlocksAutomation);
         Assert.Equal(0, port.Markets);
+        coordinator.Tick(At(30));
+        Assert.Equal(2, port.Changes);                       // no third submission
+    }
+
+    [Fact]
+    public void RejectedWorldChangeRetrySucceeds()
+    {
+        var port = new Port { Accepted = false };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Accepted = true;
+        coordinator.Tick(At(10));
+        Assert.Equal(2, port.Changes);
+        Assert.Equal(MarketTravelState.ChangingWorld, coordinator.State);
+        Assert.True(coordinator.BlocksAutomation);
+        port.Observation = port.Observation with { WorldId = Target.WorldId };
+        coordinator.Tick(At(11));
+        Assert.Equal(MarketTravelState.WaitingForReadiness, coordinator.State);
+    }
+
+    [Fact]
+    public void WorldChangeRetryIsSkippedWhenTravelIsNoLongerSafe()
+    {
+        var port = new Port { Accepted = false };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Accepted = true;
+        port.Observation = port.Observation with { Ready = false, NotReadyReason = "In combat", NotReadyTransient = true };
+        coordinator.Tick(At(10));
+        Assert.Equal(1, port.Changes);
+        Assert.Equal(MarketTravelState.Failed, coordinator.State);
+        Assert.Contains("In combat", coordinator.Status);
+        Assert.False(coordinator.BlocksAutomation);
+    }
+
+    [Fact]
+    public void WorldChangeRetryIsSkippedAfterCharacterChange()
+    {
+        var port = new Port { Accepted = false };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        port.Observation = port.Observation with { ContentId = 0, HomeWorldId = 0, WorldId = 0, Ready = false };
+        coordinator.Tick(At(10));
+        Assert.Equal(1, port.Changes);
+        Assert.Equal(MarketTravelState.Failed, coordinator.State);
+    }
+
+    [Fact]
+    public void WorldChangeThatThrowsIsNotRetried()
+    {
+        var port = new Port { ThrowChange = true };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.False(coordinator.Start(Target, At(0), out _));
+        coordinator.Tick(At(10));
+        coordinator.Tick(At(30));
+        Assert.Equal(1, port.Changes);
+        Assert.True(coordinator.BlocksAutomation);           // outcome uncertain: manual recovery
     }
 
     [Fact]
@@ -687,4 +750,110 @@ public class MarketboardTravelTests
         Assert.Equal(1, port.Changes);
         Assert.NotEqual(Guid.Empty, coordinator.RequestId);
     }
+
+    [Fact]
+    public void ReadinessFailureNamesTheBlockerAndMarksItTransient()
+    {
+        var port = new Port { Observation = new(42, 63, 63, false, false, false, "In combat", true) };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        Assert.False(coordinator.CanStart(Target, out var reason, out var transient));
+        Assert.Equal("In combat; wait until safe to travel.", reason);
+        Assert.True(transient);
+        Assert.False(coordinator.Start(Target, At(0), out _));
+        Assert.Equal(0, port.Changes);
+    }
+
+    [Fact]
+    public void DialogBlockerIsNotTransient()
+    {
+        var port = new Port { Observation = new(42, 63, 63, false, false, false, "Crafting Log is open; close it", false) };
+        Assert.False(new MarketboardTravelCoordinator(port).CanStart(Target, out var reason, out var transient));
+        Assert.StartsWith("Crafting Log is open", reason);
+        Assert.False(transient);
+    }
+
+    [Fact]
+    public void MissingIpcAndExistingTravelAreNotTransient()
+    {
+        var port = new Port { Available = false };
+        Assert.False(new MarketboardTravelCoordinator(port).CanStart(Target, out _, out var transient));
+        Assert.False(transient);
+
+        var busy = new Port();
+        var coordinator = new MarketboardTravelCoordinator(busy);
+        Assert.True(coordinator.Start(Target, At(0), out _));
+        Assert.False(coordinator.CanStart(Target, out _, out transient));
+        Assert.False(transient);
+    }
+
+    [Fact]
+    public void LifestreamBusyIsTransient()
+    {
+        var port = new Port { Observation = new(42, 63, 63, true, true, false) };
+        Assert.False(new MarketboardTravelCoordinator(port).CanStart(Target, out _, out var transient));
+        Assert.True(transient);
+    }
+
+    [Theory]
+    [InlineData(5)]    // clears before the 10 s check
+    [InlineData(15)]   // clears before the 30 s check
+    public void BlockerThatClearsStartsExactlyOneTravelAtTheNextScheduledCheck(double clearsAt)
+    {
+        var port = new Port { Observation = new(42, 63, 63, false, false, false, "Navigation is still moving", true) };
+        var coordinator = new MarketboardTravelCoordinator(port);
+        var gate = new MarketTravelStartGate();
+        var checks = new List<double>();
+        double? startedAt = null;
+        for (var t = 0.0; t <= 40; t += 0.5)
+        {
+            if (t >= clearsAt) port.Observation = new(42, 63, 63, true, false, false);
+            if (coordinator.BlocksAutomation || gate.Waiting && !gate.Due(At(t))) continue;
+            checks.Add(t);
+            var blocked = !coordinator.CanStart(Target, out _, out var transient) && transient;
+            if (gate.Check(blocked, At(t)) == MarketTravelStartGateDecision.Proceed && coordinator.Start(Target, At(t), out _))
+                startedAt ??= t;
+        }
+        Assert.Equal(clearsAt < 10 ? 10.0 : 30.0, startedAt!.Value);
+        Assert.Equal(clearsAt < 10 ? new[] { 0.0, 10.0 } : new[] { 0.0, 10.0, 30.0 }, checks);
+        Assert.Equal(1, port.Changes);
+    }
+
+    [Fact]
+    public void GateChecksAtZeroTenAndThirtySecondsThenFails()
+    {
+        var gate = new MarketTravelStartGate();
+        Assert.True(gate.Due(At(0)));
+        Assert.Equal(MarketTravelStartGateDecision.Wait, gate.Check(true, At(0)));     // combat
+        Assert.False(gate.Due(At(9.9)));
+        Assert.True(gate.Due(At(10)));
+        Assert.Equal(MarketTravelStartGateDecision.Wait, gate.Check(true, At(10)));    // now navigation: no refill
+        Assert.Equal(2, gate.Attempts);
+        Assert.False(gate.Due(At(29.9)));
+        Assert.True(gate.Due(At(30)));
+        Assert.Equal(MarketTravelStartGateDecision.TimedOut, gate.Check(true, At(30)));
+        Assert.False(gate.Waiting);
+    }
+
+    [Fact]
+    public void GateResetsOnClearOrCancel()
+    {
+        var gate = new MarketTravelStartGate();
+        gate.Check(true, At(0));
+        Assert.Equal(MarketTravelStartGateDecision.Proceed, gate.Check(false, At(10)));
+        Assert.False(gate.Waiting);
+        gate.Check(true, At(12));
+        gate.Reset();                                                                   // run cancelled / new proposal
+        Assert.True(gate.Due(At(13)));
+        Assert.Equal(MarketTravelStartGateDecision.Wait, gate.Check(true, At(13)));
+        Assert.Equal(1, gate.Attempts);
+    }
+
+    [Theory]
+    [InlineData(0, false, true, true, true)]
+    [InlineData(1, false, true, true, false)]    // one retry only
+    [InlineData(0, true, true, true, false)]     // seller results opened: needs the player
+    [InlineData(0, false, false, true, false)]   // world changed
+    [InlineData(0, false, true, false, false)]   // board closed
+    public void SearchRetryPolicy(int retries, bool sellerResultsSeen, bool onWorld, bool boardOpen, bool expected)
+        => Assert.Equal(expected, MarketboardSearchRetryPolicy.CanRetry(retries, sellerResultsSeen, onWorld, boardOpen));
 }
