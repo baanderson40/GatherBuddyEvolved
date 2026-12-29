@@ -232,6 +232,7 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
         _openCreateListPopup = true;
         _newListRecipeId = recipe.Value.RowId;
         _newListRecipeName = recipe.Value.ItemResult.Value.Name.ExtractText();
+        _newListName = _newListRecipeName;
         GatherBuddy.Log.Debug($"[VulcanWindow] Queued Create List popup for recipe {_newListRecipeName} ({_newListRecipeId.Value})");
     }
 

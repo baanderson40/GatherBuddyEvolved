@@ -369,7 +369,7 @@ public partial class VulcanWindow
         {
             _contextMenuListSearch = string.Empty;
             _contextMenuAddQuantity = 1;
-            _contextMenuNewListName = string.Empty;
+            _contextMenuNewListName = recipe.Name;
             _contextMenuNewListEphemeral = false;
         }
 
