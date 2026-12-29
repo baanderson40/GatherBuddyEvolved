@@ -393,10 +393,11 @@ public class VulcanGatherPanel
     {
         try
         {
-            var materials = new Dictionary<uint, int>(editor.GetCachedMaterials());
+            // Every repeat of the list, planned as one batch.
+            var materials = editor.GetGatherMaterials();
             if (materials.Count == 0)
             {
-                materials = editor.PlanningList.ListMaterials();
+                materials = editor.PlanningList.CreateRepeatedPlanningSnapshot().ListMaterials();
             }
 
             if (materials.Count == 0)

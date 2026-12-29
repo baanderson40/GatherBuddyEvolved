@@ -792,7 +792,7 @@ public class CraftingListEditor
         if (M3Widgets.Button("##queue_start_gather", gatherRunning ? "Stop Gather" : "Start Gather",
                 gatherRunning ? M3ButtonStyle.Danger : M3ButtonStyle.Tonal, gatherRunning ? FontAwesomeIcon.Stop : FontAwesomeIcon.Leaf, width,
                 enabled: gatherRunning || (GatherBuddy.AutoGather?.Enabled != true && !CraftingGatherBridge.LocksGatherWindowActions),
-                tooltip: "Gather the materials for this list without crafting."))
+                tooltip: "Gather the materials for this list without crafting, for every Repeat list run."))
         {
             if (gatherRunning)
             {
@@ -807,11 +807,11 @@ public class CraftingListEditor
         var gap = M3.Space1;
         var third = MathF.Floor((width - gap * 2f) / 3f);
         var gatherListClicked = ToolButton("##queue_gather_list", "Gather list", FontAwesomeIcon.Leaf, third, M3ButtonStyle.Outlined,
-            "Left-click: make a list for all materials.\nRight-click: make a list for missing gatherable materials only; honors Retainer Restock and uses a player-inventory snapshot.");
+            "Left-click: make a list for all materials.\nRight-click: make a list for missing gatherable materials only; honors Retainer Restock and uses a player-inventory snapshot.\nBoth cover every Repeat list run.");
         var gatherListRightClicked = ImGui.IsItemClicked(ImGuiMouseButton.Right);
         if (gatherListClicked)
         {
-            var materials = new Dictionary<uint, int>(GetCachedMaterials());
+            var materials = GetGatherMaterials();
             var gatherListName = $"{_list.Name}...Auto-Generated";
             CraftingGatherBridge.CreatePersistentGatherList(gatherListName, materials);
             M3Snackbar.Show($"Made the gather list '{gatherListName}'.");
@@ -2598,10 +2598,42 @@ public class CraftingListEditor
         return materialCache.DisplayMaterials;
     }
 
+    /// <summary>Runs a gather-only action covers: the list's Repeat list count (Gather &amp; craft repeats on its own).</summary>
+    internal int GatherRepeatCount
+        => Math.Max(1, GetPlanningList().RepeatCount);
+
+    /// <summary>
+    /// Full material target for gather-only actions (Start Gather, Gather list): every repeat planned as one batch, so
+    /// existing stock and precraft yields count once. Repeat 1 uses the cached single-run plan.
+    /// </summary>
+    internal Dictionary<uint, int> GetGatherMaterials()
+    {
+        if (GatherRepeatCount <= 1)
+            return new Dictionary<uint, int>(GetCachedMaterials());
+
+        ProcessPendingInventoryChanges();
+        var repeated = GetPlanningList().CreateRepeatedPlanningSnapshot();
+        return [with(repeated.CreatePlan(ShouldUseRetainerCraftablePlanning(repeated)).Materials)];
+    }
+
+    /// <summary>Missing gatherable targets for every repeat of the list (Gather list, right-click).</summary>
     internal Dictionary<uint, int> GetMissingGatherTargets()
     {
+        if (GatherRepeatCount <= 1)
+        {
+            ProcessPendingInventoryChanges();
+            return BuildMissingGatherTargets(GetDisplayMaterials(), GetDisplayIngredientDemand);
+        }
+
         ProcessPendingInventoryChanges();
-        var materials = GetDisplayMaterials();
+        var plan = BuildDisplayMaterialPlan(GetPlanningList().CreateRepeatedPlanningSnapshot());
+        return BuildMissingGatherTargets(plan.Materials,
+            itemId => plan.IngredientDemands.TryGetValue(itemId, out var demand) ? demand : default);
+    }
+
+    private Dictionary<uint, int> BuildMissingGatherTargets(IReadOnlyDictionary<uint, int> materials,
+        Func<uint, IngredientQualityDemand> demandOf)
+    {
         var countRetainersTowardNeed = RetainerRestockEnabled;
         var retainerSnapshot = countRetainersTowardNeed
             ? GetRetainerSnapshot(materials.Keys)
@@ -2615,7 +2647,7 @@ public class CraftingListEditor
 
             var retNQ = countRetainersTowardNeed ? retainerSnapshot.GetCountNQ(itemId) : 0;
             var retHQ = countRetainersTowardNeed ? retainerSnapshot.GetCountHQ(itemId) : 0;
-            var available = GetDisplayMaterialAvailableCount(itemId, retNQ, retHQ, countRetainersTowardNeed);
+            var available = GetQualityAwareAvailableCount(itemId, demandOf(itemId), retNQ, retHQ, countRetainersTowardNeed);
             var missing = Math.Max(0, needed - available);
             if (missing == 0)
                 continue;

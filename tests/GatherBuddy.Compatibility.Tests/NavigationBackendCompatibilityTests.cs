@@ -84,6 +84,17 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void GatherOnlyButtonsPlanEveryRepeatOfTheCraftingList()
+    {
+        var footer = Calls("CraftingListEditor", "DrawQueueFooter");
+        Assert.Contains("GetGatherMaterials", footer);       // Gather list (left-click).
+        Assert.Contains("GetMissingGatherTargets", footer);  // Gather list (right-click).
+        Assert.Contains("GetGatherMaterials", Calls("VulcanGatherPanel", "StartGatherOnly")); // Start Gather.
+        Assert.Contains("CreateRepeatedPlanningSnapshot", Calls("CraftingListEditor", "GetGatherMaterials"));
+        Assert.Contains("CreateRepeatedPlanningSnapshot", Calls("CraftingListEditor", "GetMissingGatherTargets"));
+    }
+
+    [Fact]
     public void RepairNavigationNeverRestartsDuringSearchOrForeignRoute()
     {
         Assert.Contains("IsForeignRouteActive", Calls("RepairNPCNavigator", "UpdateNavigating"));

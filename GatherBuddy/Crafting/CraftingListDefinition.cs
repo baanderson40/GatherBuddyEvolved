@@ -166,6 +166,22 @@ public class CraftingListDefinition
 
     public Dictionary<uint, int> ListMaterials() => [with(CreatePlan().Materials)];
 
+    /// <summary>
+    /// Planning snapshot covering every repeat as one batch: each recipe quantity times <see cref="RepeatCount"/>, repeat 1.
+    /// Planning the batch counts existing stock and precrafts once and rounds recipe yields across all runs, which is what
+    /// gather-only actions need (the sequential Gather &amp; craft run still plans each run separately).
+    /// </summary>
+    public CraftingListDefinition CreateRepeatedPlanningSnapshot()
+    {
+        var snapshot = CreateRetainerPlanningSnapshot();
+        var repeat   = RepeatCount;
+        snapshot.RepeatCount = 1;
+        if (repeat > 1)
+            foreach (var recipe in snapshot.Recipes)
+                recipe.Quantity = CraftingListRepeat.Total(recipe.Quantity, repeat);
+        return snapshot;
+    }
+
     public Dictionary<uint, int> ListPrecrafts()
         => [with(CreatePlan().Precrafts)];
 
