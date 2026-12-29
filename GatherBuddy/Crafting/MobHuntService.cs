@@ -24,6 +24,12 @@ internal sealed class MobHuntService : IDisposable
     private long _nextStatus;
     private long _nextInventory;
     private long _readySince;
+    // Respawn loop: Hunter finished short; wait, then hunt the same mob again for the same target.
+    private long _respawnAt;
+    private bool _respawnParked;
+    private int _round;
+    private int _roundStartHave;
+    private int _barrenRounds;
     public Guid? Owner => _run == null ? null : _owner;
     public bool Active => _run != null;
     public string Status { get; private set; } = "";
@@ -95,6 +101,11 @@ internal sealed class MobHuntService : IDisposable
         _readySince = _nextStatus = _nextInventory = 0;
         _have = _baseline;
         _hunterStatus = "";
+        _respawnAt = 0;
+        _respawnParked = false;
+        _round = 1;
+        _roundStartHave = _baseline;
+        _barrenRounds = 0;
         var run = _run;
         bool accepted;
         try
@@ -158,6 +169,11 @@ internal sealed class MobHuntService : IDisposable
         var run = _run;
         if (run == null || _character != Dalamud.PlayerState.ContentId) return;
         var now = Environment.TickCount64;
+        if (_respawnAt != 0)
+        {
+            TickRespawnWait(run, now);
+            return;
+        }
         if (now >= _nextStatus)
         {
             _nextStatus = now + 500;
@@ -200,9 +216,115 @@ internal sealed class MobHuntService : IDisposable
         if (now - _readySince < 750) return;
         Status = $"Hunter settled: {Math.Max(0, have - _baseline)} × {_name} acquired; {Math.Max(0, _target - have)} still missing.";
         GatherBuddy.Log.Information($"[Mob Hunt] {Status}");
+        _barrenRounds = MobHuntRespawn.NextBarrenRounds(_barrenRounds, have - _roundStartHave);
+        if (MobHuntRespawn.ShouldRestart(run.StopWanted, have, _target, _barrenRounds))
+        {
+            // Keep the hunt (and its hold on other automation) while the mobs respawn.
+            _respawnAt = now + MobHuntRespawn.WaitMs;
+            _respawnParked = false;
+            GatherBuddy.Log.Information($"[Mob Hunt] Hunter finished round {_round} short; restarting in {MobHuntRespawn.WaitMs / 1000} s for respawns.");
+            TickRespawnWait(run, now);
+            return;
+        }
+        if (!run.StopWanted && have >= 0 && have < _target)
+            GatherBuddy.Log.Information($"[Mob Hunt] {MobHuntRespawn.MaxBarrenRounds} rounds in a row found no {_name}; ending the hunt.");
         _interrupted = _stopForAutoRetainer && run.StopWanted ? (_owner, _item, _mob) : null;
         _stopForAutoRetainer = false;
         _run = null;
+    }
+
+    private void TickRespawnWait(MobHuntRun run, long now)
+    {
+        var acquired = $"{Math.Max(0, _have - _baseline)}/{_target - _baseline} {_name}";
+        if (run.StopWanted)
+        {
+            Status = $"Hunt stopped while waiting for respawns: {acquired} acquired.";
+            GatherBuddy.Log.Information($"[Mob Hunt] {Status}");
+            EndHunt(run);
+            return;
+        }
+        if (_respawnParked) return;
+        if (now < _respawnAt)
+        {
+            Status = $"{acquired} — waiting {Math.Max(1, (_respawnAt - now + 999) / 1000)} s for respawns (round {_round + 1} next).";
+            return;
+        }
+        if (RestartBlocker() is { } blocker)
+        {
+            Status = $"{acquired} — waiting to restart Hunter: {blocker}";
+            return;
+        }
+        if (!CraftingQueueProcessor.TryCaptureCraftInventory([_item], out var inventory))
+        {
+            Status = $"{acquired} — waiting for inventory before restarting Hunter.";
+            return;
+        }
+        _have = inventory[_item].NQ;
+        if (_have >= _target)
+        {
+            Status = $"Hunter settled: {Math.Max(0, _have - _baseline)} × {_name} acquired; 0 still missing.";
+            GatherBuddy.Log.Information($"[Mob Hunt] {Status}");
+            EndHunt(run);
+            return;
+        }
+
+        var next = new MobHuntRun(_mob, _target);
+        _run = next;
+        _respawnAt = 0;
+        _round++;
+        _roundStartHave = _have;
+        _readySince = _nextStatus = _nextInventory = 0;
+        _hunterStatus = "";
+        bool accepted;
+        try
+        {
+            accepted = Dalamud.PluginInterface.GetIpcSubscriber<uint, int, bool>(Prefix + "Hunt").InvokeFunc(_mob, MobHuntRun.KillCap);
+        }
+        catch (Exception ex)
+        {
+            // The request may have started a hunt: don't send another; the hunt stays parked until stopped.
+            Status = $"Hunter restart outcome uncertain; automation parked: {ex.Message}";
+            GatherBuddy.Log.Warning($"[Mob Hunt] {Status}");
+            return;
+        }
+        if (!accepted && !next.Accepted)
+        {
+            // Pause instead of moving on to the Market Board; stopping the run releases it.
+            _run = run;
+            _respawnAt = now;
+            _respawnParked = true;
+            Status = $"{acquired}: WahTools Hunter refused to restart. Check Hunter's settings and log; stop the run to release it.";
+            GatherBuddy.Log.Warning($"[Mob Hunt] {Status}");
+            Communicator.PrintError($"[Gather Buddy Evolved] {Status}");
+            return;
+        }
+        next.Accepted = true;
+        Status = $"Hunting {_name} again (round {_round}): {Math.Max(0, _have - _baseline)}/{_target - _baseline} acquired.";
+        GatherBuddy.Log.Information($"[Mob Hunt] {Status}");
+    }
+
+    private void EndHunt(MobHuntRun run)
+    {
+        _interrupted = _stopForAutoRetainer && run.StopWanted ? (_owner, _item, _mob) : null;
+        _stopForAutoRetainer = false;
+        _respawnAt = 0;
+        _respawnParked = false;
+        _run = null;
+    }
+
+    /// <summary>Why Hunter can't restart yet (other automation, readiness, Hunter busy), or null.</summary>
+    private static string? RestartBlocker()
+    {
+        if (!Available) return "Hunter IPC unavailable.";
+        if (GatherBuddy.AutoRetainerIntegration?.CanStartAutomation(false) == false) return "AutoRetainer is due.";
+        if (GatherBuddy.AutoGather.Enabled || GatherBuddy.CollectableManager.IsRunning
+            || GatherBuddy.VendorBuyListManager.IsBusy || GatherBuddy.VendorPurchaseManager.IsRunning
+            || GatherBuddy.VendorNavigator.IsActive || !VendorInteractionHelper.IsReadyToLeaveVendor()
+            || GatherBuddy.MarketboardTravel is { } travel && (travel.Coordinator.BlocksAutomation || travel.HasStandalonePurchase))
+            return "other automation is active.";
+        if (!PlayerReady()) return "player is busy.";
+        try { return ReadHunterStatus() == "Idle" ? null : "Hunter is not idle."; }
+        catch (Exception) { return "Hunter status unavailable."; }
     }
 
     public void Dispose()

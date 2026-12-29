@@ -53,4 +53,22 @@ public sealed class MobHuntTests
         Assert.False(captured.Enabled);
         Assert.Equal(MobDropSource.MarketBoard, captured.Priority[0]);
     }
+
+    [Theory]
+    [InlineData(false, 28, 36, 0, true)]     // finished short: wait and hunt again
+    [InlineData(false, 36, 36, 0, false)]    // target met
+    [InlineData(true, 28, 36, 0, false)]     // stopped (user, AutoRetainer, cancel)
+    [InlineData(false, -1, 36, 0, false)]    // inventory unreadable
+    [InlineData(false, 28, 36, 4, true)]
+    [InlineData(false, 28, 36, 5, false)]    // five empty rounds in a row
+    public void RespawnRestartPolicy(bool stopWanted, int have, int target, int barrenRounds, bool expected)
+        => Assert.Equal(expected, MobHuntRespawn.ShouldRestart(stopWanted, have, target, barrenRounds));
+
+    [Fact]
+    public void AnyDropResetsTheEmptyRoundCount()
+    {
+        Assert.Equal(0, MobHuntRespawn.NextBarrenRounds(3, 1));
+        Assert.Equal(4, MobHuntRespawn.NextBarrenRounds(3, 0));
+        Assert.Equal(30_000, MobHuntRespawn.WaitMs);
+    }
 }
