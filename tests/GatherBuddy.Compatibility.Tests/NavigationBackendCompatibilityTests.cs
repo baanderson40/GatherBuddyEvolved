@@ -75,6 +75,15 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void AutoRemovalWaitsForCombinedDemandOfSharedItems()
+    {
+        var remove = Calls("AutoGatherListsManager", "RemoveCompletedItemsFromEnabledLists");
+        Assert.Contains("RefreshActiveItems", remove);
+        Assert.Contains("IsCombinedDemandComplete", remove);
+        Assert.Contains("GetInventoryDemandProgress", Calls("AutoGatherListsManager", "IsCombinedDemandComplete"));
+    }
+
+    [Fact]
     public void RepairNavigationNeverRestartsDuringSearchOrForeignRoute()
     {
         Assert.Contains("IsForeignRouteActive", Calls("RepairNPCNavigator", "UpdateNavigating"));

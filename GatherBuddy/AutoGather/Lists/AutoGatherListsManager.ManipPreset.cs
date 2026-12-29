@@ -572,9 +572,16 @@ public partial class AutoGatherListsManager
         return true;
     }
 
+    /// <summary>
+    /// Removes completed items from enabled, non-fallback lists that opted in. An item shared by several enabled lists is
+    /// complete only once the combined demand of all of them (including lists that do not auto-remove) is met, evaluated
+    /// before any entry is removed, so removing one entry never lowers the target mid-run.
+    /// </summary>
     private bool RemoveCompletedItemsFromEnabledLists(IGatherable? onlyItem)
     {
         if (onlyItem != null) onlyItem = GatherableSources.Canonical(onlyItem);
+        RefreshActiveItems();
+        var complete   = new Dictionary<IGatherable, bool>();
         var removedAny = false;
         foreach (var list in _fileSystem.Values)
         {
@@ -588,7 +595,8 @@ public partial class AutoGatherListsManager
                 var item = list.Items[i];
                 if ((onlyItem == null || item == onlyItem)
                     && list.EnabledItems.TryGetValue(item, out var enabled) && enabled
-                    && list.Quantities.TryGetValue(item, out var quantity) && GetListTotalCount(list, item) >= quantity)
+                    && list.Quantities.TryGetValue(item, out var quantity) && GetListTotalCount(list, item) >= quantity
+                    && IsCombinedDemandComplete(item, complete))
                 {
                     GatherBuddy.Log.Debug($"[Auto-Gather] Auto-removing completed item '{item.Name[GatherBuddy.Language]}' from list '{list.Name}'.");
                     list.RemoveAt(i);
@@ -598,6 +606,13 @@ public partial class AutoGatherListsManager
         }
 
         return removedAny;
+    }
+
+    private bool IsCombinedDemandComplete(IGatherable item, Dictionary<IGatherable, bool> cache)
+    {
+        if (!cache.TryGetValue(item, out var done))
+            cache[item] = done = GetInventoryDemandProgress(item) is not { } progress || progress.IsSatisfied;
+        return done;
     }
 
     public void AddItem(AutoGatherList list, IGatherable item)

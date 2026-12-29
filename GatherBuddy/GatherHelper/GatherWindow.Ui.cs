@@ -376,7 +376,7 @@ public class GatherWindow : Window
             DrawCount("Player", progress.PlayerInventory, progress.PlayerOnlyTarget);
         if (progress.NeedsRetainerInventory)
         {
-            DrawCount("Total", progress.TotalInventory, progress.RetainerAwareTarget);
+            DrawCount("Total", progress.TotalInventory, progress.CombinedTarget);
             M3Tooltip.Hovered("Player inventory + retainers");
         }
         else if (!progress.NeedsPlayerOnlyInventory && (progress.HasPlayerOnlyTarget || progress.HasRetainerAwareTarget))
