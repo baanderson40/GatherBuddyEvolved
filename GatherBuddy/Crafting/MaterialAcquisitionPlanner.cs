@@ -120,7 +120,8 @@ public static class MaterialAcquisitionPlanner
 
             var gathering = default(IngredientQualityDemand);
             if (!waiting && remaining.Total > 0 && item.Method.Kind is
-                    MaterialAcquisitionMethodKind.Auto or MaterialAcquisitionMethodKind.Gather or MaterialAcquisitionMethodKind.Currency)
+                    MaterialAcquisitionMethodKind.Auto or MaterialAcquisitionMethodKind.Gather or MaterialAcquisitionMethodKind.Currency
+                    or MaterialAcquisitionMethodKind.Reduce)
             {
                 var nq = item.CanGatherNQ ? remaining.RequiredNQ + remaining.PreferNQ + remaining.PreferHQ : 0;
                 var hq = item.CanGatherHQ ? remaining.RequiredHQ + (item.CanGatherNQ ? 0 : remaining.PreferNQ + remaining.PreferHQ) : 0;

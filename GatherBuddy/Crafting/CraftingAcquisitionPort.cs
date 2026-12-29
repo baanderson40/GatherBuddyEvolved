@@ -112,9 +112,10 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         {
             if (inventory[itemId].NQ >= target) continue;
             if (!TryGetNextTimedWindow(itemId, now, out var next) || next <= now) return false;
+            // Auto and Reduce items both fall back to the Market Board once their (source) windows are far enough away.
             if (next < threshold || _attemptedTimedFallback.Contains(itemId)
                 || executionPlan.MaterialAcquisitionMethods.GetValueOrDefault(itemId, MaterialAcquisitionMethod.Auto)
-                    .Kind != MaterialAcquisitionMethodKind.Auto
+                    .Kind is not (MaterialAcquisitionMethodKind.Auto or MaterialAcquisitionMethodKind.Reduce)
                 || GatherBuddy.MarketboardService?.GetItem(itemId) == null)
                 continue;
             candidates.Add(itemId, target);
@@ -128,14 +129,35 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
 
     public void EndTimedFallback() => _timedFallbackTargets = null;
 
-    private static bool TryGetNextTimedWindow(uint itemId, TimeStamp now, out TimeStamp next)
+    private bool TryGetNextTimedWindow(uint itemId, TimeStamp now, out TimeStamp next)
+    {
+        next = TimeStamp.MaxValue;
+        if (executionPlan.MaterialAcquisitionMethods.GetValueOrDefault(itemId, MaterialAcquisitionMethod.Auto).Kind
+            == MaterialAcquisitionMethodKind.Reduce)
+            return TryGetNextReductionWindow(itemId, now, out next);
+        return TryGetNextGatherableWindow(itemId, now, includeEphemeral: false, out next);
+    }
+
+    /// <summary>A Reduce material is gathered through its collectable sources, which are usually ephemeral nodes.</summary>
+    private static bool TryGetNextReductionWindow(uint resultItemId, TimeStamp now, out TimeStamp next)
+    {
+        var starts = ReductionSources.For(resultItemId).Select(source =>
+            TryGetNextGatherableWindow(source, now, includeEphemeral: true, out var start) ? start : (TimeStamp?)null);
+        var earliest = AetherialReduction.EarliestSourceWindow(starts);
+        next = earliest ?? TimeStamp.MaxValue;
+        return earliest != null;
+    }
+
+    private static bool TryGetNextGatherableWindow(uint itemId, TimeStamp now, bool includeEphemeral, out TimeStamp next)
     {
         next = TimeStamp.MaxValue;
         if (!GatherBuddy.GameData.Gatherables.TryGetValue(itemId, out var item)) return false;
         foreach (var location in item.Locations)
         {
             // A normal source or unknown schedule must not trigger purchases.
-            if (location is not GatheringNode { NodeType: NodeType.Legendary or NodeType.Unspoiled or NodeType.Clouded } node
+            if (location is not GatheringNode node
+                || !(node.NodeType is NodeType.Legendary or NodeType.Unspoiled or NodeType.Clouded
+                    || includeEphemeral && node.NodeType == NodeType.Ephemeral)
                 || node.GatheringType.ToGroup() is not (GatheringType.Miner or GatheringType.Botanist))
                 return false;
             var window = node.Times.NextUptime(now);
@@ -152,7 +174,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         return next != TimeStamp.MaxValue;
     }
 
-    private static bool TimedWindowStillClosed(uint itemId)
+    private bool TimedWindowStillClosed(uint itemId)
     {
         var now = AutoGather.AutoGather.AdjustedServerTime;
         return TryGetNextTimedWindow(itemId, now, out var next) && next > now;
@@ -188,10 +210,13 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
                 checked((int)manager->GetInventoryItemCount(itemId, true, false, false)));
             inventory[itemId] = executionPlan.FolderInventory?.Available(itemId, owned) ?? owned;
             var rawItemId = AutoGather.Helpers.Diadem.ApprovedToRawItemIds.GetValueOrDefault(itemId, itemId);
-            var canGather = GatherBuddy.GameData.Gatherables.ContainsKey(rawItemId) || GatherBuddy.GameData.Fishes.ContainsKey(rawItemId);
+            var method = executionPlan.MaterialAcquisitionMethods.GetValueOrDefault(itemId, MaterialAcquisitionMethod.Auto);
+            // Reduce is opt-in per item: Auto keeps its vendor/scrip behavior for reducible materials.
+            var canGather = GatherBuddy.GameData.Gatherables.ContainsKey(rawItemId) || GatherBuddy.GameData.Fishes.ContainsKey(rawItemId)
+                || method.Kind == MaterialAcquisitionMethodKind.Reduce && ReductionSources.HasSources(itemId) && ReductionSources.Unlocked;
             demands.Add(new(itemId, demand, CanGatherNQ: canGather, CanGatherHQ: false, AllowPurchasing: allowPurchasing)
             {
-                Method = executionPlan.MaterialAcquisitionMethods.GetValueOrDefault(itemId, MaterialAcquisitionMethod.Auto),
+                Method = method,
             });
         }
         var snapshot = new VendorAcquisitionOfferSnapshot(VendorOfferDataStatus.Ready, Array.Empty<AcquisitionVendorOffer>());
@@ -244,6 +269,11 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         }
         return Service.StartForCrafting(input.SessionId, input.Policy, plan.Allocations, inventoryTargets);
     }
+
+    /// <summary>Materials this run acquires by gathering and reducing their collectable sources.</summary>
+    public IReadOnlySet<uint> ReduceItems
+        => executionPlan.MaterialAcquisitionMethods.Where(pair => pair.Value.Kind == MaterialAcquisitionMethodKind.Reduce)
+            .Select(pair => pair.Key).ToHashSet();
 
     public Dictionary<uint, int> BuildGatherTargets(CraftingAcquisitionCoordinator acquisition)
     {
@@ -577,8 +607,11 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
         foreach (var material in plan.Materials.OrderBy(material => material.ItemId))
         {
             var demand = input.Materials.FirstOrDefault(row => row.ItemId == material.ItemId);
-            if (demand == null || demand.Method.Kind != MaterialAcquisitionMethodKind.Auto) continue;
             var timedFallback = _timedFallbackTargets != null;
+            // Reduce items are bought only by the timed-node fallback, when no source window opens soon.
+            if (demand == null || demand.Method.Kind != MaterialAcquisitionMethodKind.Auto
+                && !(timedFallback && demand.Method.Kind == MaterialAcquisitionMethodKind.Reduce))
+                continue;
             if (timedFallback && (!_timedFallbackTargets!.ContainsKey(material.ItemId) || !TimedWindowStillClosed(material.ItemId)))
                 continue;
             var isHq = !timedFallback && material.UnresolvedDemand.RequiredHQ > 0;

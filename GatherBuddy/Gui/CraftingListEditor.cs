@@ -813,7 +813,7 @@ public class CraftingListEditor
         {
             var materials = GetGatherMaterials();
             var gatherListName = $"{_list.Name}...Auto-Generated";
-            CraftingGatherBridge.CreatePersistentGatherList(gatherListName, materials);
+            CraftingGatherBridge.CreatePersistentGatherList(gatherListName, materials, GetReduceItems());
             M3Snackbar.Show($"Made the gather list '{gatherListName}'.");
         }
         else if (gatherListRightClicked)
@@ -821,7 +821,7 @@ public class CraftingListEditor
             var materials = GetMissingGatherTargets();
             var gatherListName = $"{_list.Name}...Missing-Auto-Generated";
             var itemCount = CraftingGatherBridge.ReplacePersistentGatherList(gatherListName, materials,
-                ignoreRetainerInventory: true);
+                ignoreRetainerInventory: true, GetReduceItems());
             if (itemCount == 0)
                 M3Snackbar.Show("No missing gatherable materials.", severity: M3Severity.Neutral);
             else
@@ -2606,6 +2606,18 @@ public class CraftingListEditor
     /// Full material target for gather-only actions (Start Gather, Gather list): every repeat planned as one batch, so
     /// existing stock and precraft yields count once. Repeat 1 uses the cached single-run plan.
     /// </summary>
+    /// <summary>Materials set to Reduce that have collectable mining or botany sources.</summary>
+    internal HashSet<uint> GetReduceItems()
+    {
+        var items = new HashSet<uint>();
+        // Gathering the sources is pointless until reduction is unlocked.
+        if (_list.MaterialAcquisitionMethods == null || !ReductionSources.Unlocked) return items;
+        foreach (var (itemId, method) in _list.MaterialAcquisitionMethods)
+            if (method?.Kind == MaterialAcquisitionMethodKind.Reduce && ReductionSources.HasSources(itemId))
+                items.Add(itemId);
+        return items;
+    }
+
     internal Dictionary<uint, int> GetGatherMaterials()
     {
         if (GatherRepeatCount <= 1)

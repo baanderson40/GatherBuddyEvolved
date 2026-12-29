@@ -245,7 +245,7 @@ namespace GatherBuddy.AutoGather
                 return;
             }
 
-            if (FreeInventorySlots < 20 && HasReducibleItems())
+            if (FreeInventorySlots < 20 && !SkipGeneralReduction("low bag space") && HasReducibleItems())
             {
                 if (GatherBuddy.Config.AutoGatherConfig.DeferReductionDuringFishingBuffs && (IsFishing || HasActiveFishingBuff()))
                 {

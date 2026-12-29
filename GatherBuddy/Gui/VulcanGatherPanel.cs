@@ -406,8 +406,18 @@ public class VulcanGatherPanel
                 return null;
             }
 
+            var reduceItems = editor.GetReduceItems();
+            if (countRetainers && reduceItems.Count > 0)
+            {
+                // Reduce results held by retainers cover part of the need, like retainer copies of gathered items do.
+                var retainers = editor.GetRetainerSnapshot(reduceItems);
+                foreach (var itemId in reduceItems)
+                    if (materials.TryGetValue(itemId, out var needed))
+                        materials[itemId] = Math.Max(0, needed - retainers.GetCountNQ(itemId) - retainers.GetCountHQ(itemId));
+            }
+
             var name = $"{editor.PlanningList.Name}...VulcanGather";
-            return CraftingGatherBridge.CreateAndEnableGatherListOnly(name, materials, countRetainers);
+            return CraftingGatherBridge.CreateAndEnableGatherListOnly(name, materials, countRetainers, reduceItems);
         }
         catch (Exception ex)
         {

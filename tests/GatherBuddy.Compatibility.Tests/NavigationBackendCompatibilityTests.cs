@@ -95,6 +95,66 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void ReduceAcquisitionRunsTargetedReductionOnly()
+    {
+        var loop = Calls("AutoGather", "DoAutoGather");
+        Assert.Contains("TickTargetedReduction", loop);
+        Assert.Contains("TryStartTargetedReduction", loop);
+        Assert.Contains("HasPendingReduction", loop);
+        var pass = Calls("TargetedReductionPass", "Tick");
+        Assert.Contains("ReduceItem", pass);              // one exact bag slot
+        Assert.DoesNotContain("Automatic", pass);         // never reduce everything
+        Assert.DoesNotContain("ReduceFirstItem", pass);   // never the item selector's first row
+        Assert.Contains("RefreshReductionTargets", Calls("AutoGather", "TickTargetedReduction"));
+    }
+
+    [Fact]
+    public void GeneralReductionIsSkippedForVulcanReduceRuns()
+    {
+        Assert.Contains("SkipGeneralReduction", Calls("AutoGather", "AbortAutoGather"));
+        Assert.Contains("SkipGeneralReduction", Calls("AutoGather", "DoAutoGather"));
+        Assert.Contains("get_HasReductionTargets", Calls("AutoGather", "SkipGeneralReduction"));
+    }
+
+    [Fact]
+    public void ReduceMaterialsUseSourceWindowsForTheTimedMarketBoardFallback()
+    {
+        Assert.Contains("TryGetNextReductionWindow", Calls("CraftingAcquisitionPort", "TryGetNextTimedWindow"));
+        var reduction = Calls("CraftingAcquisitionPort", "TryGetNextReductionWindow");
+        Assert.Contains("EarliestSourceWindow", reduction);
+        Assert.Contains("TryGetNextTimedWindow", Calls("CraftingAcquisitionPort", "TimedWindowStillClosed"));
+    }
+
+    [Fact]
+    public void GatherOnlyListsAddReduceSourcesWithoutTargetedReduction()
+    {
+        Assert.Contains("TryAddGatherOnlyReduceSources", Calls("CraftingGatherBridge", "BuildPersistentGatherList"));
+        Assert.Contains("RefreshGatherOnlyPools", Calls("AutoGather", "DoAutoGather"));
+        Assert.Contains("GetReduceItems", Calls("VulcanGatherPanel", "StartGatherOnly"));
+        var refresh = Calls("CraftingGatherBridge", "RefreshGatherOnlyPools");
+        Assert.Contains("PoolRemaining", refresh);
+        Assert.DoesNotContain("TryAddReductionTarget", Calls("CraftingGatherBridge", "BuildPersistentGatherList"));
+    }
+
+    [Fact]
+    public void ReductionGapsAreGuarded()
+    {
+        Assert.Contains("HasRoomForResult", Calls("TargetedReductionPass", "Tick"));        // full bags fail clearly
+        Assert.Contains("get_Unlocked", Calls("CraftingAcquisitionPort", "CaptureSnapshot")); // locked: never planned
+        Assert.Contains("get_Unlocked", Calls("CraftingListEditor", "GetReduceItems"));
+        Assert.Contains("GetRetainerSnapshot", Calls("VulcanGatherPanel", "StartGatherOnly")); // retainer Aethersand counts
+        Assert.Contains("GetTotalCount", Calls("CraftingGatherBridge", "PoolRowQuantity"));    // rows count like AutoGather
+    }
+
+    [Fact]
+    public void ReduceMaterialsMapToSourcesAndCompleteOnTheResult()
+    {
+        Assert.Contains("TryAddReductionTarget", Calls("CraftingGatherBridge", "CreateGatherListForMissingIngredients"));
+        Assert.Contains("get_ReduceItems", Calls("CraftingQueueProcessor", "UpdateMaterialAcquisition"));
+        Assert.Contains("HasSources", Calls("CraftingAcquisitionPort", "CaptureSnapshot"));
+    }
+
+    [Fact]
     public void RepairNavigationNeverRestartsDuringSearchOrForeignRoute()
     {
         Assert.Contains("IsForeignRouteActive", Calls("RepairNPCNavigator", "UpdateNavigating"));

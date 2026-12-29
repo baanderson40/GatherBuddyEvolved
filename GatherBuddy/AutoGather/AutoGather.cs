@@ -727,6 +727,14 @@ namespace GatherBuddy.AutoGather
                 return;
             }
 
+            if (!IsGathering)
+                CraftingGatherBridge.RefreshGatherOnlyPools();
+
+            if (TickTargetedReduction())
+            {
+                return;
+            }
+
             if (!_homeWorldWarning && !Functions.OnHomeWorld())
             {
                 _homeWorldWarning = true;
@@ -977,7 +985,13 @@ namespace GatherBuddy.AutoGather
                     }
                 }
 
-                if (FreeInventorySlots < 20 && HasReducibleItems())
+                // Vulcan Reduce targets: reduce only their collectable sources once enough are held.
+                if (TryStartTargetedReduction(nothingToGatherNow: false))
+                {
+                    return;
+                }
+
+                if (FreeInventorySlots < 20 && !SkipGeneralReduction("low bag space") && HasReducibleItems())
                 {
                     if (Player.Job == 18 /* FSH */ && GatherBuddy.Config.AutoGatherConfig.DeferReductionDuringFishingBuffs && (IsFishing || HasActiveFishingBuff()))
                     {
@@ -1055,6 +1069,22 @@ namespace GatherBuddy.AutoGather
 
             if (next == default)
             {
+                // No source can be gathered right now (or the rows are met): reduce held sources before finishing
+                // or waiting for the next window.
+                if (HasPendingReduction())
+                {
+                    if (Dalamud.Conditions[ConditionFlag.Mounted])
+                    {
+                        AutoStatus = "Dismounting to reduce gathered sources...";
+                        EnqueueDismount();
+                        return;
+                    }
+                    if (TryStartTargetedReduction(nothingToGatherNow: true))
+                    {
+                        return;
+                    }
+                }
+
                 if (!_activeItemList.HasItemsToGather)
                 {
                     AbortAutoGather(completed: _activeItemList.IsInitialized && _completionHadGatherWork);
@@ -1103,7 +1133,7 @@ namespace GatherBuddy.AutoGather
                     }
                 }
 
-                if (HasReducibleItems())
+                if (!SkipGeneralReduction("idle") && HasReducibleItems())
                 {
                     if (Player.Job == 18 /* FSH */)
                     {
@@ -2734,7 +2764,7 @@ namespace GatherBuddy.AutoGather
                 return;
             }
 
-            if (HasReducibleItems())
+            if (!SkipGeneralReduction("shutdown") && HasReducibleItems())
             {
                 if (Player.Job == 18 && GatherBuddy.Config.AutoGatherConfig.DeferReductionDuringFishingBuffs && (IsFishing || HasActiveFishingBuff()))
                 {

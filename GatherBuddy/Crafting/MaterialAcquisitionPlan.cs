@@ -11,12 +11,15 @@ public enum VendorOfferAccess { Unknown, Accessible, Inaccessible }
 public enum AcquisitionPlanningStatus { Ready, WaitingForVendorData, VendorDataUnavailable }
 public enum AcquisitionOfferRejectionKind { Unsupported, WrongGrandCompany, MissingLocation, VendorInaccessible, CurrencyDisallowed }
 public sealed record AcquisitionOfferRejectionSummary(AcquisitionOfferRejectionKind Kind, int OfferCount);
-public enum MaterialAcquisitionMethodKind { Auto, Gather, Currency, Hunt }
+/// <summary>Appended only: saved lists store these values.</summary>
+public enum MaterialAcquisitionMethodKind { Auto, Gather, Currency, Hunt, Reduce }
 public sealed record MaterialAcquisitionMethod(MaterialAcquisitionMethodKind Kind, uint CurrencyItemId = 0)
 {
     public static MaterialAcquisitionMethod Auto { get; } = new(MaterialAcquisitionMethodKind.Auto);
     public static MaterialAcquisitionMethod Gather { get; } = new(MaterialAcquisitionMethodKind.Gather);
     public static MaterialAcquisitionMethod Hunt { get; } = new(MaterialAcquisitionMethodKind.Hunt);
+    /// <summary>Gather collectable reduction sources and reduce them; no vendor, scrips or Market Board.</summary>
+    public static MaterialAcquisitionMethod Reduce { get; } = new(MaterialAcquisitionMethodKind.Reduce);
     public static MaterialAcquisitionMethod BuyWith(uint currencyItemId) => new(MaterialAcquisitionMethodKind.Currency, currencyItemId);
     internal bool UsesVendor => Kind is MaterialAcquisitionMethodKind.Auto or MaterialAcquisitionMethodKind.Currency;
 }

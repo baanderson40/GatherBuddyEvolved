@@ -146,7 +146,7 @@ public partial class CraftingQueueProcessor
         {
             _acquisitionPort?.EndTimedFallback();
             ReportAcquisitionShortages(_acquisition.FinalPlan!, onlyUnresolved: true);
-            CraftingGatherBridge.CreateGatherListForMissingIngredients(_acquisitionPort!.BuildGatherTargets(_acquisition));
+            CraftingGatherBridge.CreateGatherListForMissingIngredients(_acquisitionPort!.BuildGatherTargets(_acquisition), _acquisitionPort.ReduceItems);
             if (_currentState == QueueState.WaitingForGather && !GatherBuddy.AutoGather.Enabled && !CraftingGatherBridge.IsGatheringComplete())
                 BlockAcquisition("Gathering could not start. Check gathering dependencies and remaining materials.", QueueState.AcquisitionFailed);
         }

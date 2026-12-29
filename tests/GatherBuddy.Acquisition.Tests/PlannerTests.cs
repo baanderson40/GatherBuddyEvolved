@@ -62,6 +62,39 @@ public class PlannerTests
     [Theory]
     [InlineData(VendorOfferDataStatus.Ready)]
     [InlineData(VendorOfferDataStatus.Loading)]
+    public void ReduceMethodNeverBuysOrWaitsAndGathersTheShortage(VendorOfferDataStatus status)
+    {
+        // The port marks a Reduce material gatherable only when it has collectable mining or botany sources.
+        var demand = Demand(gather: true) with { Method = MaterialAcquisitionMethod.Reduce };
+        var plan = MaterialAcquisitionPlanner.Plan(Input(demands: [demand], inventory: new() { [100] = new(5, 0) }, status: status));
+
+        Assert.Equal(AcquisitionPlanningStatus.Ready, plan.Status);
+        Assert.Empty(plan.Allocations);
+        var material = Assert.Single(plan.Materials);
+        Assert.Equal(15, material.GatheringDemand.Total);
+        Assert.Equal(0, material.UnresolvedDemand.Total);
+    }
+
+    [Fact]
+    public void AutoStillBuysAReducibleMaterial()
+    {
+        // Auto keeps scrips/vendors: the port doesn't mark reducible-only materials gatherable unless Reduce is chosen.
+        var plan = MaterialAcquisitionPlanner.Plan(Input(demands: [Demand(gather: false)]));
+        Assert.Equal(20u, Assert.Single(plan.Allocations).RequestedOutputQuantity);
+        Assert.Equal(0, Assert.Single(plan.Materials).GatheringDemand.Total);
+    }
+
+    [Fact]
+    public void ReduceMethodIsAppendedSoSavedValuesKeepTheirMeaning()
+    {
+        Assert.Equal(3, (int)MaterialAcquisitionMethodKind.Hunt);
+        Assert.Equal(4, (int)MaterialAcquisitionMethodKind.Reduce);
+        Assert.False(MaterialAcquisitionMethod.Reduce.UsesVendor);
+    }
+
+    [Theory]
+    [InlineData(VendorOfferDataStatus.Ready)]
+    [InlineData(VendorOfferDataStatus.Loading)]
     public void ExplicitHuntNeitherWaitsForVendorsNorPlansPurchaseOrGathering(VendorOfferDataStatus status)
     {
         var demand = Demand(gather: true) with { Method = MaterialAcquisitionMethod.Hunt };

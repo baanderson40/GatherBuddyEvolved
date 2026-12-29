@@ -711,7 +711,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 }
 
                 _cachedHasVisibleEntries = true;
-                switch (candidate.IsCandidate ? MaterialSource.GilVendor : MaterialSourceClassifier.Classify(entry.ItemId))
+                // Reduce is gathered (collectable sources, then reduced): show it with Gather, not its vendor section.
+                var reduces = method.Kind == MaterialAcquisitionMethodKind.Reduce && ReductionSources.HasSources(entry.ItemId)
+                    && ReductionSources.Unlocked;
+                switch (reduces ? MaterialSource.Gatherable
+                        : candidate.IsCandidate ? MaterialSource.GilVendor : MaterialSourceClassifier.Classify(entry.ItemId))
                 {
                     case MaterialSource.Gatherable:
                     case MaterialSource.Fish:
@@ -1455,7 +1459,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
     {
         target = default;
         var buyListManager = GatherBuddy.VendorBuyListManager;
-        if (buyListManager == null || !VendorBuyListManager.CanAddSupportedItem(entry.ItemId))
+        if (entry.AcquisitionMethod?.Kind == MaterialAcquisitionMethodKind.Reduce
+            || buyListManager == null || !VendorBuyListManager.CanAddSupportedItem(entry.ItemId))
         {
             return false;
         }
@@ -1476,7 +1481,8 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var totals = new Dictionary<uint, (long Amount, string Name, ushort IconId)>();
         foreach (var entry in entries)
         {
-            if (entry.AcquisitionMethod?.Kind == MaterialAcquisitionMethodKind.Hunt)
+            // Hunted and reduced materials are never bought, so they add no currency cost.
+            if (entry.AcquisitionMethod?.Kind is MaterialAcquisitionMethodKind.Hunt or MaterialAcquisitionMethodKind.Reduce)
                 continue;
 
             var quantity = ignoreOwned
@@ -1635,6 +1641,15 @@ public class CraftingMaterialsWindow : M3PanelWindow
         var run = _folderPlan ?? (isActiveRun ? _editor?.GetActiveExecutionPlan() : null);
         var canHunt = isMobDrop && _editor != null && run?.InventoryOnly != true
             && CanOfferHunter(entry, ResolveMobHuntSettings(run, _editor)) && MobHuntService.Available;
+        var reductionSources = entry.IsAcquisitionMaterial && !canGather ? ReductionSources.For(entry.ItemId) : [];
+        var reduceOffered = reductionSources.Count > 0 && run?.InventoryOnly != true;
+        var reduceLocked = reduceOffered && !ReductionSources.Unlocked;
+        var canReduce = reduceOffered && !reduceLocked;
+        var reduceTooltip = reduceLocked
+            ? $"Aetherial reduction isn't unlocked on this character yet (quest {ReductionSources.UnlockQuest})."
+            : canReduce
+            ? $"Reduce: gather collectable {string.Join(" or ", reductionSources.Select(ItemName))} with Miner or Botanist, then reduce only those. Scrips are skipped; with timed-node Market Board fallback on, it's bought when no source window opens within the wait time."
+            : "The saved Reduce choice is unavailable: this item has no collectable mining or botany reduction source.";
         var selectedCurrency = entry.CurrencyOptions.FirstOrDefault(option => option.CurrencyItemId == selected.CurrencyItemId);
         var selectedCurrencyAvailable = selected.Kind != MaterialAcquisitionMethodKind.Currency
             || currencyOptions.Any(option => option.CurrencyItemId == selected.CurrencyItemId);
@@ -1642,10 +1657,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
             && selectedCurrency.CurrencyItemId != 0 && !selectedCurrencyAvailable;
         var staleChoice = selected.Kind == MaterialAcquisitionMethodKind.Gather && !canGather
             || selected.Kind == MaterialAcquisitionMethodKind.Currency && !selectedCurrencyAvailable && !entry.PurchaseDataPending
-            || selected.Kind == MaterialAcquisitionMethodKind.Hunt && !canHunt;
+            || selected.Kind == MaterialAcquisitionMethodKind.Hunt && !canHunt
+            || selected.Kind == MaterialAcquisitionMethodKind.Reduce && !canReduce;
         var methodCount = currencyOptions.Length + (canGather ? 1 : 0);
         var needsPicker = methodCount > 1 || selected.Kind != MaterialAcquisitionMethodKind.Auto
-            || canHunt || isMobDrop && currencyOptions.Length > 0;
+            || canHunt || reduceOffered || isMobDrop && currencyOptions.Length > 0;
         var huntTooltip = canHunt
             ? "Hunt only: use WahTools Hunter, up to 999 kills. No vendor or Market Board fallback."
             : "The saved Hunt choice is unavailable. Check the list's mob hunting settings, the item’s drop data, and WahTools Hunter.";
@@ -1653,6 +1669,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
         {
             MaterialAcquisitionMethodKind.Gather => "Gather",
             MaterialAcquisitionMethodKind.Hunt => canHunt ? "Hunt" : "Hunt !",
+            MaterialAcquisitionMethodKind.Reduce => canReduce ? "Reduce" : "Reduce !",
             MaterialAcquisitionMethodKind.Currency when selectedCurrencyAvailable
                 => CompactCurrencyName(selectedCurrency.Group),
             MaterialAcquisitionMethodKind.Currency when blockedCurrency => "Blocked",
@@ -1684,6 +1701,7 @@ public class CraftingMaterialsWindow : M3PanelWindow
         }
         var selectionTooltip = blockedCurrency ? $"{selectedCurrency.Name} is blocked by the list's acquisition policy."
             : selected.Kind == MaterialAcquisitionMethodKind.Hunt ? huntTooltip
+            : selected.Kind == MaterialAcquisitionMethodKind.Reduce ? reduceTooltip
             : isMobDrop && selected.Kind == MaterialAcquisitionMethodKind.Currency && selectedCurrencyAvailable
                 ? $"Prefer {selectedCurrency.Name}: use only this currency. Hunter and Market Board are skipped." : null;
 
@@ -1760,6 +1778,15 @@ public class CraftingMaterialsWindow : M3PanelWindow
                 _editor?.SetMaterialAcquisitionMethod(entry.ItemId, MaterialAcquisitionMethod.BuyWith(currency.CurrencyItemId));
             if (isMobDrop && ImGui.IsItemHovered())
                 M3Tooltip.Show("Use only this currency. Hunter and Market Board are skipped.");
+        }
+        if (reduceOffered)
+        {
+            ImGui.BeginDisabled(reduceLocked);
+            if (ImGui.Selectable("Reduce", selected.Kind == MaterialAcquisitionMethodKind.Reduce) && canReduce)
+                _editor?.SetMaterialAcquisitionMethod(entry.ItemId, MaterialAcquisitionMethod.Reduce);
+            ImGui.EndDisabled();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                M3Tooltip.Show(reduceTooltip);
         }
         if (canHunt)
         {
@@ -1847,6 +1874,11 @@ public class CraftingMaterialsWindow : M3PanelWindow
             tooltip += " Vendor data is still pending.";
         return (sources.Count == 1 ? sources[0].Label : "Auto", tooltip + hunterUnavailable);
     }
+
+    private static string ItemName(uint itemId)
+        => GatherBuddy.GameData.Gatherables.TryGetValue(itemId, out var gatherable)
+            ? gatherable.Name[GatherBuddy.Language]
+            : $"item {itemId}";
 
     private static string CompactCurrencyName(VendorCurrencyGroup group) => group switch
     {

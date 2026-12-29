@@ -149,7 +149,7 @@ public static partial class CraftingGatherBridge
         if (_gatherList == null || !_plugin.AutoGatherListsManager.Lists.Contains(_gatherList))
         {
             var targets = _retainedGatherTargets.ToDictionary(p => p.Key, p => checked((int)p.Value));
-            CreateGatherListForMissingIngredients(targets);
+            CreateGatherListForMissingIngredients(targets, _reduceItems);
         }
         else
         {
@@ -177,6 +177,7 @@ public static partial class CraftingGatherBridge
                 _plugin.AutoGatherListsManager.DeleteList(_gatherList);
                 GatherBuddy.Log.Debug($"[CraftingGatherBridge] Deleted temporary gather list: {_gatherList.Name}");
                 _gatherList = null;
+                ResetReductionTargets(); // Resuming rebuilds them from the retained targets.
             }
             catch (Exception ex)
             {
@@ -185,7 +186,8 @@ public static partial class CraftingGatherBridge
         }
     }
 
-    public static void CreatePersistentGatherList(string listName, Dictionary<uint, int> materials)
+    public static void CreatePersistentGatherList(string listName, Dictionary<uint, int> materials,
+        IReadOnlySet<uint>? reduceItems = null)
     {
         if (_plugin == null)
         {
@@ -195,7 +197,7 @@ public static partial class CraftingGatherBridge
 
         try
         {
-            var gatherList = BuildPersistentGatherList(listName, materials);
+            var gatherList = BuildPersistentGatherList(listName, materials, reduceItems: reduceItems);
 
             if (gatherList.Items.Count > 0)
             {
@@ -215,7 +217,7 @@ public static partial class CraftingGatherBridge
     }
 
     public static int ReplacePersistentGatherList(string listName, Dictionary<uint, int> materials,
-        bool ignoreRetainerInventory)
+        bool ignoreRetainerInventory, IReadOnlySet<uint>? reduceItems = null)
     {
         if (_plugin == null)
         {
@@ -227,7 +229,7 @@ public static partial class CraftingGatherBridge
         {
             var manager = _plugin.AutoGatherListsManager;
             var existing = manager.Lists.FirstOrDefault(list => list.Name == listName);
-            var generated = BuildPersistentGatherList(listName, materials, ignoreRetainerInventory);
+            var generated = BuildPersistentGatherList(listName, materials, ignoreRetainerInventory, reduceItems);
 
             if (generated.Items.Count == 0)
             {
@@ -266,7 +268,7 @@ public static partial class CraftingGatherBridge
     }
 
     private static AutoGatherList BuildPersistentGatherList(string listName, Dictionary<uint, int> materials,
-        bool ignoreRetainerInventory = false)
+        bool ignoreRetainerInventory = false, IReadOnlySet<uint>? reduceItems = null, List<SourcePool>? pools = null)
     {
         var gatherList = new AutoGatherList
         {
@@ -277,6 +279,9 @@ public static partial class CraftingGatherBridge
 
         foreach (var (itemId, quantity) in materials)
         {
+            if (TryAddGatherOnlyReduceSources(gatherList, itemId, quantity, reduceItems, pools))
+                continue;
+
             var gatherQuantity = GetCraftingGatherTargetQuantity(itemId, quantity, out var gatherItemId);
             if (gatherQuantity <= 0)
                 continue;
@@ -347,7 +352,8 @@ public static partial class CraftingGatherBridge
         return false;
     }
 
-    internal static AutoGatherList? CreateAndEnableGatherListOnly(string listName, Dictionary<uint, int> materials, bool countRetainers)
+    internal static AutoGatherList? CreateAndEnableGatherListOnly(string listName, Dictionary<uint, int> materials, bool countRetainers,
+        IReadOnlySet<uint>? reduceItems = null)
     {
         if (_plugin == null || GatherBuddy.AutoGather == null || LocksGatherWindowActions
          || TrackedCancellationPending || GatherBuddy.AutoRetainerIntegration?.CanStartAutomation() == false
@@ -363,7 +369,9 @@ public static partial class CraftingGatherBridge
 
         try
         {
-            var list = BuildPersistentGatherList(listName, materials, ignoreRetainerInventory: !countRetainers);
+            _gatherOnlyPools.Clear();
+            var list = BuildPersistentGatherList(listName, materials, ignoreRetainerInventory: !countRetainers,
+                reduceItems, _gatherOnlyPools);
             if (list.Items.Count == 0)
             {
                 GatherBuddy.Log.Warning($"[CraftingGatherBridge] No gatherable items found for list '{listName}'.");
@@ -445,6 +453,7 @@ public static partial class CraftingGatherBridge
         }
 
         _gatherOnlyList = null;
+        _gatherOnlyPools.Clear();
         if (GatherBuddy.AutoGather != null && !LocksGatherWindowActions)
         {
             GatherBuddy.AutoGather.Enabled = false;
@@ -499,6 +508,7 @@ public static partial class CraftingGatherBridge
                 _queueProcessor = null;
                 _activeExecutionPlan = null;
                 _retainedGatherTargets = null;
+                ResetReductionTargets();
                 _isQueueMode = false;
 
                 if (_ephemeralListId.HasValue)
@@ -611,6 +621,7 @@ public static partial class CraftingGatherBridge
         _singleHomeTravel?.Cancel();
         _singleHomeTravel = null;
         _retainedGatherTargets = null;
+        ResetReductionTargets();
         _ephemeralListId = ephemeralListId;
         _activeExecutionPlan = executionPlan;
         ResetCollectablesInterruptionState();
@@ -664,10 +675,13 @@ public static partial class CraftingGatherBridge
         return QueueCraftingList(list, onCompleted: onCompleted);
     }
 
-    public static void CreateGatherListForMissingIngredients(Dictionary<uint, int> missing)
+    /// <param name="reduceItems">Materials set to Reduce: their collectable sources are gathered and reduced instead.</param>
+    public static void CreateGatherListForMissingIngredients(Dictionary<uint, int> missing, IReadOnlySet<uint>? reduceItems = null)
     {
         _waitingForGatherComplete = true;
         _retainedGatherTargets = null;
+        ResetReductionTargets();
+        _reduceItems = reduceItems == null ? [] : [.. reduceItems];
         try
         {
             if (_plugin != null)
@@ -701,9 +715,14 @@ public static partial class CraftingGatherBridge
                 UsesRetainerInventory = false
             };
 
+            var reductionSourceIds = new HashSet<uint>();
+            var directItemIds = new HashSet<uint>();
             foreach (var (itemId, quantity) in missing)
             {
+                if (TryAddReductionTarget(_gatherList, itemId, quantity, reductionSourceIds))
+                    continue;
                 var gatherQuantity = GetCraftingGatherTargetQuantity(itemId, quantity, out var gatherItemId);
+                directItemIds.Add(gatherItemId);
                 if (gatherQuantity <= 0)
                 {
                     continue;
@@ -726,9 +745,13 @@ public static partial class CraftingGatherBridge
             var retainedTargets = new Dictionary<uint, uint>();
             foreach (var item in _gatherList.Items)
             {
+                // Reduction sources are consumed by reduction; completion is measured on the result instead.
+                if (reductionSourceIds.Contains(item.ItemId) && !directItemIds.Contains(item.ItemId)) continue;
                 var quantity = _gatherList.Quantities.TryGetValue(item, out var count) ? count : 0;
                 retainedTargets[item.ItemId] = Math.Max(retainedTargets.GetValueOrDefault(item.ItemId), quantity);
             }
+            foreach (var reduction in _reductionTargets)
+                retainedTargets[reduction.ResultItemId] = Math.Max(retainedTargets.GetValueOrDefault(reduction.ResultItemId), reduction.Target);
             _retainedGatherTargets = new(retainedTargets);
             if (_gatherList.Items.Count > 0 && _plugin != null)
             {
@@ -1279,6 +1302,7 @@ public static partial class CraftingGatherBridge
             _activeExecutionPlan = null;
             _waitingForGatherComplete = false;
             _retainedGatherTargets = null;
+            ResetReductionTargets();
             _isQueueMode = false;
             RestoreDisabledGatherLists();
         }
