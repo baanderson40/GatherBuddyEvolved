@@ -75,6 +75,7 @@ public static class CraftingGameInterop
     private static int _quickSynthTarget = 0;
     private static int _quickSynthCompleted = 0;
     private static bool _quickSynthWindowSeen = false;
+    private static bool _foreignSynthesisLogged;
     private static DateTime _quickSynthStartRequestedAt = DateTime.MinValue;
     private static DateTime _quickSynthCloseStartedAt = DateTime.MinValue;
     private static DateTime _quickSynthLastCloseAttemptAt = DateTime.MinValue;
@@ -1741,6 +1742,19 @@ public static class CraftingGameInterop
         {
             return CraftState.IdleBetween;
         }
+
+        // A synthesis Vulcan didn't start (manual craft, or one left over after a reload or stop): leave it alone
+        // instead of "exiting" every frame and bouncing IdleNormal <-> IdleBetween until it ends.
+        if (craftingFlag && !preparingFlag && !executingFlag && SynthesisReader.IsSynthesisWindowOpen())
+        {
+            if (!_foreignSynthesisLogged)
+            {
+                _foreignSynthesisLogged = true;
+                GatherBuddy.Log.Information("[Crafting] A synthesis Vulcan didn't start is in progress; leaving it alone.");
+            }
+            return CraftState.IdleBetween;
+        }
+        _foreignSynthesisLogged = false;
 
         if (_lastPreparationFailure != null)
         {
