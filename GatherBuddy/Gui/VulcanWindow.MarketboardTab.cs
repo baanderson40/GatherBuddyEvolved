@@ -98,6 +98,7 @@ public partial class VulcanWindow
         else if (scope == null) _mbLookupKey = null;
 
         DrawMarketTravelStatus();
+        DrawMarketboardCancel();
 
         ImGui.Separator();
         var available = ImGui.GetContentRegionAvail();
@@ -373,6 +374,53 @@ public partial class VulcanWindow
             }
         }
         ImGui.EndTable();
+    }
+
+    private bool _cancelMarketAbortLifestream;
+
+    /// <summary>Cancel whatever holds the Market Board: a standalone purchase, its travel, or a stale guided trace.</summary>
+    private void DrawMarketboardCancel()
+    {
+        var travel = GatherBuddy.MarketboardTravel;
+        var blocking = travel?.Coordinator.BlocksAutomation == true || travel?.HasStandalonePurchase == true
+            || _marketboardPurchaseCapture.GuidedTraceActive;
+        if (!blocking) return;
+        var queueOwned = travel?.IsCraftingOwnedTravel == true;
+        using (ImRaii.Disabled(queueOwned))
+        {
+            if (ImGui.SmallButton("Cancel Market Board run##marketCancelRun")) ImGui.OpenPopup("##confirmMarketCancelRun");
+        }
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(queueOwned
+                ? "The Vulcan queue owns this purchase. Stop the queue; that also ends its Market Board run."
+                : travel?.ConflictReason is { } conflict ? $"Currently blocking: {conflict}" : "Cancel the Market Board purchase and its travel.");
+
+        using var popup = ImRaii.Popup("##confirmMarketCancelRun");
+        if (!popup) return;
+        ImGui.TextUnformatted("Cancel the Market Board run?");
+        ImGui.TextDisabled("A stack already submitted still settles and is recorded.");
+        ImGui.Checkbox("Also abort Lifestream travel##marketCancelLifestream", ref _cancelMarketAbortLifestream);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("A world visit already underway can't be cut short; you may stay on the destination or a transit world.");
+        if (ImGui.Button("Cancel run##confirmMarketCancelRun"))
+        {
+            CancelMarketboardRun(_cancelMarketAbortLifestream);
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Keep##keepMarketCancelRun")) ImGui.CloseCurrentPopup();
+    }
+
+    private void CancelMarketboardRun(bool abortLifestream)
+    {
+        var travel = GatherBuddy.MarketboardTravel;
+        travel?.CancelStandalonePurchase();
+        if (travel?.Coordinator.BlocksAutomation == true) travel.StopFollowup();
+        _marketboardPurchaseCapture.StopGuidedTraceBeforeSubmission("Market Board run cancelled from the Market Board tab.");
+        if (abortLifestream && Plugin.Lifestream.Enabled && Plugin.Lifestream.IsBusy())
+            Plugin.Lifestream.Abort();
+        GatherBuddy.Log.Information($"[Marketboard] Run cancelled from the Market Board tab (Lifestream abort: {abortLifestream}).");
+        Plugin.Communicator.Print("Market Board run cancelled. Automation resumes once travel settles.");
     }
 
     private void DrawMarketTravelStatus()

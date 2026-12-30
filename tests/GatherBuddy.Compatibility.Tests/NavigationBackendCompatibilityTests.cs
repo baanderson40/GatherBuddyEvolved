@@ -147,6 +147,23 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void ForeignSynthesisDoesNotLoopTheIdleStates()
+        => Assert.Contains("IsSynthesisWindowOpen", Calls("CraftingGameInterop", "TransitionFromIdleBetween"));
+
+    [Fact]
+    public void QueueStopEndsItsMarketboardRun()
+    {
+        var stop = Calls("CraftingAcquisitionPort", "SettleMarketboardForRunStop");
+        Assert.Contains("StopOwnedPurchaseFollowup", stop);
+        Assert.Contains("StopMarketboardTraceBeforeSubmission", stop);
+        Assert.Contains("Invoke", stop); // Lifestream.Abort / IsBusy delegates
+        var cancel = Calls("VulcanWindow", "CancelMarketboardRun");
+        Assert.Contains("CancelStandalonePurchase", cancel);
+        Assert.Contains("StopFollowup", cancel);
+        Assert.Contains("StopGuidedTraceBeforeSubmission", cancel);
+    }
+
+    [Fact]
     public void ReduceMaterialsMapToSourcesAndCompleteOnTheResult()
     {
         Assert.Contains("TryAddReductionTarget", Calls("CraftingGatherBridge", "CreateGatherListForMissingIngredients"));

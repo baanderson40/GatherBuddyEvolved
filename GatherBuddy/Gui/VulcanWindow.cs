@@ -447,6 +447,9 @@ public partial class VulcanWindow : M3ShellWindow, IDisposable
     internal bool ReportOwnedMarketboardReviewFailure(string reason, uint congestedWorldId = 0)
         => _marketboardPurchaseCapture.ReportGuidedReviewFailure(reason, congestedWorldId);
 
+    internal bool StopMarketboardTraceBeforeSubmission(string reason)
+        => _marketboardPurchaseCapture.StopGuidedTraceBeforeSubmission(reason);
+
     protected override float TopAppBarTrailingWidth
         => _artisanChip.Label is { } label ? M3Widgets.ChipWidth(label, _artisanChip.Icon) + M3.Space2 : 0f;
 

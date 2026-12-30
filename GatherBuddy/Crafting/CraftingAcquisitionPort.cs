@@ -52,6 +52,7 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
     private readonly HashSet<uint> _attemptedTimedFallback = new();
     private Dictionary<uint, int>? _timedFallbackTargets;
     private bool _marketboardPaused;
+    private bool _runStopTravelAborted;
 
     public Func<Dictionary<uint, IngredientQualityDemand>>? RemainingRequirements { get; set; }
     public void PrepareRetry() => executionPlan.AcquisitionRun.Retry(Service.Execution.LastResult);
@@ -856,6 +857,19 @@ internal sealed class CraftingAcquisitionPort(CraftingExecutionPlan executionPla
             return true;
         }
         travel.StopOwnedPurchaseFollowup(session);
+        // Stopping the queue ends its Market Board run: abort the submitted Lifestream travel once, and end the guided
+        // trace (unless a purchase was already submitted) so a restart isn't blocked by a stale capture.
+        if (!_runStopTravelAborted)
+        {
+            _runStopTravelAborted = true;
+            if (Lifestream.Enabled && Lifestream.IsBusy())
+            {
+                Lifestream.Abort();
+                GatherBuddy.Log.Information($"[Vulcan Acquisition][{session}] Queue stopped; Lifestream travel aborted.");
+            }
+        }
+        if (_marketboardAttemptActive)
+            GatherBuddy.VulcanWindow?.StopMarketboardTraceBeforeSubmission("Queue stopped before a Market Board purchase was submitted.");
         if (travel.Coordinator.BlocksAutomation)
         {
             reason = travel.Coordinator.Status;

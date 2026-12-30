@@ -385,6 +385,12 @@ public sealed class MarketboardTravelIntegration : IMarketTravelPort, IDisposabl
     internal bool OwnsPurchaseBoard(Guid session)
         => session != Guid.Empty && _craftingPurchaseOwner == session && _craftingTravelRequestId == Coordinator.RequestId;
 
+    /// <summary>Market Board tab Cancel: stop a standalone purchase's review and follow-up travel.</summary>
+    internal void CancelStandalonePurchase()
+    {
+        if (HasStandalonePurchase) StopOwnedPurchaseFollowup(_standalonePurchaseOwner);
+    }
+
     internal void StopStandalonePurchaseFollowup(Guid session)
     {
         if (_standalonePurchaseOwner == session) StopOwnedPurchaseFollowup(session);

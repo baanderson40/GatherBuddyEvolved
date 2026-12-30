@@ -182,6 +182,15 @@ internal sealed partial class MarketboardPurchaseCapture : IDisposable
 
     internal ulong LastSettledCraftingListingId => _lastSettledCraftingListingId;
 
+    internal bool GuidedTraceActive => _guidedTravelTrace;
+
+    /// <summary>
+    /// Ends the guided trace when its run is stopped or cancelled, so a stale trace can't block the next purchase.
+    /// A submitted purchase is left to settle normally; it is never reported as failed.
+    /// </summary>
+    internal bool StopGuidedTraceBeforeSubmission(string reason)
+        => _guidedTravelTrace && !_requestSeen && !_nativePurchaseSent && ReportGuidedReviewFailure(reason);
+
     internal bool ReportGuidedReviewFailure(string reason, uint congestedWorldId = 0)
     {
         if (!_guidedTravelTrace || _guidedPurchaseOperationId == Guid.Empty) return false;
