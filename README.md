@@ -1,8 +1,8 @@
 # Gather Buddy Evolved — Personal Development Fork
 
 > **This is a personal, experimental fork, not an official upstream release.**
-> Maintained by [baanderson40](https://github.com/baanderson40) for personal builds and testing.
-> No public releases or plugin distribution are planned. Features may be incomplete or unstable.
+> Maintained by [baanderson40](https://github.com/baanderson40). Releases are published through a personal
+> custom plugin repository. Features may be incomplete or unstable.
 
 This repository forks [FFXIV-CombatReborn/GatherBuddyReborn](https://github.com/FFXIV-CombatReborn/GatherBuddyReborn),
 which builds on the original [GatherBuddy](https://github.com/Ottermandias/GatherBuddy) plugin for Final Fantasy XIV.
@@ -12,10 +12,19 @@ For the upstream project, its documentation, and its installation options, visit
 [upstream repository](https://github.com/FFXIV-CombatReborn/GatherBuddyReborn).
 Installing an upstream release does **not** install the changes in this fork.
 
+## Installation
+
+1. In game, open `/xlsettings` → **Experimental**.
+2. Under **Custom Plugin Repositories**, add:
+   `https://raw.githubusercontent.com/baanderson40/dalamud_plugins/main/repo.json`
+3. Save, then install **Gather Buddy Evolved** from `/xlplugins`.
+
+Load only one GatherBuddy build at a time: unload GatherBuddy Reborn or a dev build first.
+
 ## Fork Status
 
 The fork inherits upstream gathering, resource-list, and navigation functionality. Automated navigation requires
-[vnavmesh](https://github.com/awgil/ffxiv_navmesh).
+NavReborn, [vnavmesh](https://github.com/awgil/ffxiv_navmesh) or MappingTheRealm.
 
 See the [fork documentation](docs/README.md) for commands, IPC, setup, and feature guides.
 

@@ -1,71 +1,141 @@
+# GBE release workflow, based on dalamud_plugins/templates/.github/workflows/release.yml.
+# Differences from the template: Raphael CLI staging (Rust), extra archive entries, and the
+# GatherBuddyEvolved.zip asset name (configured in dalamud_plugins/plugins.json).
+#
+# Pushing tag v<Version> (e.g. v7.5.1.0) on main:
+#   - checks the tag matches <Version> in GatherBuddy/GatherBuddy.csproj,
+#   - builds Release x64 and runs the test suites,
+#   - checks the DalamudPackager latest.zip,
+#   - publishes a GitHub release with GatherBuddyEvolved.zip,
+#   - notifies baanderson40/dalamud_plugins to rebuild repo.json (needs secret REPO_DISPATCH_TOKEN).
+# Upstream tags without the v prefix (e.g. 7.5.8.9) never trigger it.
 name: Publish
+
 on:
   push:
     tags:
-      - '*.*.*.*'
+      - "v*.*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PROJECT: GatherBuddy
+  ASSEMBLY: GatherBuddyEvolved
+  PLUGIN_REPO: baanderson40/dalamud_plugins
+  DISPATCH_TOKEN: ${{ secrets.REPO_DISPATCH_TOKEN }}
+
 jobs:
-  Build:
-    permissions:
-      contents: write
+  release:
     runs-on: windows-latest
-    env:
-      REPO_NAME: ${{ github.repository }}
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
+      - name: Checkout
+        uses: actions/checkout@v5
         with:
           submodules: recursive
+          fetch-depth: 0
 
-      - name: Get Environment Variables
+      - name: Resolve and check version
+        shell: pwsh
         run: |
-          $tag = "${{ github.ref }}" -replace 'refs/tags/', ''
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+\.\d+)$') { throw "Tag '$tag' must look like v1.2.3.4" }
+          $version = $Matches[1]
 
-          "tag=$tag" | Out-File -Append -FilePath $Env:GITHUB_ENV
+          $defaultBranch = "${{ github.event.repository.default_branch }}"
+          git merge-base --is-ancestor "$env:GITHUB_SHA" "origin/$defaultBranch"
+          if ($LASTEXITCODE -ne 0) { throw "Tag $tag is not on $defaultBranch" }
+
+          $csproj = "$env:PROJECT/$env:PROJECT.csproj"
+          if (-not (Test-Path $csproj)) { throw "Missing $csproj" }
+          [xml]$xml = Get-Content $csproj
+          $projVersion = @($xml.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
+          if ($projVersion -ne $version) { throw "$csproj <Version> is '$projVersion' but tag is '$version'" }
+
+          "VERSION=$version" | Out-File -Append -FilePath $env:GITHUB_ENV
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Download Dalamud Latest
+      - name: Download Dalamud
+        shell: pwsh
         run: |
-          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile latest.zip
-          Expand-Archive -Force latest.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
+          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive -Force dalamud.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
 
-      - name: Restore Nuget Packages
-        run: dotnet restore GatherBuddy/GatherBuddy.csproj --locked-mode -p:Platform=x64
+      - name: Restore
+        run: dotnet restore ${{ env.PROJECT }}/${{ env.PROJECT }}.csproj --locked-mode -p:Platform=x64
 
       - name: Stage pinned Raphael CLI
         shell: powershell
         run: .\tools\Setup-Raphael.ps1
 
-      - name: Build Plugin
-        run: dotnet build --no-restore -c Release GatherBuddy/GatherBuddy.csproj -p:Platform=x64 -p:AssemblyVersion=${{ env.tag }} -p:FileVersion=${{ env.tag }} -p:PackageVersion=${{ env.tag }} -p:InformationalVersion=${{ env.tag }}
+      - name: Build
+        run: dotnet build ${{ env.PROJECT }}/${{ env.PROJECT }}.csproj -c Release -p:Platform=x64 --no-restore
 
-      - name: Verify release archive
-        shell: powershell
+      - name: Locate and check package
+        shell: pwsh
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = Resolve-Path -LiteralPath '.\GatherBuddy\bin\Release\GatherBuddyEvolved\latest.zip'
-          $zip = [System.IO.Compression.ZipFile]::OpenRead($archive.Path)
-          try {
-            foreach ($name in @('GatherBuddyEvolved.dll', 'GatherBuddyEvolved.json', 'raphael-cli.exe', 'raphael-LICENSE.txt', 'raphael-build.json')) {
-              $entry = $zip.GetEntry($name)
-              if ($null -eq $entry -or $entry.Length -eq 0) {
-                throw "Release archive is missing a nonempty $name at its root."
-              }
-            }
-          }
-          finally {
-            $zip.Dispose()
-          }
-          Copy-Item -LiteralPath $archive.Path -Destination '.\GatherBuddy\bin\Release\GatherBuddyEvolved\GatherBuddyEvolved.zip'
+          $zips = @(Get-ChildItem "$env:PROJECT/bin/Release" -Recurse -Filter latest.zip |
+            Where-Object { $_.Directory.Name -eq $env:ASSEMBLY })
+          if ($zips.Count -ne 1) { throw "Expected one $env:ASSEMBLY/latest.zip under $env:PROJECT/bin/Release, found $($zips.Count)" }
 
-      - name: Publish Plugin
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+          try {
+            foreach ($name in @("$env:ASSEMBLY.dll", "$env:ASSEMBLY.json", 'raphael-cli.exe', 'raphael-LICENSE.txt', 'raphael-build.json')) {
+              $entry = $zip.GetEntry($name)
+              if ($null -eq $entry -or $entry.Length -eq 0) { throw "latest.zip is missing a nonempty $name at its root" }
+            }
+            $reader = New-Object System.IO.StreamReader($zip.GetEntry("$env:ASSEMBLY.json").Open())
+            $manifest = $reader.ReadToEnd() | ConvertFrom-Json
+            $reader.Dispose()
+          }
+          finally { $zip.Dispose() }
+
+          if ($manifest.AssemblyVersion -ne $env:VERSION) { throw "Manifest AssemblyVersion $($manifest.AssemblyVersion) != $env:VERSION" }
+          if ($manifest.InternalName -ne $env:ASSEMBLY) { throw "Manifest InternalName $($manifest.InternalName) != $env:ASSEMBLY" }
+          foreach ($field in @('Author', 'Name', 'Punchline', 'Description', 'RepoUrl')) {
+            if (-not $manifest.$field) { throw "Manifest is missing $field" }
+          }
+          Copy-Item $zips[0].FullName GatherBuddyEvolved.zip
+
+      # Debug tests (as run locally) so they never rebuild the packaged Release output.
+      - name: Test
+        shell: pwsh
+        run: |
+          foreach ($suite in 'Acquisition', 'Compatibility', 'Adaptive') {
+            dotnet test "tests/GatherBuddy.$suite.Tests/GatherBuddy.$suite.Tests.csproj" -c Debug --nologo
+            if ($LASTEXITCODE -ne 0) { throw "$suite tests failed" }
+          }
+
+      - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
-          files: ./GatherBuddy/bin/Release/GatherBuddyEvolved/GatherBuddyEvolved.zip
+          files: GatherBuddyEvolved.zip
           fail_on_unmatched_files: true
-          token: ${{ secrets.GITHUB_TOKEN }}
+          generate_release_notes: true
+
+      - name: Notify plugin repository
+        if: env.DISPATCH_TOKEN != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.REPO_DISPATCH_TOKEN }}
+        run: |
+          gh api "repos/$env:PLUGIN_REPO/dispatches" -X POST `
+            -f event_type=plugin-released `
+            -f "client_payload[repo]=${{ github.repository }}" `
+            -f "client_payload[tag]=${{ github.ref_name }}"
+
+      - name: "Warn: dispatch token missing"
+        if: env.DISPATCH_TOKEN == ''
+        run: echo "::warning::REPO_DISPATCH_TOKEN not set; repo.json updates on its 12h schedule."

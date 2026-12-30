@@ -9,7 +9,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution 
 	ProjectSection(SolutionItems) = preProject
 		.editorconfig = .editorconfig
 		manifest.json = manifest.json
-		.github\workflows\pr-test-build.yaml = .github\workflows\pr-test-build.yaml
+		.github\workflows\build.yml = .github\workflows\build.yml
 		.github\workflows\publish.yaml = .github\workflows\publish.yaml
 	EndProjectSection
 EndProject
@@ -20,6 +20,14 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GatherBuddy.Models", "GatherBuddy.Models\GatherBuddy.Models.csproj", "{EF615859-A280-41FB-81BC-1C0AEC7BBB3D}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GatherBuddy.DataImport", "GatherBuddy.DataImport\GatherBuddy.DataImport.csproj", "{2DCE4068-8DEA-48E4-AD91-BDCCBAF45F42}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{E3B92189-4583-450B-9B65-91646827CE1F}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "GatherBuddy.Acquisition.Tests", "tests\GatherBuddy.Acquisition.Tests\GatherBuddy.Acquisition.Tests.csproj", "{B8A0A157-563A-4D67-968C-D7421D15CDA3}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "GatherBuddy.Compatibility.Tests", "tests\GatherBuddy.Compatibility.Tests\GatherBuddy.Compatibility.Tests.csproj", "{2B8C14D7-2D5D-40E3-99C9-50D51305F282}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "GatherBuddy.Adaptive.Tests", "tests\GatherBuddy.Adaptive.Tests\GatherBuddy.Adaptive.Tests.csproj", "{290B29DB-DEF7-4BBE-B26A-1F00363519BD}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -47,9 +55,26 @@ Global
 		{2DCE4068-8DEA-48E4-AD91-BDCCBAF45F42}.Debug|x64.Build.0 = Debug|x64
 		{2DCE4068-8DEA-48E4-AD91-BDCCBAF45F42}.Release|x64.ActiveCfg = Release|x64
 		{2DCE4068-8DEA-48E4-AD91-BDCCBAF45F42}.Release|x64.Build.0 = Release|x64
+		{B8A0A157-563A-4D67-968C-D7421D15CDA3}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B8A0A157-563A-4D67-968C-D7421D15CDA3}.Debug|x64.Build.0 = Debug|Any CPU
+		{B8A0A157-563A-4D67-968C-D7421D15CDA3}.Release|x64.ActiveCfg = Release|Any CPU
+		{B8A0A157-563A-4D67-968C-D7421D15CDA3}.Release|x64.Build.0 = Release|Any CPU
+		{2B8C14D7-2D5D-40E3-99C9-50D51305F282}.Debug|x64.ActiveCfg = Debug|x64
+		{2B8C14D7-2D5D-40E3-99C9-50D51305F282}.Debug|x64.Build.0 = Debug|x64
+		{2B8C14D7-2D5D-40E3-99C9-50D51305F282}.Release|x64.ActiveCfg = Release|x64
+		{2B8C14D7-2D5D-40E3-99C9-50D51305F282}.Release|x64.Build.0 = Release|x64
+		{290B29DB-DEF7-4BBE-B26A-1F00363519BD}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{290B29DB-DEF7-4BBE-B26A-1F00363519BD}.Debug|x64.Build.0 = Debug|Any CPU
+		{290B29DB-DEF7-4BBE-B26A-1F00363519BD}.Release|x64.ActiveCfg = Release|Any CPU
+		{290B29DB-DEF7-4BBE-B26A-1F00363519BD}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{B8A0A157-563A-4D67-968C-D7421D15CDA3} = {E3B92189-4583-450B-9B65-91646827CE1F}
+		{2B8C14D7-2D5D-40E3-99C9-50D51305F282} = {E3B92189-4583-450B-9B65-91646827CE1F}
+		{290B29DB-DEF7-4BBE-B26A-1F00363519BD} = {E3B92189-4583-450B-9B65-91646827CE1F}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {37674B88-2038-4C63-A979-84404391773A}

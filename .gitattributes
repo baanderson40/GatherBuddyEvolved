@@ -1,0 +1,16 @@
+# Line endings are left exactly as committed. The repo mixes CRLF and LF files inherited from
+# upstream (GatherBuddyReborn); normalizing (eol=lf, as in the dalamud_plugins template) would
+# rewrite ~130 files and conflict with upstream syncs.
+*                -text
+
+# Binary (never diff or merge as text)
+*.png            binary
+*.jpg            binary
+*.jpeg           binary
+*.gif            binary
+*.ico            binary
+*.dll            binary
+*.exe            binary
+*.pdb            binary
+*.zip            binary
+*.dat            binary

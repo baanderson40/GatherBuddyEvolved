@@ -1,0 +1,44 @@
+# CI build, based on dalamud_plugins/templates/.github/workflows/build.yml.
+# Builds without Raphael staging; Release packaging needs it only in publish.yaml.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["**"]
+  pull_request:
+
+env:
+  PROJECT: GatherBuddy
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Dalamud
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive -Force dalamud.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
+
+      - name: Restore
+        run: dotnet restore ${{ env.PROJECT }}/${{ env.PROJECT }}.csproj --locked-mode -p:Platform=x64
+
+      - name: Build
+        run: dotnet build ${{ env.PROJECT }}/${{ env.PROJECT }}.csproj -c Release -p:Platform=x64 --no-restore
+
+      - name: Test
+        shell: pwsh
+        run: |
+          foreach ($suite in 'Acquisition', 'Compatibility', 'Adaptive') {
+            dotnet test "tests/GatherBuddy.$suite.Tests/GatherBuddy.$suite.Tests.csproj" -c Debug --nologo
+            if ($LASTEXITCODE -ne 0) { throw "$suite tests failed" }
+          }

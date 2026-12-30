@@ -7,3 +7,6 @@ SecretKeys.generated.cs
 /AGENTS.md
 /PLUGIN_REVIEW.md
 /.dependencies/
+
+# IDE user files
+*.DotSettings.user
