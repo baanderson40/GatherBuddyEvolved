@@ -3,7 +3,7 @@
   "Name": "Gather Buddy Evolved",
   "InternalName": "GatherBuddyEvolved",
   "RepoUrl": "https://github.com/baanderson40/GatherBuddyEvolved",
-  "Description": "Adds commands that find gathering nodes, fish and their locations by item name, and a UI that tracks special uptimes and weather. It can also gather the items on your lists automatically when those conditions are met. Automated gathering requires NavReborn, vnavmesh or MappingTheRealm.",
+  "Description": "Adds commands that find gathering nodes, fish and their locations by item name, and a UI that tracks special uptimes and weather. It can also gather the items on your lists automatically when those conditions are met. Automated gathering requires NavReborn or MappingTheRealm.",
   "ApplicableVersion": "any",
   "Tags": [
     "Gathering",

@@ -1,5 +1,9 @@
 # Gather Buddy Evolved — Personal Development Fork
 
+<img src="images/icon.png" alt="Gather Buddy Evolved icon" width="96" align="right">
+
+Simplify Gathering and Fishing to the extreme.
+
 > **This is a personal, experimental fork, not an official upstream release.**
 > Maintained by [baanderson40](https://github.com/baanderson40). Releases are published through a personal
 > custom plugin repository. Features may be incomplete or unstable.
@@ -12,6 +16,17 @@ For the upstream project, its documentation, and its installation options, visit
 [upstream repository](https://github.com/FFXIV-CombatReborn/GatherBuddyReborn).
 Installing an upstream release does **not** install the changes in this fork.
 
+## Features
+
+- Find gathering nodes and fish by item name, with uptime, weather and bait information.
+- Timers and alarms for timed nodes and fish.
+- AutoGather: gather the items on your lists automatically, including timed nodes and fishing.
+- Vulcan crafting: crafting lists with Raphael or Adaptive solvers, and material acquisition from retainers,
+  vendors, the Market Board and aetherial reduction.
+- Collectables turn-in and purchases.
+
+See the [fork documentation](docs/README.md) for feature guides.
+
 ## Installation
 
 1. In game, open `/xlsettings` → **Experimental**.
@@ -21,27 +36,39 @@ Installing an upstream release does **not** install the changes in this fork.
 
 Load only one GatherBuddy build at a time: unload GatherBuddy Reborn or a dev build first.
 
-## Fork Status
+## Requirements
 
-The fork inherits upstream gathering, resource-list, and navigation functionality. Automated navigation requires
-NavReborn, [vnavmesh](https://github.com/awgil/ffxiv_navmesh) or MappingTheRealm.
+- Automated navigation: [NavReborn](https://github.com/FFXIV-CombatReborn/NavReborn) or MappingTheRealm.
 
-See the [fork documentation](docs/README.md) for commands, IPC, setup, and feature guides.
+## Usage
 
-### Upgrade a local Reborn build
+| Command | Description |
+|---|---|
+| `/gbe` | Toggle the Gather Buddy Evolved window. |
+| `/gbe auto` | Toggle AutoGather. |
+| `/gather <item name>` | Find, teleport to and mark the best location for an item. |
+| `/vulcan` | Toggle the Vulcan crafting window. |
 
-Unload the old dev plugin and run `.\tools\Migrate-EvolvedConfig.ps1` in Windows
-PowerShell before the first launch. It copies the config and saved data from
-`%APPDATA%\XIVLauncher\pluginConfigs`, updates the saved assembly references,
-and refuses to overwrite existing Evolved files.
-Update the Dalamud dev-plugin entry to `GatherBuddy\bin\Debug\GatherBuddyEvolved.dll`
-in your checkout. Load only one build at a time. See the
-[commands and IPC reference](docs/commands-and-ipc.md) for the Evolved API.
+See the [commands and IPC reference](docs/commands-and-ipc.md) for the full list.
 
-## Support and Changes
+## Configuration
 
-This is a personal development repository, not a supported release channel. Keep fork-specific reports and changes
-in [this repository](https://github.com/baanderson40/GatherBuddyEvolved); do not ask upstream maintainers to debug this fork.
+Settings are in the Gather Buddy Evolved window (`/gbe`) and the Vulcan window (`/vulcan`), including navigation,
+AutoGather, gathering lists, and crafting and material-acquisition options.
+
+## Building from source
+
+See the [build guide](https://github.com/baanderson40/dalamud_plugins/blob/main/BUILDING.md). Crafting with Raphael
+also needs the Raphael CLI staged first; see [Raphael development](docs/raphael-development.md).
+
+```powershell
+dotnet build .\GatherBuddy\GatherBuddy.csproj -c Release -p:Platform=x64
+```
+
+## Support
+
+This is a personal development repository, not a supported release channel. Report fork-specific issues on
+[GitHub Issues](https://github.com/baanderson40/GatherBuddyEvolved/issues); do not ask upstream maintainers to debug this fork.
 When reporting an upstream issue, first reproduce it on an unmodified upstream build and follow upstream's reporting guidance.
 
 ## License and Acknowledgements
