@@ -18,7 +18,6 @@ public class NativeMoveControllerTests
         public readonly List<TaskCompletionSource> Routes = [];
         public readonly List<(TaskCompletionSource<Vector3[]> Source, CancellationToken Token)> Searches = [];
         public Exception? ThrowOnMove;
-        public string? Failure;
 
         public bool IsPathing() => Pathing;
         public bool IsPathingForCaller() => PathingForCaller;
@@ -80,7 +79,7 @@ public class NativeMoveControllerTests
         }
 
         public void Stop() => StopCalls++;
-        public string? LastFailure() => Failure;
+        public string? LastFailure() => null;
 
         /// <summary>The provider finishes the route and releases it from its queue.</summary>
         public void Finish(int index, Exception? fault = null, bool cancelled = false)
