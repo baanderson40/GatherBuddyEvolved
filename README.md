@@ -4,6 +4,10 @@
 
 Simplify Gathering and Fishing to the extreme.
 
+[![Latest version](https://img.shields.io/github/v/release/baanderson40/GatherBuddyEvolved?style=for-the-badge&label=Latest%20version&color=2972B6)](https://github.com/baanderson40/GatherBuddyEvolved/releases/latest)
+[![Total downloads](https://img.shields.io/github/downloads/baanderson40/GatherBuddyEvolved/total?style=for-the-badge&label=Total%20downloads&color=2972B6)](https://github.com/baanderson40/GatherBuddyEvolved/releases)
+[![Last release](https://img.shields.io/github/release-date/baanderson40/GatherBuddyEvolved?style=for-the-badge&label=Last%20release&color=2972B6)](https://github.com/baanderson40/GatherBuddyEvolved/releases/latest)
+
 > **This is a personal, experimental fork, not an official upstream release.**
 > Maintained by [baanderson40](https://github.com/baanderson40). Releases are published through a personal
 > custom plugin repository. Features may be incomplete or unstable.
@@ -31,7 +35,11 @@ See the [fork documentation](docs/README.md) for feature guides.
 
 1. In game, open `/xlsettings` → **Experimental**.
 2. Under **Custom Plugin Repositories**, add:
-   `https://raw.githubusercontent.com/baanderson40/dalamud_plugins/main/repo.json`
+
+   ```
+   https://raw.githubusercontent.com/baanderson40/dalamud_plugins/main/repo.json
+   ```
+
 3. Save, then install **Gather Buddy Evolved** from `/xlplugins`.
 
 Load only one GatherBuddy build at a time: unload GatherBuddy Reborn or a dev build first.
