@@ -211,7 +211,8 @@ public class CraftingStatusWindow : M3PanelWindow
                     M3.Severity(M3Severity.Warning), retrying ? FontAwesomeIcon.Sync : FontAwesomeIcon.ExclamationTriangle, false);
                 DrawFault("##folder_fault", reason);
             }
-            if (!retrying)
+            // An AutoRetainer start retry can be forced early; other retries are short polls.
+            if (!retrying || CraftingGatherBridge.FolderAutoRetainerRetryPending)
             {
                 if (M3Widgets.Button("##resume_folder", "Resume", M3ButtonStyle.Filled, FontAwesomeIcon.Play))
                     CraftingGatherBridge.ResumeFolder();

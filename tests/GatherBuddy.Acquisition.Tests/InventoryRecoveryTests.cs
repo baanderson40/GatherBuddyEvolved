@@ -49,6 +49,79 @@ public sealed class InventoryRecoveryTests
     }
 
     [Fact]
+    public void NextRepeatBlockedBySettlingAutoRetainerStartsExactlyOnceOnRetry()
+    {
+        // Logged race: batch 1 cleanup tries run 2 at t=0 while the AR handoff settles 32 ms later.
+        var gate = new FolderStartRetryGate();
+        var arSettledAt = 32L;
+        long? retryAt = null;
+        var starts = 0;
+        for (long t = 0; t <= 60_000; t += 16)
+        {
+            if (t > 0 && (retryAt is not { } at || t < at)) continue;
+            if (t < arSettledAt)
+            {
+                Assert.Equal(FolderStartRetryDecision.Scheduled, gate.Blocked(t, ownsGame: false, out _));
+                retryAt = gate.NextAttemptAt;
+                continue;
+            }
+            starts++;
+            gate.Reset();
+            retryAt = null;
+        }
+        Assert.Equal(1, starts);
+        Assert.False(gate.Waiting);
+    }
+
+    [Fact]
+    public void AutoRetainerStartRetryUsesMarketBoardScheduleAndExhaustsAfterThreeAttempts()
+    {
+        var gate = new FolderStartRetryGate();
+        Assert.Equal(3, FolderStartRetryGate.MaxAttempts);
+        Assert.Equal(FolderStartRetryDecision.Scheduled, gate.Blocked(0, false, out _));
+        Assert.Equal(10_000, gate.NextAttemptAt);
+        // A 1 s inventory/interaction poll reaching the check early is not an attempt.
+        Assert.Equal(FolderStartRetryDecision.NotDue, gate.Blocked(1_000, false, out _));
+        Assert.Equal(1, gate.Attempts);
+        Assert.Equal(FolderStartRetryDecision.Scheduled, gate.Blocked(10_000, false, out _));
+        Assert.Equal(30_000, gate.NextAttemptAt);
+        Assert.Equal(FolderStartRetryDecision.Exhausted, gate.Blocked(30_000, false, out _));
+        Assert.Equal(3, gate.Attempts);
+        Assert.False(gate.Waiting);
+        // Manual Resume resets and retries immediately.
+        gate.Reset();
+        Assert.True(gate.Due(30_001));
+        Assert.Equal(0, gate.Attempts);
+    }
+
+    [Fact]
+    public void AutoRetainerStartRetryDefersWhileArOwnsTheGameWithoutConsumingAnAttempt()
+    {
+        var gate = new FolderStartRetryGate();
+        Assert.Equal(FolderStartRetryDecision.Scheduled, gate.Blocked(0, false, out _));
+        Assert.Equal(FolderStartRetryDecision.Deferred, gate.Blocked(10_000, true, out var first));
+        Assert.True(first);
+        Assert.True(gate.Deferring);
+        Assert.Equal(11_000, gate.NextAttemptAt);
+        Assert.Equal(FolderStartRetryDecision.Deferred, gate.Blocked(11_000, true, out var second));
+        Assert.False(second); // logged once
+        Assert.Equal(1, gate.Attempts);
+        Assert.Equal(FolderStartRetryDecision.Scheduled, gate.Blocked(200_000, false, out _));
+        Assert.Equal(2, gate.Attempts);
+        Assert.False(gate.Deferring);
+        Assert.Equal(220_000, gate.NextAttemptAt);
+    }
+
+    [Fact]
+    public void AutoRetainerStartRetryStatusCountsDown()
+    {
+        Assert.Equal("Waiting for AutoRetainer to settle. Retrying in 10s.", FolderStartRetryGate.WaitingStatus(10_000, false));
+        Assert.Equal("Waiting for AutoRetainer to settle. Retrying in 10s.", FolderStartRetryGate.WaitingStatus(9_001, false));
+        Assert.Equal("Waiting for AutoRetainer to settle. Retrying in 1s.", FolderStartRetryGate.WaitingStatus(-50, false));
+        Assert.Equal("Waiting for AutoRetainer to settle. Retrying when it finishes.", FolderStartRetryGate.WaitingStatus(500, true));
+    }
+
+    [Fact]
     public void FolderReservationDistinguishesUnreadableFromMissingAndVerified()
     {
         var inventory = new CraftingFolderInventory();

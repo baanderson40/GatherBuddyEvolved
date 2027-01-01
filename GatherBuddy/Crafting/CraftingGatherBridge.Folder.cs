@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GatherBuddy.Automation;
 using GatherBuddy.Marketboard;
 using GatherBuddy.Plugin;
 
@@ -28,6 +29,10 @@ public static partial class CraftingGatherBridge
         public string? BlockedReason { get; set; }
         public long? RetryAt { get; set; }
         public bool WaitingForInventory { get; set; }
+        public FolderStartRetryGate StartRetry { get; } = new();
+        public bool WaitingForAutoRetainer { get; set; }
+        public string Kind => RepeatsList ? "Repeat" : "Folder";
+        public string Position => $"{(RepeatsList ? "run" : "entry")} {Index + 1}/{Count}";
     }
 
     private static SequentialRun? _folderRun;
@@ -59,8 +64,11 @@ public static partial class CraftingGatherBridge
             yield return line;
     }
 
-    internal static string? FolderBlockedReason => _folderRun?.BlockedReason;
+    internal static string? FolderBlockedReason => _folderRun is { WaitingForAutoRetainer: true, RetryAt: { } retryAt } run
+        ? FolderStartRetryGate.WaitingStatus(retryAt - Environment.TickCount64, run.StartRetry.Deferring)
+        : _folderRun?.BlockedReason;
     internal static bool FolderRetryPending => _folderRun?.RetryAt.HasValue == true;
+    internal static bool FolderAutoRetainerRetryPending => _folderRun?.WaitingForAutoRetainer == true;
     internal static bool CaptureFolderSubmission(uint recipeId)
         => _folderRun is { } run && Dalamud.PlayerState.ContentId == run.CharacterId
             && _queueProcessor?.CaptureFolderSubmission(recipeId) == true;
@@ -139,7 +147,16 @@ public static partial class CraftingGatherBridge
     {
         if (TrackedCancellationPending) return;
         if (_folderRun is not { } run) return;
-        if (_queueProcessor == null) TryStartFolderList();
+        if (_queueProcessor == null)
+        {
+            GatherBuddy.Log.Information($"[Vulcan {run.Kind}] Manual Resume for {run.Name} {run.Position}"
+                + (run.StartRetry.Attempts > 0 || run.StartRetry.Waiting
+                    ? $"; resetting AutoRetainer start retry after {run.StartRetry.Attempts}/{FolderStartRetryGate.MaxAttempts} attempt(s)"
+                    : "") + $"; blocked by: {run.BlockedReason ?? "nothing"}");
+            run.StartRetry.Reset();
+            run.WaitingForAutoRetainer = false;
+            TryStartFolderList();
+        }
         else if (_queueProcessor.CurrentState == CraftingQueueProcessor.QueueState.Complete)
         {
             // Let the update loop retry the entire handoff once, including cleanup.
@@ -170,6 +187,86 @@ public static partial class CraftingGatherBridge
         run.RetryAt = Environment.TickCount64 + QueuedCraftInventoryPoll.IntervalMs;
     }
 
+    /// <summary>
+    /// An AutoRetainer handoff or Vulcan retainer cleanup that blocks the next start and clears on its own.
+    /// A failed handoff needs recovery and is not retried. <paramref name="ownsGame"/>: AR still controls the game.
+    /// </summary>
+    private static string? AutoRetainerStartBlocker(out bool ownsGame)
+    {
+        ownsGame = false;
+        if (GatherBuddy.AutoRetainerIntegration is not { } retainer) return null;
+        var handoff = retainer.Coordinator;
+        if (handoff.YieldRequested && handoff.State != AutoRetainerHandoffState.Failed)
+        {
+            ownsGame = handoff.BlocksAutomation;
+            return $"AutoRetainer handoff {handoff.HandoffId} state={handoff.State} yielded={handoff.BlocksAutomation} ({handoff.Status})";
+        }
+        if (retainer.Withdrawal.Owner is { } owner)
+            return $"Vulcan retainer cleanup owner={owner} ({retainer.Withdrawal.Status}); AR handoff {handoff.HandoffId} state={handoff.State}";
+        return null;
+    }
+
+    /// <summary>First failing <see cref="CanStartCraftingQueue"/> check, for logs only.</summary>
+    private static string DescribeCraftingStartBlocker()
+    {
+        var retainer = GatherBuddy.AutoRetainerIntegration;
+        return TrackedCancellationPending ? "tracked cancellation pending"
+            : HasPendingCraftingStart ? "pending crafting start"
+            : _queueProcessor != null ? "queue processor still present"
+            : _activeExecutionPlan != null ? "execution plan still present"
+            : _waitingForGatherComplete ? "waiting for gather complete"
+            : _recipeIdToCraft != 0 ? $"single recipe pending ({_recipeIdToCraft})"
+            : CraftingGameInterop.HasPendingHomeTravel ? "pending home travel"
+            : retainer?.CanStartAutomation(false) == false
+                ? $"AutoRetainer.CanStartAutomation (handoff {retainer.Coordinator.HandoffId} state={retainer.Coordinator.State}: {retainer.Coordinator.Status}; completion={retainer.Completion.State}; withdrawal={retainer.Withdrawal.Owner?.ToString() ?? "none"})"
+            : GatherBuddy.MarketboardTravel?.Coordinator.BlocksAutomation == true ? "Market Board travel"
+            : RetainerBellNavigator.HasOutstanding ? "retainer bell navigation outstanding"
+            : retainer?.Withdrawal.Owner.HasValue == true ? "retainer withdrawal owner"
+            : IsGatherOnlySessionActive ? "gather-only session"
+            : GatherBuddy.VendorPurchaseManager.AutomationLease.Owner.HasValue ? "vendor automation lease"
+            : GatherBuddy.VendorPurchaseManager.IsRunning ? "vendor purchase running"
+            : GatherBuddy.VendorBuyListManager.IsBusy ? "vendor buy list busy"
+            : GatherBuddy.VendorNavigator.IsActive ? "vendor navigation"
+            : GatherBuddy.AutoGather.Enabled ? "auto-gather enabled"
+            : GatherBuddy.CollectableManager.IsRunning ? "collectable turn-in running"
+            : "unknown";
+    }
+
+    /// <summary>True when an AR blocker set the run's wait or exhaustion state; false when the AR retry doesn't apply.</summary>
+    private static bool ScheduleAutoRetainerStartRetry(SequentialRun run)
+    {
+        if (run.Index == 0 || AutoRetainerStartBlocker(out var ownsGame) is not { } blocker) return false;
+        var now = Environment.TickCount64;
+        var gate = run.StartRetry;
+        var decision = gate.Blocked(now, ownsGame, out var logDeferral);
+        switch (decision)
+        {
+            case FolderStartRetryDecision.NotDue:
+                break;
+            case FolderStartRetryDecision.Deferred:
+                if (logDeferral)
+                    GatherBuddy.Log.Information($"[Vulcan {run.Kind}] Start of {run.Name} {run.Position} deferred: AutoRetainer still owns the game; "
+                        + $"attempt {gate.Attempts}/{FolderStartRetryGate.MaxAttempts} not consumed. Blocker: {blocker}");
+                break;
+            case FolderStartRetryDecision.Scheduled:
+                GatherBuddy.Log.Information($"[Vulcan {run.Kind}] Start of {run.Name} {run.Position} blocked (attempt {gate.Attempts}/{FolderStartRetryGate.MaxAttempts}); "
+                    + $"retrying in {(gate.NextAttemptAt!.Value - now) / 1000}s. Blocker: {blocker}");
+                break;
+            case FolderStartRetryDecision.Exhausted:
+                run.WaitingForAutoRetainer = false;
+                run.RetryAt = null;
+                run.BlockedReason = $"AutoRetainer did not settle after {FolderStartRetryGate.MaxAttempts} attempts. "
+                    + $"{GatherBuddy.AutoRetainerIntegration?.Coordinator.Status}. Resume when ready.";
+                GatherBuddy.Log.Warning($"[Vulcan {run.Kind}] Start of {run.Name} {run.Position} retries exhausted "
+                    + $"({gate.Attempts}/{FolderStartRetryGate.MaxAttempts}). Blocker: {blocker}. Waiting for manual Resume.");
+                return true;
+        }
+        run.WaitingForAutoRetainer = true;
+        run.RetryAt = gate.NextAttemptAt;
+        run.BlockedReason = FolderStartRetryGate.WaitingStatus(gate.NextAttemptAt!.Value - now, gate.Deferring);
+        return true;
+    }
+
     private static bool TryStartFolderList()
     {
         if (_folderRun is not { } run) return false;
@@ -178,13 +275,18 @@ public static partial class CraftingGatherBridge
         {
             run.BlockedReason = "Waiting for the previous run's game interactions to settle.";
             run.WaitingForInventory = false;
+            run.WaitingForAutoRetainer = false;
             run.RetryAt = Environment.TickCount64 + QueuedCraftInventoryPoll.IntervalMs;
             return false;
         }
+        run.WaitingForAutoRetainer = false;
         if (!CheckFolderHandoff(run)) return false;
         if (!CanStartCraftingQueue(reportError: false))
         {
+            if (ScheduleAutoRetainerStartRetry(run)) return false;
             run.BlockedReason = "Waiting for crafting, travel or other automation to settle. Resume when ready.";
+            GatherBuddy.Log.Information($"[Vulcan {run.Kind}] Start of {run.Name} {run.Position} blocked without automatic retry: "
+                + DescribeCraftingStartBlocker());
             return false;
         }
         try
@@ -199,6 +301,10 @@ public static partial class CraftingGatherBridge
                 return false;
             }
             run.BlockedReason = null;
+            if (run.StartRetry.Attempts > 0)
+                GatherBuddy.Log.Information($"[Vulcan {run.Kind}] Started {run.Name} {run.Position} after "
+                    + $"{run.StartRetry.Attempts} AutoRetainer-blocked attempt(s)");
+            run.StartRetry.Reset();
             GatherBuddy.Log.Information($"[Vulcan {(run.RepeatsList ? "Repeat" : "Folder")}] {FolderHeader}");
             return true;
         }

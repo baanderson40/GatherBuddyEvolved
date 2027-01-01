@@ -499,6 +499,7 @@ public static partial class CraftingGatherBridge
                     return;
                 var completion = _queueProcessor.SuccessfulCompletionTicket;
                 var afterCleanup = _queueProcessor.AfterCleanup;
+                var completedRunId = _activeExecutionPlan?.AcquisitionRunId;
                 GatherBuddy.Log.Information("[CraftingGatherBridge] All completion tasks done, cleaning up");
                 RaiseQueueEnding(_queueProcessor, false);
                 RestoreDisabledGatherLists();
@@ -519,7 +520,11 @@ public static partial class CraftingGatherBridge
                 }
                 if (_folderRun is { } run && run.Index + 1 < run.Count)
                 {
+                    GatherBuddy.Log.Information($"[Vulcan {run.Kind}] Batch complete: {run.Name} {run.Position} done; "
+                        + $"starting {(run.RepeatsList ? "run" : "entry")} {run.Index + 2}/{run.Count}; run ID {completedRunId}");
                     run.Index++;
+                    run.StartRetry.Reset();
+                    run.WaitingForAutoRetainer = false;
                     if (!TryStartFolderList())
                         GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
                 }
@@ -1269,7 +1274,13 @@ public static partial class CraftingGatherBridge
             GatherBuddy.CraftingStatusWindow?.SetQueueProcessor(null);
             return;
         }
-        if (_folderRun != null) GatherBuddy.CraftingMaterialsWindow?.ReleaseFolderList();
+        if (_folderRun is { } run)
+        {
+            if (run.WaitingForAutoRetainer || run.RetryAt.HasValue)
+                GatherBuddy.Log.Information($"[Vulcan {run.Kind}] Stop cancelled the pending start retry for {run.Name} {run.Position} "
+                    + $"(AutoRetainer attempts {run.StartRetry.Attempts}/{FolderStartRetryGate.MaxAttempts}; blocked by: {run.BlockedReason})");
+            GatherBuddy.CraftingMaterialsWindow?.ReleaseFolderList();
+        }
         _folderRun = null;
         ClearQueue();
     }

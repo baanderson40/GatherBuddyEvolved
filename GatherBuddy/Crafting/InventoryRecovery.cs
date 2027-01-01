@@ -33,6 +33,62 @@ internal static class FolderHandoffRetry
     internal static bool CanCheck(long now, bool blocked, long? retryAt) => !blocked || IsDue(now, retryAt);
 }
 
+internal enum FolderStartRetryDecision { NotDue, Deferred, Scheduled, Exhausted }
+
+/// <summary>
+/// Next repeat/list start blocked by an AutoRetainer handoff or its cleanup: attempts now, 10 s later, then 20 s after that.
+/// A due attempt while AutoRetainer still owns the game is deferred (rechecked each poll) without consuming an attempt.
+/// Early checks from other polls are not attempts. A successful start, a new repeat or a manual Resume resets it.
+/// </summary>
+internal sealed class FolderStartRetryGate
+{
+    internal static readonly long[] RetryDelaysMs = [10_000, 20_000];
+    internal static int MaxAttempts => RetryDelaysMs.Length + 1;
+    internal int Attempts { get; private set; }
+    internal long? NextAttemptAt { get; private set; }
+    internal bool Deferring { get; private set; }
+    internal bool Waiting => NextAttemptAt.HasValue;
+    private bool _deferralLogged;
+
+    internal bool Due(long now) => NextAttemptAt is not { } at || now >= at;
+
+    /// <param name="ownsGame">AutoRetainer currently controls the game (yielded pass, return or cleanup).</param>
+    /// <param name="logDeferral">True only for the first deferral of the current wait.</param>
+    internal FolderStartRetryDecision Blocked(long now, bool ownsGame, out bool logDeferral)
+    {
+        logDeferral = false;
+        if (!Due(now)) return FolderStartRetryDecision.NotDue;
+        if (ownsGame)
+        {
+            logDeferral = !_deferralLogged;
+            _deferralLogged = Deferring = true;
+            NextAttemptAt = now + QueuedCraftInventoryPoll.IntervalMs;
+            return FolderStartRetryDecision.Deferred;
+        }
+        Deferring = _deferralLogged = false;
+        Attempts++;
+        if (Attempts >= MaxAttempts)
+        {
+            NextAttemptAt = null;
+            return FolderStartRetryDecision.Exhausted;
+        }
+        NextAttemptAt = now + RetryDelaysMs[Attempts - 1];
+        return FolderStartRetryDecision.Scheduled;
+    }
+
+    internal void Reset()
+    {
+        Attempts = 0;
+        NextAttemptAt = null;
+        Deferring = _deferralLogged = false;
+    }
+
+    internal static string WaitingStatus(long remainingMs, bool deferring)
+        => deferring
+            ? "Waiting for AutoRetainer to settle. Retrying when it finishes."
+            : $"Waiting for AutoRetainer to settle. Retrying in {Math.Max(1, (remainingMs + 999) / 1000)}s.";
+}
+
 /// <summary>Only observed non-transition recovery time consumes the timeout. No native side effects.</summary>
 public sealed class InventoryRecovery
 {

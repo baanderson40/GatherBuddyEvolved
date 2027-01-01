@@ -67,6 +67,16 @@ public sealed class NavigationBackendCompatibilityTests
     }
 
     [Fact]
+    public void NextRepeatStartRetriesAutoRetainerBlockersAndResumeResetsTheSchedule()
+    {
+        Assert.Contains("ScheduleAutoRetainerStartRetry", Calls("CraftingGatherBridge", "TryStartFolderList"));
+        Assert.Contains("DescribeCraftingStartBlocker", Calls("CraftingGatherBridge", "TryStartFolderList"));
+        Assert.Contains("Blocked", Calls("CraftingGatherBridge", "ScheduleAutoRetainerStartRetry"));
+        Assert.Contains("Reset", Calls("CraftingGatherBridge", "ResumeFolder"));
+        Assert.Contains("TryStartFolderList", Calls("CraftingGatherBridge", "ResumeFolder"));
+    }
+
+    [Fact]
     public void AutoGatherWaitsForForeignMtrMovementIncludingStandaloneMoves()
     {
         Assert.Contains("IsForeignRouteActive", Calls("AutoGather", "DoAutoGather"));
