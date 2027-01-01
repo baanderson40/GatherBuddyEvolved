@@ -6,7 +6,7 @@
     <RootNamespace>GatherBuddy</RootNamespace>
     <AssemblyName>GatherBuddyEvolved</AssemblyName>
     <!-- The only version source: release tag v<Version> must match (publish.yaml checks it). -->
-    <Version>7.5.0.0</Version>
+    <Version>7.5.0.1</Version>
     <Authors>baanderson40</Authors>
     <PackageProjectUrl>https://github.com/baanderson40/GatherBuddyEvolved</PackageProjectUrl>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
